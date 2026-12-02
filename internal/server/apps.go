@@ -194,10 +194,14 @@ func (s *Server) handleApp(w http.ResponseWriter, r *http.Request) {
 		missing, optional := s.dep.MissingEnv(a)
 		st := s.dep.Status(a)
 		seq := 0
-		if rel, ok := s.store.ActiveRelease(a.Name); ok && a.IsDocker() {
-			seq = rel.Seq
+		var releases []store.Release
+		if a.IsDocker() {
+			if rel, ok := s.store.ActiveRelease(a.Name); ok {
+				seq = rel.Seq
+			}
+			releases = s.store.ListReleases(a.Name, 50)
 		}
-		s.render(w, r, "app", page{Title: a.Name, App: a, ActiveSeq: seq, EnvMissing: missing, EnvOptional: optional, PortNote: s.dep.PortNote(a.Name), Mono: s.dep.RepoScan(a.Name), State: st.State, Info: st.Info,
+		s.render(w, r, "app", page{Title: a.Name, App: a, ActiveSeq: seq, Releases: releases, EnvMissing: missing, EnvOptional: optional, PortNote: s.dep.PortNote(a.Name), Mono: s.dep.RepoScan(a.Name), State: st.State, Info: st.Info,
 			SSL: a.Domain != "" && nginx.FromSettings(s.settings()).HasCert(a.Domain), VarGroups: s.varGroups(), Bdg: appBadge(a.Kind),
 			Mounts: s.store.ListMounts(a.Name), VolumeBackups: s.dep.VolumeBackups(a.Name),
 			VolumeSchedule: s.store.VolumeBackup(a.Name), VolumeBusy: s.dep.VolumeBusy(a.Name)})

@@ -367,6 +367,37 @@
     setInterval(function () { refresh(serviceLog, false).catch(function () {}); }, 10000);
   }
 
+  // ---- app page: console (one command, output streamed as text) ----
+  var consoleForm = $('#console-form');
+  if (consoleForm) {
+    var consoleOut = $('#console-out'), consoleBtn = $('#console-run'), consoleBusy = false;
+    consoleForm.addEventListener('submit', function (e) {
+      e.preventDefault();
+      if (consoleBusy) { return; }
+      consoleBusy = true;
+      consoleBtn.disabled = true;
+      consoleOut.hidden = false;
+      consoleOut.textContent = '';
+      var fail = function (msg) { consoleOut.textContent += '\n' + msg + '\n'; };
+      fetch(consoleForm.action, { method: 'POST', credentials: 'same-origin', body: new URLSearchParams(new FormData(consoleForm)) })
+        .then(function (r) {
+          if (!r.body || !r.body.getReader) { return r.text().then(function (t) { consoleOut.textContent = t; }); }
+          var reader = r.body.getReader(), dec = new TextDecoder();
+          var pump = function () {
+            return reader.read().then(function (res) {
+              if (res.done) { return; }
+              consoleOut.textContent += dec.decode(res.value, { stream: true });
+              consoleOut.scrollTop = consoleOut.scrollHeight;
+              return pump();
+            });
+          };
+          return pump();
+        })
+        .catch(function () { fail('Erro de conexão com o painel.'); })
+        .then(function () { consoleBusy = false; consoleBtn.disabled = false; });
+    });
+  }
+
   // ---- full logs (tab on apps and databases) ----
   var tools = $('#logtools');
   if (tools) {

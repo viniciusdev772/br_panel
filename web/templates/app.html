@@ -3,6 +3,7 @@
   <input type="hidden" name="csrf" value="{{.csrf}}">
   {{if .file}}<input type="hidden" name="file" value="{{.file}}">{{end}}
   {{if .id}}<input type="hidden" name="id" value="{{.id}}">{{end}}
+  {{if .seq}}<input type="hidden" name="seq" value="{{.seq}}">{{end}}
   {{if .domain}}<input type="hidden" name="domain" value="{{.domain}}">{{end}}
   {{if .user}}<input type="hidden" name="user" value="{{.user}}">{{end}}
   {{if .raised}}{{template "btn" dict "kind" "filled" "type" "submit" "icon" .icon "label" .label "disabled" .disabled}}
@@ -38,6 +39,8 @@
     <md-primary-tab data-tab="site">Site</md-primary-tab>
     <md-primary-tab data-tab="metricas">Métricas</md-primary-tab>
     <md-primary-tab data-tab="logs">Logs</md-primary-tab>
+    {{if .App.IsDocker}}<md-primary-tab data-tab="versoes">Versões</md-primary-tab>
+    <md-primary-tab data-tab="console">Console</md-primary-tab>{{end}}
     <md-primary-tab data-tab="configuracoes">Configurações</md-primary-tab>
   </md-tabs></div>
 
@@ -286,6 +289,43 @@
   <section class="panel" id="tab-logs" data-panel="logs" hidden>
     {{template "logtools" dict "base" (printf "/apps/%s" .App.Name) "kinds" "service:Serviço (journal),deploy:Deploy"}}
   </section>
+
+  {{if .App.IsDocker}}
+  <section class="panel" id="tab-versoes" data-panel="versoes" hidden>
+    <div class="banner"><md-icon>history</md-icon><div>Cada deploy guarda a imagem e a configuração (variáveis, comando, limites) que rodaram. <strong>Reverter</strong> sobe a imagem antiga ao lado da atual, sem baixar nem construir nada, e só assume depois de ficar saudável. A configuração do app não muda: o próximo deploy usa a configuração de hoje. Quantas versões ficam guardadas: {{or .App.Docker.Keep "o padrão do painel (menu Docker)"}}.</div></div>
+    <div class="card">
+      {{range .Releases}}
+      <div class="backup-row">
+        <div><strong>v{{.Seq}}</strong> {{if eq .Status "active"}}<span class="chip chip--active">no ar</span>{{else if eq .Status "failed"}}<span class="chip chip--failed">falhou</span>{{else if eq .Status "building"}}<span class="chip">construindo</span>{{else if eq .Status "pruned"}}<span class="chip">sem imagem</span>{{end}}
+          <span class="muted">· {{.Created.Format "02/01/2006 15:04"}} · {{.Reason}}{{if .Commit}} · {{printf "%.7s" .Commit}}{{if .CommitMsg}} {{.CommitMsg}}{{end}}{{end}}{{if .Image}} · <code>{{.Image}}</code>{{end}}</span>
+          {{if .Error}}<div class="muted">{{.Error}}</div>{{end}}</div>
+        <div class="actions">
+          {{if eq .Status "retired"}}
+          {{template "action" dict "name" $.App.Name "action" "rollback" "csrf" $.CSRF "icon" "history" "label" "Reverter" "seq" .Seq "disabled" $.App.Deploying "confirm" (printf "Voltar para a versão v%d? A versão atual continua no ar até a antiga ficar saudável." .Seq)}}
+          {{template "action" dict "name" $.App.Name "action" "release-delete" "csrf" $.CSRF "icon" "delete" "label" "Remover" "seq" .Seq "danger" true "confirm" (printf "Remover a versão v%d e a imagem dela? Não será mais possível voltar para ela." .Seq)}}
+          {{end}}
+        </div>
+      </div>
+      {{else}}
+      <div class="dbempty">Nenhuma versão ainda: elas aparecem a cada deploy.</div>
+      {{end}}
+    </div>
+  </section>
+
+  <section class="panel" id="tab-console" data-panel="console" hidden>
+    <div class="banner warn"><md-icon>terminal</md-icon><div>Roda <strong>um comando</strong> dentro do contêiner e mostra a saída (até 100 s e 256 KiB; o processo é encerrado ao passar do tempo). Não há terminal interativo: use para migrações e diagnósticos, ex.: <code>ls /app</code>, <code>node scripts/migrar.js</code>. Imagens enxutas sem shell: marque <em>Sem shell</em> e use o caminho completo do programa.</div></div>
+    <div class="card"><div class="card-body">
+      <form id="console-form" method="post" action="/apps/{{.App.Name}}/exec" class="stack">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        {{template "field" dict "name" "cmd" "label" "Comando" "required" true "autocomplete" "off" "hint" "Interpretado por sh -c (pipes e && funcionam)"}}
+        {{if gt .App.Replicas 1}}{{template "field" dict "name" "instance" "label" "Instância (0 a ..)" "type" "number" "value" "0" "autocomplete" "off"}}{{end}}
+        {{template "check" dict "name" "argv" "label" "Sem shell (executa as palavras direto, para imagens sem sh)"}}
+        <div class="actions form-end">{{template "btn" dict "kind" "filled" "type" "submit" "icon" "terminal" "label" "Executar" "id" "console-run"}}</div>
+      </form>
+      <pre class="log" id="console-out" hidden></pre>
+    </div></div>
+  </section>
+  {{end}}
 
   <section class="panel" id="tab-configuracoes" data-panel="configuracoes" hidden>
     <div class="card"><div class="card-body row-between">

@@ -154,3 +154,18 @@ type RegistryInfo struct {
 	Username string `json:"username"`
 	Used     int    `json:"used"` // apps that pull from it
 }
+
+// ReleaseInfo is one version of a Docker app, as /api/apps/{name}/releases serves it. The
+// environment snapshot the panel keeps for a rollback is never included.
+type ReleaseInfo struct {
+	Seq         int    `json:"seq"`
+	Created     string `json:"created"`
+	Reason      string `json:"reason"`
+	Commit      string `json:"commit,omitempty"` // first 7 characters
+	CommitMsg   string `json:"commit_msg,omitempty"`
+	Status      string `json:"status"` // building | failed | active | retired | pruned
+	Image       string `json:"image,omitempty"`
+	Active      bool   `json:"active"`
+	CanRollback bool   `json:"can_rollback"` // finished, not in service, image kept
+	Error       string `json:"error,omitempty"`
+}

@@ -424,6 +424,9 @@ func (d *Deployer) waitSiblings(ctx context.Context, a store.App, log io.Writer)
 
 func (d *Deployer) deploy(ctx context.Context, a store.App, log io.Writer, opts startOpts) error {
 	a.Replicas = max(a.Replicas, 1)
+	if opts.rollbackTo > 0 { // never touches the network, the checkout or the build
+		return d.rollback(ctx, a, opts.rollbackTo, log)
+	}
 	useCache := false
 	// Containers get their caches from BuildKit mounts in the image build, not from the host.
 	if d.Cache != nil && !a.IsDocker() {

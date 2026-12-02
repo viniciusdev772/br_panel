@@ -41,6 +41,9 @@ Convenção: em `NOME` você coloca o nome da app ou do banco; `--opção VALOR`
 | `apps stop NOME` | Desliga a app (o site sai do ar) | | `brpanel apps stop loja` |
 | `apps restart NOME` | Reinicia (com várias instâncias, uma por vez) | | `brpanel apps restart loja` |
 | `apps logs NOME` | Mostra o log | `--kind service` (app rodando) ou `--kind deploy` (último deploy), `--lines N` (10 a 5000) | `brpanel apps logs loja --kind deploy --lines 100` |
+| `apps releases NOME` | Lista as versões de um app Docker (uma por deploy) e diz quais podem voltar | | `brpanel apps releases loja` |
+| `apps rollback NOME [VERSAO]` | Volta um app Docker a uma versão anterior (padrão: a anterior), sem build; a atual segue no ar até a antiga ficar saudável | `--yes` obrigatório | `brpanel apps rollback loja 3 --yes` |
+| `apps exec NOME -- COMANDO` | Roda um comando dentro do contêiner de um app Docker (até 100 s e 256 KiB); sai com erro se o código não for 0 | `--instance N`, `--service NOME`, `--argv` (sem shell, para imagens sem sh) | `brpanel apps exec loja -- 'ls -la /app'` |
 | `apps delete NOME` | Exclui a app, o serviço, o site **e as pastas de armazenamento com os backups delas**. Não apaga bancos | `--yes` obrigatório | `brpanel apps delete loja --yes` |
 
 **Opções de configuração** (valem em `apps create` e `apps set`): `--branch BRANCH` (padrão `main`),

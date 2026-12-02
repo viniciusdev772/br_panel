@@ -483,6 +483,13 @@ Configuração. Aqui o painel **não** cria nenhum app ou banco em contêiner ai
   autoridades de certificado dele (em ambientes com proxy/espelho próprios o build falha por TLS). O padrão continua o driver
   `docker` com fila e pré-checagens (o ambiente do build é uma lista fixa: variáveis `BUILDX_*` do servidor não são repassadas).
 
+### Versões, rollback e console (apps em contêiner)
+
+- **Rollback** (`POST /apps/{name}/rollback`, campo `seq`): `Deployer.Rollback` passa por `start()` com `startOpts{rollbackTo}`, então usa o mesmo `BeginDeploy` (recusado durante um deploy), log, limite de tempo e eventos. `deploy()` chama `rollback()` como primeira instrução: sem `git`, sem build, sem pull. A versão alvo precisa estar `retired` e com a imagem presente (`CheckRollback`); vira uma **nova** release (seq seguinte) que reaproveita a tag `brpanel/<app>:rN` do alvo e o retrato (`snapshot`) dela, ativada pelo mesmo `activate` do deploy (bluegreen, porta ociosa, gate de saúde, troca do Nginx). A linha do app não muda. Falha no gate = a versão atual continua e a tentativa fica `failed`. A retenção conta referências à tag, então a imagem compartilhada não some.
+- **Remover versão** (`POST /apps/{name}/release-delete`): `Store.DropRelease` vira a linha em `pruned` (histórico) e a imagem só é removida se nenhuma release a usa. A versão no ar e as em construção são recusadas.
+- **Console** (`POST /apps/{name}/exec`: `cmd` até 2000 caracteres sem NUL, `instance`, `argv`): `Deployer.Exec` acha o contêiner `running` da instância na release ativa e chama `docker.Client.Exec` (`sh -c cmd`, ou as palavras direto com `argv`). A resposta é `text/plain` enviada por pedaço, cortada em 256 KiB, com `[exit N]` na última linha (124 = tempo esgotado em 100 s, 126 = não executou). O `WriteTimeout` global de 30 s é estendido com `ResponseController`. Ao estourar o tempo ou o cliente sair, `docker.Client.Exec` mata o processo pelo `Pid` do host (o `timeout` da imagem não é usado). O evento `console` guarda app, instância, código de saída e os 40 primeiros caracteres do comando com `CHAVE=valor` e `://usuário:senha@` mascarados.
+- **API e CLI**: `GET /api/apps/{name}/releases` (`cli.ReleaseInfo`, sem o env do retrato); `apps releases` (leitura livre para a IA), `apps rollback` (precisa `--yes`; aprovação na IA) e `apps exec` (retida da IA: comandos arbitrários e saída com segredos). `apps exec` lê o corpo de texto e sai com 1 quando o código do processo não é 0.
+
 ### Métricas de contêiner
 
 `monitor.Run(ctx, st, docker)` lista os contêineres `brpanel.managed=1` em execução uma vez por rodada e agrupa por

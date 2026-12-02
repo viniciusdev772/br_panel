@@ -2,7 +2,10 @@ package deploy
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/viniciusdev772/br_panel/internal/docker"
@@ -71,4 +74,147 @@ func (d *Deployer) retainReleases(ctx context.Context, dk *docker.Client, a stor
 // out (start() cancels it when the app is deleted).
 func detached(d time.Duration) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), d)
+}
+
+// Rollback activates an earlier release again, without a build. It goes through start() so it
+// shares the deploy's compare-and-set (a rollback is refused while a deploy runs), log, time limit
+// and events. It returns false when a deploy is already running.
+func (d *Deployer) Rollback(name string, seq int) bool {
+	return d.start(name, fmt.Sprintf("rollback para v%d", seq), startOpts{rollbackTo: seq})
+}
+
+// CheckRollback says whether release seq of a can be activated again: it must be a finished
+// release, not the one in service, and its image must still be on the host. The handler asks
+// before starting the run so the person gets the answer at once; the run asks again.
+func (d *Deployer) CheckRollback(ctx context.Context, a store.App, seq int) (store.Release, error) {
+	if !a.IsDocker() {
+		return store.Release{}, errors.New("o rollback está disponível só para apps Docker")
+	}
+	target, ok := d.Store.GetRelease(a.Name, seq)
+	if !ok {
+		return target, fmt.Errorf("a versão v%d não existe", seq)
+	}
+	switch {
+	case target.Status == store.ReleaseActive:
+		return target, fmt.Errorf("a versão v%d já está no ar", seq)
+	case target.Status == store.ReleasePruned || target.Image == "":
+		return target, fmt.Errorf("a imagem da versão v%d já foi removida", seq)
+	case target.Status != store.ReleaseRetired:
+		return target, fmt.Errorf("a versão v%d não chegou a ficar pronta (%s) e não pode ser reativada", seq, target.Status)
+	}
+	dk, err := d.client(ctx)
+	if err != nil {
+		return target, err
+	}
+	if _, err := dk.InspectImage(ctx, target.Image); err != nil {
+		if docker.IsNotFound(err) {
+			return target, fmt.Errorf("a imagem da versão v%d não está mais no servidor (alguém a removeu do Docker)", seq)
+		}
+		return target, err
+	}
+	return target, nil
+}
+
+// rollback is the whole of a deploy when startOpts.rollbackTo is set: no clone, no build, no pull.
+// The target's image runs again with the environment and settings it had (its snapshot); the app
+// row is not touched, so the next normal deploy uses today's configuration. It is a new release
+// that shares the target's image tag, and goes through the same gate and blue/green switch.
+func (d *Deployer) rollback(ctx context.Context, a store.App, seq int, log io.Writer) error {
+	target, err := d.CheckRollback(ctx, a, seq)
+	if err != nil {
+		return err
+	}
+	dk, err := d.client(ctx)
+	if err != nil {
+		return err
+	}
+	at := appAt(a, target)
+	fmt.Fprintf(log, "voltando para a versão v%d (imagem %s), sem baixar nem construir nada\n", target.Seq, target.Image)
+	art, err := dockerBackend{d}.artifactOf(ctx, dk, at, target.Image, log)
+	if err != nil {
+		return err
+	}
+	if target.Owner != "" {
+		art.Owner = target.Owner
+	}
+	rel, err := d.Store.BeginRelease(a.Name, fmt.Sprintf("rollback para v%d", seq), target.Commit, target.CommitMsg, target.Snapshot)
+	if err != nil {
+		return fmt.Errorf("registrar a versão: %w", err)
+	}
+	rc := &runCtx{app: at, log: log, release: rel}
+	rc.publish = func(ctx context.Context) error { return d.publishApp(ctx, rc.app, log) }
+	unlock, err := d.lockApp(ctx, a.Name)
+	if err != nil {
+		return d.failRelease(rc, art, err)
+	}
+	defer unlock()
+	if err := d.failRelease(rc, art, dockerBackend{d}.activate(ctx, rc, art)); err != nil {
+		return err
+	}
+	d.Store.AddEventT(store.TopicRollback, "warn", "deploy", a.Name, fmt.Sprintf("Revertido para a versão v%d", seq))
+	return nil
+}
+
+// DeleteRelease drops a finished release: the row stays as history and its image goes, unless
+// another release still runs from the same tag. The release in service cannot be dropped.
+func (d *Deployer) DeleteRelease(ctx context.Context, a store.App, seq int) error {
+	if !a.IsDocker() {
+		return errors.New("as versões existem só em apps Docker")
+	}
+	r, err := d.Store.DropRelease(a.Name, seq)
+	if err != nil {
+		return err
+	}
+	if r.Image == "" || d.Store.ImageReferenced(r.Image) {
+		return nil
+	}
+	dk, err := d.client(ctx)
+	if err != nil {
+		return nil // the row is already history; the panel-side prune removes the tag later
+	}
+	if _, err := dk.RemoveImage(ctx, r.Image, false); err != nil && !docker.IsNotFound(err) && !docker.IsConflict(err) {
+		return fmt.Errorf("a versão foi removida, mas não consegui apagar a imagem %s: %w", r.Image, err)
+	}
+	return nil
+}
+
+// Exec runs one command inside a running container of a docker app (the active release's
+// instance) and copies its output to out. It returns the exit code once the process ended; when
+// ctx ends first, the process is killed through its host PID (docker.Client.Exec). cmd is the
+// argv: wrap it in {"sh","-c",…} for a shell line.
+func (d *Deployer) Exec(ctx context.Context, a store.App, instance int, service string, cmd []string, out io.Writer) (int, error) {
+	if !a.IsDocker() {
+		return -1, errors.New("o console está disponível só para apps Docker")
+	}
+	if service != "" {
+		return -1, errors.New("--service vale só para apps Docker Compose")
+	}
+	if len(cmd) == 0 {
+		return -1, errors.New("informe o comando")
+	}
+	dk, err := d.client(ctx)
+	if err != nil {
+		return -1, err
+	}
+	list, _, err := d.activeContainers(ctx, dk, a.Name)
+	if err != nil {
+		return -1, err
+	}
+	var id string
+	for _, c := range list {
+		if instanceOf(c) == instance && c.State == "running" {
+			id = c.ID
+		}
+	}
+	if id == "" {
+		return -1, fmt.Errorf("a instância %d não está rodando; veja o estado do app e faça um deploy se preciso", instance)
+	}
+	res, err := dk.Exec(ctx, id, docker.ExecSpec{Cmd: cmd}, out, out)
+	if err != nil {
+		if strings.Contains(err.Error(), "executable file not found") || strings.Contains(err.Error(), "no such file or directory") {
+			return -1, fmt.Errorf("o programa não existe na imagem: %w (imagens enxutas não têm shell; use a opção \"sem shell\" com o caminho completo do programa)", err)
+		}
+		return -1, err
+	}
+	return res.ExitCode, nil
 }

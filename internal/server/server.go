@@ -285,6 +285,10 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /tools/node/status", s.protected(s.handleNodeStatus))
 	mux.HandleFunc("POST /apps/detect", s.protected(s.handleDetect))
 	mux.HandleFunc("POST /apps/{name}/env", s.protected(s.handleEnvSave))
+	mux.HandleFunc("GET /api/apps/{name}/releases", s.protected(s.handleAPIReleases))
+	mux.HandleFunc("POST /apps/{name}/rollback", s.protected(s.handleRollback))
+	mux.HandleFunc("POST /apps/{name}/release-delete", s.protected(s.handleReleaseDelete))
+	mux.HandleFunc("POST /apps/{name}/exec", s.protected(s.handleExec))
 	mux.HandleFunc("GET /databases/new", s.protected(s.handleDBNew))
 	mux.HandleFunc("POST /databases", s.protected(s.handleDBCreate))
 	mux.HandleFunc("POST /databases/install", s.protected(s.handleDBInstall))
@@ -373,7 +377,8 @@ type page struct {
 	VolumeBackups  []volume.Info
 	VolumeSchedule string
 	VolumeBusy     string
-	ActiveSeq      int // docker apps: the release number in service
+	ActiveSeq      int             // docker apps: the release number in service
+	Releases       []store.Release // docker apps: the versions, newest first
 
 	Tpls []templates.Template
 	Tpl  templates.Template

@@ -172,6 +172,10 @@ O checkout `<data>/apps/<app>/src` é reaproveitado (`git fetch --depth 1` + `re
 | `GET /databases/{name}/backups/{file}` | sessão | Download de backup (nome validado) |
 | `POST /databases/{name}/{start\|stop\|restart\|backup\|restore\|backup-delete\|schedule\|regenerate\|public\|delete}` | sessão+CSRF | Ações |
 | `POST /apps/{name}/env` | sessão+CSRF | Salvar variáveis (valida referências a bancos) |
+| `GET /api/apps/{name}/releases` | sessão | Versões de um app Docker (`cli.ReleaseInfo`) |
+| `POST /apps/{name}/rollback` | sessão+CSRF | Reativa uma versão anterior (campo `seq`), sem build |
+| `POST /apps/{name}/release-delete` | sessão+CSRF | Remove uma versão antiga e a imagem dela (campo `seq`) |
+| `POST /apps/{name}/exec` | sessão+CSRF | Console: um comando no contêiner, saída em texto (100 s, 256 KiB) |
 | `GET/POST /settings` | sessão (+CSRF) | Configurações |
 | `GET /docker`, `GET /api/docker`, `GET /docker/install/log` | sessão | Tela do Docker (Visão geral, Registros, Configuração), JSON `cli.DockerInfo` (sem senhas) e log da instalação |
 | `POST /docker/install`, `POST /docker/settings`, `POST /docker/daemon` | sessão+CSRF | Instalar/usar o Docker existente (em segundo plano), salvar os `docker_*`, e `action=preview\|apply\|restart` do `daemon.json` |

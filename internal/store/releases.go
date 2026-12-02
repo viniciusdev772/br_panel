@@ -254,3 +254,26 @@ func (s *Store) SweepBuilding(before time.Time) {
 	_, _ = s.db.Exec(`UPDATE releases SET status = ?, error = ?, finished = ? WHERE status = ? AND created <= ?`,
 		ReleaseFailed, "interrompida pelo reinício do painel", time.Now().Unix(), ReleaseBuilding, before.Unix())
 }
+
+// ErrReleaseBusy is returned when a release cannot be dropped because it is in service or being built.
+var ErrReleaseBusy = errors.New("a versão está no ar ou sendo construída")
+
+// DropRelease turns one finished release into history: its row stays, its image is cleared (the
+// caller removes the tag when ImageReferenced says nothing else uses it). The release in service
+// and one being built are refused. It returns the row as it was.
+func (s *Store) DropRelease(app string, seq int) (Release, error) {
+	r, ok := s.GetRelease(app, seq)
+	if !ok {
+		return Release{}, errors.New("essa versão não existe")
+	}
+	switch r.Status {
+	case ReleaseActive, ReleaseBuilding:
+		return r, ErrReleaseBusy
+	case ReleasePruned:
+		return r, errors.New("essa versão já foi removida")
+	}
+	if _, err := s.db.Exec(`UPDATE releases SET status = ?, image = '', image_id = '' WHERE id = ?`, ReleasePruned, r.ID); err != nil {
+		return r, err
+	}
+	return r, nil
+}

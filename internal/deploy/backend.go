@@ -185,15 +185,3 @@ func (d *Deployer) Scale(ctx context.Context, a store.App, n int, log io.Writer)
 	defer unlock()
 	return d.backendFor(a).scale(ctx, a, n, log)
 }
-
-// Exec runs one command inside a running container of a docker app. Systemd apps have no
-// container to enter.
-func (d *Deployer) Exec(ctx context.Context, a store.App, instance int, service string, cmd []string, out io.Writer) (int, error) {
-	if !a.IsDocker() {
-		return -1, errors.New("o console está disponível só para apps Docker")
-	}
-	return -1, errDockerUnavailable
-}
-
-// errDockerUnavailable is what the console answers until the exec package lands.
-var errDockerUnavailable = errors.New("o console de apps Docker ainda não está disponível nesta versão do painel")
