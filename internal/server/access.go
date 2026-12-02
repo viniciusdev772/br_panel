@@ -53,6 +53,9 @@ func (s *Server) accessLinks(a store.App) []accessLink {
 		if fromTpl {
 			l.Note = strings.ReplaceAll(tpl.MainUse, "{{url}}", l.URL)
 		}
+		if validate.IsAutoDomain(a.Domain) {
+			l.Note = strings.TrimSpace(l.Note + " Endereço automático de teste (sslip.io), só em HTTP. Para HTTPS, troque por um domínio próprio em Editar.")
+		}
 		out = append(out, l)
 	}
 	uses := map[int]templates.Endpoint{} // container port -> endpoint of the template

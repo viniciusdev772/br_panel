@@ -130,6 +130,7 @@
     <h2 class="step-title">Onde as pessoas vão acessar?</h2>
     <p class="step-lead">Com um domínio, o painel configura o Nginx e emite o certificado SSL. Sem domínio, a aplicação fica disponível só pela porta do servidor.</p>
     {{template "field" dict "name" "domain" "label" "Domínio (opcional)" "value" .App.Domain "hint" "Por exemplo app.exemplo.com.br. O DNS do domínio precisa apontar para este servidor."}}
+    {{template "autodomain" dict "field" "domain"}}
   </section>
 
   <section class="step" data-title="Desempenho">

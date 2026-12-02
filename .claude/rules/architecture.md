@@ -11,7 +11,7 @@ deploy      → templates, buildcache, cloudflare, nodeenv, dbengine, detect, ex
 dbengine    → execx, settings, store, systemd, validate, docker
 monitor     → store, sysinfo, systemd, docker
 autoscale   → store
-nginx       → execx, settings          store → settings, secretbox     settings → ai, cloudflare, githubapp, nodeenv, validate
+nginx       → execx, settings, validate store → settings, secretbox     settings → ai, cloudflare, githubapp, nodeenv, validate
 docker      → execx, validate          (nunca importa store, settings nem deploy: recebe valores simples)
 ai          → cli (só o catálogo)
 systemd     → sysinfo                  detect → validate

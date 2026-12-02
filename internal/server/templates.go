@@ -154,16 +154,35 @@ func (s *Server) handleTemplateInstall(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, "template", page{Title: t.Name, Tpl: t, Form: form, TplFields: s.tplFieldViews(t, form), Error: err.Error()})
 	}
 
+	// "auto" asks for the automatic sslip.io address; an endpoint gets <name>-<endpoint>.
+	var autoErr error
+	expand := func(key, label string) string {
+		d, err := s.expandAuto(label, form[key])
+		if err != nil {
+			autoErr = errors.Join(autoErr, err)
+			return ""
+		}
+		return d
+	}
+	domain := expand("domain", form["name"])
 	domains := map[string]string{}
 	for _, e := range t.Endpoints() {
 		f := templates.EndpointField(e)
 		form[f] = strings.ToLower(strings.TrimSpace(r.PostFormValue(f)))
-		domains[e.ID] = form[f]
+		domains[e.ID] = expand(f, form["name"]+"-"+e.ID)
 	}
 	answers, err := s.readTemplateFields(r, t, form)
+	if err == nil {
+		err = autoErr
+	}
 	var plan templates.Plan
 	if err == nil {
-		plan, err = t.Instantiate(templates.Input{Name: form["name"], Domain: form["domain"], Version: form["version"], Runtime: form["runtime"], Domains: domains, Fields: answers})
+		form["domain"] = domain
+		for _, e := range t.Endpoints() {
+			form[templates.EndpointField(e)] = domains[e.ID]
+		}
+		plan, err = t.Instantiate(templates.Input{Name: form["name"], Domain: domain, Version: form["version"], Runtime: form["runtime"],
+			Domains: domains, Fields: answers, PlainHTTP: validate.IsAutoDomain(domain)})
 	}
 	if err == nil {
 		err = errors.Join(validate.Name(form["name"]), validate.Domain(form["domain"]))

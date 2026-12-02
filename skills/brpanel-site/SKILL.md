@@ -27,6 +27,18 @@ brpanel apps deploy loja --wait
 O deploy configura o Nginx e emite o certificado SSL (Let's Encrypt). Se a emissão falhar, o site
 fica em HTTP e o próximo deploy tenta de novo: confira o DNS e repita o deploy.
 
+**Sem domínio próprio** (só para testar): `--domain auto` gera `loja.192-0-2-10.sslip.io`, que já
+aponta para o servidor sem mexer em DNS. Fica **só em HTTP** (o painel não pede certificado para
+sslip.io). Para HTTPS, troque depois por um domínio de verdade com `apps set --domain`.
+
+```sh
+brpanel apps set loja --domain auto
+brpanel apps deploy loja --wait
+```
+
+Se vier `ERRO: não foi possível descobrir o IP público`, o servidor está atrás de NAT (AWS, Google
+Cloud, Oracle): a pessoa informa o IP em Configurações > IP público do servidor.
+
 ## Domínios extras e redirecionamento (www)
 
 Servir o mesmo site em outro endereço (ganha certificado próprio, emitido em segundo plano):

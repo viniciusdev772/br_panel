@@ -82,3 +82,23 @@ func TestFieldsReachEveryRuntime(t *testing.T) {
 		t.Errorf("categorias: %q", Categories())
 	}
 }
+
+func TestPlainHTTPAddresses(t *testing.T) {
+	n, _ := Get("n8n")
+	p, err := n.Instantiate(Input{Name: "flows", Runtime: "docker", Domain: "flows.192-0-2-10.sslip.io", PlainHTTP: true})
+	if err != nil || !strings.Contains(p.Env, "WEBHOOK_URL=http://flows.192-0-2-10.sslip.io/") || strings.Contains(p.Env, "https://") {
+		t.Fatalf("n8n em HTTP: %v\n%s", err, p.Env)
+	}
+	p, err = n.Instantiate(Input{Name: "flows", Runtime: "docker", Domain: "flows.example.com"})
+	if err != nil || !strings.Contains(p.Env, "WEBHOOK_URL=https://flows.example.com/") {
+		t.Fatalf("n8n com domínio: %v\n%s", err, p.Env)
+	}
+	v, _ := Get("vaultwarden")
+	if _, err := v.Instantiate(Input{Name: "cofre", Domain: "cofre.192-0-2-10.sslip.io", PlainHTTP: true}); err == nil || !strings.Contains(err.Error(), "HTTPS") {
+		t.Errorf("vaultwarden em HTTP: %v", err)
+	}
+	g, _ := Get("ghost")
+	if p, err := g.Instantiate(Input{Name: "blog", Domain: "blog.192-0-2-10.sslip.io", PlainHTTP: true}); err != nil || !strings.Contains(p.Env, "url=http://blog.192-0-2-10.sslip.io") {
+		t.Errorf("ghost em HTTP: %v\n%s", err, p.Env)
+	}
+}

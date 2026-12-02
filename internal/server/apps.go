@@ -145,7 +145,14 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 			name = deploy.SuggestName(strings.TrimSpace(r.PostFormValue("repo")))
 		}
 	}
+	autoErr := s.expandAutoField(r, "domain", name)
+	if autoErr != nil {
+		r.PostForm.Set("domain", "") // read the rest of the form for the error page; autoErr wins
+	}
 	a, err := appFromForm(r, name)
+	if autoErr != nil {
+		err = autoErr
+	}
 	if err == nil {
 		err = s.checkDockerRefs(a)
 	}
@@ -228,7 +235,14 @@ func (s *Server) handleEdit(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	autoErr := s.expandAutoField(r, "domain", old.Name)
+	if autoErr != nil {
+		r.PostForm.Set("domain", old.Domain)
+	}
 	a, err := appFromFormFor(r, old.Name, &old)
+	if autoErr != nil {
+		err = autoErr
+	}
 	if err == nil && old.IsDocker() {
 		// The reservation of a docker app is fixed once it has a live release: its containers hold
 		// those ports, and a deploy only moves between the two blocks.

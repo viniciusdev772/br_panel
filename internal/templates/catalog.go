@@ -85,9 +85,9 @@ var catalog = []Template{
 		Docs:        "https://github.com/dani-garcia/vaultwarden/wiki",
 		After:       "Abra o endereço e crie a sua conta. Depois, para ninguém mais se cadastrar, troque SIGNUPS_ALLOWED para false na aba Variáveis e faça um deploy.",
 		DomainHint:  "Obrigatório: os aplicativos e extensões do Bitwarden só aceitam servidor com HTTPS. Ex.: senhas.exemplo.com.br",
-		NeedsDomain: true,
-		MainLabel:   "Cofre web",
-		MainUse:     "Nos aplicativos e extensões do Bitwarden, escolha \"auto-hospedado\" e informe {{url}} como endereço do servidor.",
+		NeedsDomain: true, NeedsHTTPS: true,
+		MainLabel: "Cofre web",
+		MainUse:   "Nos aplicativos e extensões do Bitwarden, escolha \"auto-hospedado\" e informe {{url}} como endereço do servidor.",
 		Fields: []Field{{Key: "SIGNUPS_ALLOWED", Label: "Permitir criar contas novas", Kind: FieldBool, Default: "true",
 			Hint: "Deixe ligado para criar a sua conta; depois desligue (aba Variáveis) para ninguém mais se cadastrar."}},
 		Docker: &DockerPreset{

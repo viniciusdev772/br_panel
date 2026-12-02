@@ -31,6 +31,7 @@
   <div class="card"><div class="card-body">
     {{template "field" dict "name" "panel_domain" "label" "Domínio do painel (opcional)" "value" .Set.PanelDomain "hint" "Ex.: painel.exemplo.com.br. O DNS precisa apontar para este servidor; o painel é publicado via Nginx."}}
     {{template "field" dict "name" "acme_email" "label" "E-mail do Let's Encrypt (opcional)" "value" .Set.AcmeEmail "autocomplete" "email" "hint" "Com e-mail, o SSL é emitido e renovado automaticamente para o painel e para os domínios das aplicações."}}
+    {{template "field" dict "name" "public_ip" "label" "IP público do servidor (opcional)" "value" .Set.PublicIP "autocomplete" "off" "hint" (printf "Usado no endereço automático (nome.IP.sslip.io). Em branco, o painel usa o IP da placa de rede%s. Preencha em nuvens que ficam atrás de NAT (AWS, Google Cloud, Oracle): ali o IP da placa é privado." (or (and publicIP (printf " (agora: %s)" publicIP)) ""))}}
   </div></div>
 
   <h2 class="section-title">Execução das aplicações</h2>
