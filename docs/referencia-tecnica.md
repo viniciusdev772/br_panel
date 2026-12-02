@@ -180,12 +180,12 @@ n8n, Uptime Kuma e Gitea têm as duas formas; os demais só existem como contêi
 | Grafana | `grafana/grafana` | senha de admin gerada em `GF_SECURITY_ADMIN_PASSWORD` |
 | File Browser, IT Tools | `filebrowser/filebrowser`, `corentinth/it-tools` | |
 | Adminer, pgweb | `adminer`, `sosedoff/pgweb` | sem login próprio: proteger com senha no Nginx |
-| MinIO | `quay.io/minio/minio` | console na porta do app; API S3 (9000) não publicada; a edição comunitária não recebe mais imagens novas |
+| MinIO | `pgsty/minio` (fork da comunidade) | console na porta do app; API S3 (9000) não publicada. A MinIO retirou as imagens da edição comunitária (`quay.io/minio/minio` responde 401) e arquivou o projeto; o fork mantém o mesmo servidor e comando |
 | Umami | `ghcr.io/umami-software/umami:postgresql-v…` | cria um PostgreSQL em contêiner `<app>-pg` e põe `DATABASE_URL=${{<app>-pg.URL}}`; o primeiro deploy espera o banco ficar pronto |
 | WordPress | compose (`wordpress:…-apache` + `mariadb`) | senhas em `DB_PASSWORD` / `DB_ROOT_PASSWORD`, interpoladas no compose |
 | Ghost | `ghost:…-alpine` (SQLite) | exige domínio para os links |
 
-As tags foram conferidas nos registros no dia da escrita; o resumo da imagem (digest) não é fixado porque nem todo projeto o publica. Se a criação do banco ou do armazenamento falhar, o app e os bancos já criados são removidos.
+n8n, Adminer e Ghost escutam em `::` por padrão e param em servidores com IPv6 desligado no kernel; por isso as receitas fixam `0.0.0.0` (`N8N_LISTEN_ADDRESS`, comando `php -S 0.0.0.0:8080` e `server__host`). Todas as receitas foram rodadas num daemon real com o endurecimento do painel (capabilities do preset `standard`, `no-new-privileges`, `init`, usuário e pastas montadas com o dono da imagem). As tags foram conferidas nos registros no dia da escrita; o resumo da imagem (digest) não é fixado porque nem todo projeto o publica. Se a criação do banco ou do armazenamento falhar, o app e os bancos já criados são removidos.
 
 **Criar um template novo** é uma entrada em `internal/templates/catalog.go`: um repositório Git (versão = tag) ou arquivos próprios, o comando de build e o de início (uma linha cada; scripts maiores vão em `Files`), variáveis (`Secret` gera um valor aleatório), e a pasta de armazenamento. Um teste valida o catálogo, e o template só deve ser listado depois de instalado num servidor de verdade. Binários baixados precisam de soma SHA-256 publicada pelo projeto.
 

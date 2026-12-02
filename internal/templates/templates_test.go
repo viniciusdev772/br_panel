@@ -198,6 +198,40 @@ func TestDockerPresetsAreValid(t *testing.T) {
 	}
 }
 
+// TestDockerPresetsListenOnIPv4 pins the fixes for images that bind "::" by default and exit on a
+// host with IPv6 off (checked on a real daemon), and keeps MinIO off the images MinIO withdrew.
+func TestDockerPresetsListenOnIPv4(t *testing.T) {
+	env := func(id, key string) string {
+		tp, _ := Get(id)
+		for _, e := range tp.Docker.Env {
+			if e.Key == key {
+				return e.Value
+			}
+		}
+		return ""
+	}
+	if env("n8n", "N8N_LISTEN_ADDRESS") != "0.0.0.0" {
+		t.Error("n8n em contêiner precisa de N8N_LISTEN_ADDRESS=0.0.0.0")
+	}
+	if env("ghost", "server__host") != "0.0.0.0" {
+		t.Error("ghost precisa de server__host=0.0.0.0")
+	}
+	if ad, _ := Get("adminer"); !strings.Contains(ad.Docker.Cmd, "0.0.0.0:8080") {
+		t.Errorf("adminer escuta em [::] sem o comando próprio: %q", ad.Docker.Cmd)
+	}
+	n8n, _ := Get("n8n")
+	for _, e := range n8n.Env {
+		if e.Key == "N8N_LISTEN_ADDRESS" {
+			t.Error("a forma systemd do n8n usa $HOST no comando; a variável não pode vazar para ela")
+		}
+	}
+	for _, tp := range All() {
+		if tp.Docker != nil && (strings.Contains(tp.Docker.Image, "quay.io/minio") || strings.HasPrefix(tp.Docker.Image, "minio/")) {
+			t.Errorf("%s usa uma imagem que a MinIO retirou: %s", tp.ID, tp.Docker.Image)
+		}
+	}
+}
+
 func TestInstantiateRuntimes(t *testing.T) {
 	n8n, _ := Get("n8n")
 	if got := n8n.Runtimes(); len(got) != 2 || got[0] != RuntimeSystemd || n8n.DefaultRuntime() != RuntimeSystemd {
