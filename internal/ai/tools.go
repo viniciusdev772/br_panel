@@ -15,12 +15,12 @@ import (
 // server and wait for the user, the rest are never offered to a model (secrets, login, self-update,
 // long waits). TestEveryCommandIsClassified fails when a new command is not listed.
 var (
-	free = set("status", "events", "apps list", "apps show", "apps logs", "dbs list", "dbs show", "templates list", "templates show", "cache status", "docker status", "docker registry-list")
+	free = set("status", "events", "apps list", "apps show", "apps logs", "dbs list", "dbs show", "templates list", "templates show", "cache status", "docker status", "docker registry-list", "docker ps", "docker images", "docker df")
 
 	confirm = set("apps create", "apps set", "apps deploy", "apps start", "apps stop", "apps restart", "apps delete",
 		"apps env-set", "apps env-unset", "apps domain-add", "apps domain-remove", "apps maintenance", "apps limits",
 		"dbs create", "dbs start", "dbs stop", "dbs restart", "dbs backup", "dbs delete",
-		"templates install", "cache prune", "cache clear", "docker install", "docker registry-remove")
+		"templates install", "cache prune", "cache clear", "docker install", "docker registry-remove", "docker prune")
 
 	// withheld: they print or take secrets (env values, passwords, tokens, raw requests), act on the
 	// program itself, or block for minutes.

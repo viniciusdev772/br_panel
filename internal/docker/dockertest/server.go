@@ -80,6 +80,7 @@ type Server struct {
 	calls  []Call
 	events []event
 	evCh   chan struct{}
+	dropCh chan struct{} // closed by DropEventStreams: open /events streams end
 	subnet int
 }
 
@@ -131,6 +132,7 @@ type ctr struct {
 	nanoCPUs  int64
 	pidsLimit *int64
 	restart   string
+	health    string // overrides the always-healthy default (SetHealth)
 }
 
 type netw struct {
@@ -177,7 +179,7 @@ func New(t testing.TB) *Server {
 		t: t, Sock: filepath.Join(dir, "d.sock"), api: "1.56",
 		ctrs: map[string]*ctr{}, imgs: map[string]*img{}, remote: map[string]ImageSpec{},
 		nets: map[string]*netw{}, vols: map[string]*vol{}, execs: map[string]*exe{},
-		evCh: make(chan struct{}),
+		evCh: make(chan struct{}), dropCh: make(chan struct{}),
 	}
 	ln, err := net.Listen("unix", s.Sock)
 	if err != nil {
@@ -282,6 +284,37 @@ func (s *Server) ContainerNames() []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// Emit publishes a daemon event (type "container", action "oom" or "health_status: unhealthy",
+// ...) with the container's name and labels as attributes, like the real daemon.
+func (s *Server) Emit(typ, action, container string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	attrs := map[string]string{"name": container}
+	id := container
+	if c := s.find(container); c != nil {
+		attrs, id = s.ctrAttrs(c), c.id
+	}
+	s.emit(typ, action, id, attrs)
+}
+
+// SetHealth sets what the container's inspect reports as Health.Status ("unhealthy", "healthy",
+// "starting"); the daemon event is not emitted (use Emit).
+func (s *Server) SetHealth(container, status string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c := s.find(container); c != nil {
+		c.health = status
+	}
+}
+
+// DropEventStreams ends every open /events stream (a daemon restart or a network drop).
+func (s *Server) DropEventStreams() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	close(s.dropCh)
+	s.dropCh = make(chan struct{})
 }
 
 // Crash makes a running container exit by itself with code (what an app crash looks like).
@@ -394,6 +427,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.eventsAPI(w, r)
 	case path == "/system/df" && r.Method == http.MethodGet:
 		s.df(w)
+	case path == "/build/prune" && r.Method == http.MethodPost:
+		s.writeJSON(w, 200, map[string]any{"CachesDeleted": []string{"bc1"}, "SpaceReclaimed": 2048})
 	default:
 		s.fail(w, http.StatusNotFound, "page not found: %s %s", r.Method, path)
 	}
@@ -818,8 +853,12 @@ func (s *Server) stateJSON(c *ctr) map[string]any {
 	if !c.finished.IsZero() {
 		st["FinishedAt"] = c.finished.UTC().Format(time.RFC3339Nano)
 	}
-	if hc := s.imgSpec(c).Healthcheck; len(hc) > 0 && c.status == "running" {
-		st["Health"] = map[string]any{"Status": "healthy", "FailingStreak": 0, "Log": []any{}}
+	if hc := s.imgSpec(c).Healthcheck; (len(hc) > 0 || c.health != "") && c.status == "running" {
+		status := "healthy"
+		if c.health != "" {
+			status = c.health
+		}
+		st["Health"] = map[string]any{"Status": status, "FailingStreak": 0, "Log": []any{}}
 	}
 	return st
 }
@@ -1723,11 +1762,12 @@ func (s *Server) eventsAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	enc := json.NewEncoder(w)
 	idx := 0
+	s.mu.Lock()
+	drop := s.dropCh
 	if since.IsZero() {
-		s.mu.Lock()
 		idx = len(s.events) // only new events
-		s.mu.Unlock()
 	}
+	s.mu.Unlock()
 	for {
 		s.mu.Lock()
 		batch := append([]event(nil), s.events[idx:]...)
@@ -1755,6 +1795,8 @@ func (s *Server) eventsAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		select {
 		case <-r.Context().Done():
+			return
+		case <-drop:
 			return
 		case <-ch:
 		}

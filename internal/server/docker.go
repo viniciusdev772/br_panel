@@ -38,10 +38,12 @@ type dockerOps struct {
 	reload     func(ctx context.Context, log io.Writer) error
 	restart    func(ctx context.Context, log io.Writer) error
 	metadata   func(ctx context.Context, log io.Writer, unitDir string, on bool) error
+	ufw        func(ctx context.Context) string // host firewall state for the exposure view (dockerobjects.go)
 }
 
 func (s *Server) initDockerOps() {
 	s.dk.reload, s.dk.restart, s.dk.metadata = docker.Reload, docker.Restart, docker.SetBlockMetadata
+	s.dk.ufw = ufwStatus
 	s.dk.hasBinary = func() bool { _, err := exec.LookPath("docker"); return err == nil }
 	s.dk.install = func(ctx context.Context, log io.Writer) error {
 		in := &docker.Installer{Log: log, Client: s.dep.Docker}

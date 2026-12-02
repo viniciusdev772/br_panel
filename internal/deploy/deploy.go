@@ -142,6 +142,8 @@ type Deployer struct {
 	volMu   sync.Mutex // guards the volume backup/restore running on each app
 	volBusy map[string]string
 
+	dkw dockerWatchState // container watcher and janitor state (dockerwatch.go, dockerjanitor.go)
+
 	probe      portProbe // what the post-deploy port check looks at (portcheck.go)
 	watchTimes portWatch
 }

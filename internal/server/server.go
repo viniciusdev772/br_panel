@@ -115,6 +115,8 @@ func (s *Server) Run(ctx context.Context) error {
 	go autoscale.Run(ctx, s.store, s.dep)
 	go s.dbm.RunScheduler(ctx)
 	go s.dep.RunVolumeScheduler(ctx)
+	go s.dep.RunDockerJanitor(ctx)
+	go s.dep.RunDockerWatcher(ctx)
 	go s.serveCLI(ctx)
 	if s.configured.Load() {
 		if s.settings().PanelDomain != "" {
@@ -242,6 +244,14 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /docker/daemon", s.protected(s.handleDockerDaemon))
 	mux.HandleFunc("POST /docker/registries", s.protected(s.handleDockerRegistryAdd))
 	mux.HandleFunc("POST /docker/registries/{id}/delete", s.protected(s.handleDockerRegistryDelete))
+	mux.HandleFunc("GET /api/docker/containers", s.protected(s.handleAPIContainers))
+	mux.HandleFunc("GET /api/docker/images", s.protected(s.handleAPIImages))
+	mux.HandleFunc("GET /api/docker/volumes", s.protected(s.handleAPIVolumes))
+	mux.HandleFunc("GET /api/docker/networks", s.protected(s.handleAPINetworks))
+	mux.HandleFunc("GET /api/docker/df", s.protected(s.handleAPIDockerDF))
+	mux.HandleFunc("GET /api/docker/exposure", s.protected(s.handleAPIDockerExposure))
+	mux.HandleFunc("POST /docker/prune", s.protected(s.handleDockerPrune))
+	mux.HandleFunc("POST /docker/{kind}/{id}/{action}", s.protected(s.handleDockerObject))
 	mux.HandleFunc("GET /ai", s.protected(s.handleAIPage))
 	mux.HandleFunc("POST /ai/chat", s.protected(s.handleAIChat))
 	mux.HandleFunc("GET /api/cache", s.protected(s.handleAPICache))

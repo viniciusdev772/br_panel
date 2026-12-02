@@ -121,6 +121,10 @@ diante; 100 = uma CPU), `--rate-limit REQ_S` (0 = desligado), `--auto-deploy` / 
 | `docker registry-list` | Registros de imagens salvos (a senha nunca aparece) | | `brpanel docker registry-list` |
 | `docker registry-add NOME` | Salva o login de um registro; senha lida da entrada padrão | `--server HOST`, `--user USUARIO`, `--password-stdin` | `printf '%s' 'token-de-exemplo' \| brpanel docker registry-add ghcr --server ghcr.io --user meu-usuario --password-stdin` |
 | `docker registry-remove NOME` | Remove um registro (recusa se um app o usa) | `--yes` obrigatório | `brpanel docker registry-remove ghcr --yes` |
+| `docker ps` | Contêineres (do painel e de fora) com estado, dono e portas; portas PÚBLICA respondem para a internet; sem variáveis nem comandos | `--all` inclui os parados | `brpanel docker ps --all` |
+| `docker images` | Imagens com tamanho e uso; `brpanel/…` são as versões dos apps (para reverter) | | `brpanel docker images` |
+| `docker df` | Disco usado pelo Docker (imagens, volumes, cache), espaço livre e última limpeza | `--refresh` mede de novo | `brpanel docker df` |
+| `docker prune` | Limpa o Docker preservando as versões dos apps; recusa durante deploy; volumes perdem dados | `--images`, `--cache`, `--containers`, `--all-images`, `--volumes`, `--yes` obrigatório | `brpanel docker prune --images --cache --yes` |
 
 ## Avançado
 

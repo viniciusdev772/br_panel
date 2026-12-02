@@ -178,6 +178,9 @@ O checkout `<data>/apps/<app>/src` é reaproveitado (`git fetch --depth 1` + `re
 | `GET /docker`, `GET /api/docker`, `GET /docker/install/log` | sessão | Tela do Docker (Visão geral, Registros, Configuração), JSON `cli.DockerInfo` (sem senhas) e log da instalação |
 | `POST /docker/install`, `POST /docker/settings`, `POST /docker/daemon` | sessão+CSRF | Instalar/usar o Docker existente (em segundo plano), salvar os `docker_*`, e `action=preview\|apply\|restart` do `daemon.json` |
 | `POST /docker/registries`, `POST /docker/registries/{id}/delete` | sessão+CSRF | Login de registro de imagens (senha selada; recusa apagar um em uso) |
+| `GET /api/docker/containers\|images\|volumes\|networks\|df\|exposure` | sessão | Listas do Docker em DTOs de lista branca (`cli.Docker*`, sem env/cmd/rótulos); 503 com `{error}` sem Docker; `df` guardado 1 min (`?refresh=1`) |
+| `POST /docker/prune` | sessão+CSRF | Limpeza feita pelo painel; `scope` (repetível) = `images\|all-images\|cache\|containers\|volumes\|all`, volumes exigem `confirm`; recusa durante deploy |
+| `POST /docker/{kind}/{id}/{action}` | sessão+CSRF | `kind` ∈ containers, images, volumes, networks; `action` remove (e stop/start nos contêineres); objetos do painel são recusados |
 | `POST /apps/detect` | sessão + CSRF | Clona e analisa o repositório; aceita `root_dir` e devolve também as `apps` do monorepo |
 | `GET /api/cache` | sessão | JSON do cache de builds (total e por ferramenta) |
 | `POST /cache/prune`, `POST /cache/clear` | sessão + CSRF | Limpa os itens sem uso há N dias (`days`, padrão 30) ou esvazia o cache; recusam com deploy em andamento |

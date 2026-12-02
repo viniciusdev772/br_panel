@@ -459,7 +459,39 @@ Configuração. Aqui o painel **não** cria nenhum app ou banco em contêiner ai
 - **Registros**: nome `[a-z][a-z0-9-]{1,31}`, servidor só host (`validate.RegistryHost`), senha selada com `secretbox`.
   Apagar é recusado enquanto um app usa o registro.
 - **CLI**: `docker status`, `docker install [--wait]`, `docker registry-list`, `docker registry-add NOME --server
-  --user --password-stdin`, `docker registry-remove NOME --yes`.
+  --user --password-stdin`, `docker registry-remove NOME --yes`, `docker ps [--all]`, `docker images`,
+  `docker df [--refresh]`, `docker prune --images|--cache|--containers|--all-images|--volumes --yes`.
+
+### Tela Docker: objetos, limpeza e eventos
+
+- **Listas** (`server/dockerobjects.go`, DTOs em `cli/wire_dockerobjects.go`): contêineres, imagens, volumes, redes, `df`
+  e `exposure`. Os DTOs são de lista branca (um teste por reflexão recusa campos de env/cmd/rótulo/montagem); os
+  rótulos só servem para o painel saber de quem é o objeto (`brpanel.managed/kind/app/db`). `df` usa o cache de 60 s
+  de `docker.Client.DiskUsage`; a lista de volumes lê só esse cache.
+- **Ações** (`POST /docker/{kind}/{id}/{action}`): o id passa por regexp e o objeto é inspecionado antes. São recusados
+  contêineres com `brpanel.managed=1`, imagens com tag `brpanel/…`, volumes com `brpanel.app`/`brpanel.managed` ou de um
+  projeto Compose `brp-<app>`, redes `brpanel.managed=1` e `bridge`/`host`/`none`.
+- **Limpeza panel-side** (`docker/prune.go`, `Client.Prune`): o `images/prune` do Engine com `dangling=false` apagaria
+  as imagens `brpanel/<app>:rN` aposentadas (uma tag sem contêiner), que são os alvos de reversão, e um filtro de
+  rótulo não protege uma imagem `image` reetiquetada (ela traz os rótulos do upstream). Por isso o painel lista e
+  apaga um a um: imagens (`dangling` por padrão; `AllImages` apaga as que ninguém usa), exceto tag `brpanel/…`, as que o
+  chamador protege (`Deployer.dockerKeep`: imagem e ID de toda release não podada e a referência `image` dos apps),
+  as que têm contêiner e as mais novas que `docker_prune_hours`; contêineres parados com `brpanel.managed=1`, nunca
+  `kind=db` nem os da release ativa; cache de build com `POST /build/prune` (`until` e `keep-storage` =
+  min(20 GB, 20% do disco)); volumes só por pedido manual confirmado, sem os do painel. Um 409 (em uso) deixa o objeto
+  em paz. `Deployer.PruneDocker` recusa com `ErrDockerBusy` enquanto há deploy.
+- **Faxineiro** (`Deployer.RunDockerJanitor`, iniciado em `Server.Run`): a cada 15 min, se `docker_prune` é `daily` ou
+  `weekly` e a última limpeza (evento `docker`/`prune`) é mais antiga que o período, roda o escopo seguro (imagens sem
+  nome, contêineres parados, cache; nunca volumes nem `AllImages`). Com menos de 10% ou 2 GiB livres no disco do Docker
+  roda na hora, sem esperar a idade mínima (no máximo uma vez por hora) e registra `disk_low` (no máximo a cada 6 h).
+  Sem Docker não faz nada.
+- **Vigia de eventos** (`docker.Watch`, `Deployer.RunDockerWatcher`): fluxo de eventos de contêineres `brpanel.managed=1`
+  com reconexão (pausa 15 s crescendo até 2 min, `since` = último evento + 1 ns, sem repetir nem perder). `oom`, `crash`
+  (`die` com código diferente de 0/137/143 sem `stop`/`kill` nos 5 min anteriores; no máximo um por 10 min por
+  contêiner) e `unhealthy`. Como o Docker emite `health_status` só na mudança e nunca reinicia, em `unhealthy` o painel
+  espera 60 s (dobra a cada reinício da última hora, até 10 min), inspeciona de novo e reinicia se continuar
+  `unhealthy` e rodando, no máximo 3 por hora por app/banco; o contador vem dos eventos do feed (persiste entre
+  reinícios do painel); o primeiro reinício da hora e a desistência notificam (`unhealthy`).
 
 ## Segurança
 

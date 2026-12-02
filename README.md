@@ -18,7 +18,7 @@ Ele foi pensado para quem tem um servidor (uma VPS) e quer cuidar dele sem virar
 - Criar bancos de dados (PostgreSQL, MySQL, MongoDB e Redis) e ligá-los aos seus projetos; os quatro também em contêiner Docker, sem instalar nada no servidor.
 - Guardar arquivos importantes e fazer cópias de segurança, manuais ou agendadas.
 - Aguentar mais visitantes: o painel liga várias cópias do projeto e reparte o movimento entre elas.
-- Instalar o Docker pela tela Docker e guardar o login de registros de imagens privados (a base para apps em contêiner, opcional).
+- Instalar o Docker pela tela Docker e guardar o login de registros de imagens privados (a base para apps em contêiner, opcional); ver contêineres, imagens, volumes e redes, as portas abertas para a internet e limpar o Docker sem perder as versões dos apps.
 - Controlar tudo também pelo celular, pelo computador ou por uma ferramenta de inteligência artificial.
 
 Cada item está explicado, com imagens, em [Funcionalidades](docs/funcionalidades.md).
