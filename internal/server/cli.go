@@ -13,7 +13,6 @@ import (
 	"github.com/viniciusdev772/br_panel/internal/cli"
 	"github.com/viniciusdev772/br_panel/internal/dbengine"
 	"github.com/viniciusdev772/br_panel/internal/store"
-	"github.com/viniciusdev772/br_panel/internal/systemd"
 )
 
 type cliKey struct{}
@@ -116,7 +115,7 @@ func (s *Server) handleAPIApp(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAPIDatabases(w http.ResponseWriter, r *http.Request) {
 	out := []cli.DBInfo{}
 	for _, d := range s.store.ListDatabases() {
-		info := cli.DBInfo{Name: d.Name, Kind: d.Kind, Port: d.Port, Status: d.Status, State: systemd.StateUnit(systemd.DBUnitName(d.Name)),
+		info := cli.DBInfo{Name: d.Name, Kind: d.Kind, Port: d.Port, Status: d.Status, State: s.dbm.State(d), Runtime: dbRuntime(d), Image: d.Image,
 			Public: d.Public, Schedule: d.BackupSchedule, Created: d.CreatedAt.Format(time.RFC3339), UsedBy: s.appsUsing(d.Name), Refs: []string{}}
 		for _, n := range dbengine.VarNames(d) {
 			info.Refs = append(info.Refs, "${{"+d.Name+"."+n+"}}")

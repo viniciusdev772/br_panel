@@ -15,7 +15,7 @@ Ele foi pensado para quem tem um servidor (uma VPS) e quer cuidar dele sem virar
 - Publicar de novo em menos tempo: o painel guarda o que já baixou e não repete trabalho quando nada mudou.
 - Acompanhar quanto de processador e de memória cada projeto usa, em gráficos das últimas 24 horas.
 - Instalar programas prontos, como n8n, Uptime Kuma e Gitea, com um clique.
-- Criar bancos de dados (PostgreSQL, MySQL, MongoDB e Redis) e ligá-los aos seus projetos.
+- Criar bancos de dados (PostgreSQL, MySQL, MongoDB e Redis) e ligá-los aos seus projetos; PostgreSQL e Redis também em contêiner Docker, sem instalar nada no servidor.
 - Guardar arquivos importantes e fazer cópias de segurança, manuais ou agendadas.
 - Aguentar mais visitantes: o painel liga várias cópias do projeto e reparte o movimento entre elas.
 - Instalar o Docker pela tela Docker e guardar o login de registros de imagens privados (a base para apps em contêiner, opcional).

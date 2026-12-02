@@ -1,7 +1,6 @@
 package dbengine
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,11 +21,11 @@ func (m *Manager) CreateItem(ctx context.Context, name, item, value string) erro
 	if len(value) > maxCreateValue {
 		return errors.New("conteúdo grande demais (máximo 64 KB)")
 	}
-	inst, e, bins, err := m.get(name)
+	inst, ops, err := m.opsFor(name)
 	if err != nil {
 		return err
 	}
-	return e.create(ctx, m.runnerFor(inst), inst, bins, strings.TrimSpace(item), value)
+	return ops.create(ctx, inst, strings.TrimSpace(item), value)
 }
 
 // sqlTypes maps the friendly column types shown in the UI to each SQL dialect. Only these reach the
@@ -126,18 +125,12 @@ func (e redisEngine) create(ctx context.Context, r runner, inst Instance, b any,
 	}
 	// The value travels on stdin (-x), never argv, where other local users could read it with ps.
 	// SETNX refuses to overwrite an existing key.
-	c := r.command(ctx, false, e.env(inst), b.(redisBins).cli,
+	out, err := r.outStdin(ctx, e.env(inst), strings.NewReader(value), b.(redisBins).cli,
 		"-h", "127.0.0.1", "-p", strconv.Itoa(inst.Port), "--no-auth-warning", "-x", "SETNX", key)
-	c.Stdin = strings.NewReader(value)
-	var stdout, stderr bytes.Buffer
-	c.Stdout, c.Stderr = &stdout, &stderr
-	if err := c.Run(); err != nil {
-		if msg := strings.TrimSpace(stderr.String()); msg != "" {
-			return errors.New(msg)
-		}
+	if err != nil {
 		return err
 	}
-	switch out := strings.TrimSpace(stdout.String()); {
+	switch {
 	case out == "1" || strings.HasSuffix(out, "(integer) 1"):
 		return nil
 	case out == "0" || strings.HasSuffix(out, "(integer) 0"):

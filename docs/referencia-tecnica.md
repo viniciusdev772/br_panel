@@ -177,7 +177,41 @@ Sem Nginx na frente (aplicação sem domínio) nada disso vale; as opções fica
 
 Em **Criar → Banco de dados** o painel provisiona uma instância **dedicada** por banco, como serviço systemd
 (`brpaneldb-<nome>.service`) com diretório de dados, porta e senha próprios, rodando com um usuário sem privilégios
-(`brdb`, configurável) e ouvindo só em `127.0.0.1`. Nada de Docker: usa os binários do próprio servidor.
+(`brdb`, configurável) e ouvindo só em `127.0.0.1`. Por padrão usa os binários do próprio servidor; o runtime
+**contêiner** está descrito em [Bancos em contêiner Docker](#bancos-em-contêiner-docker).
+
+### Bancos em contêiner Docker
+
+`dbs create --runtime docker [--version TAG]` (PostgreSQL e Redis; MySQL/MariaDB e MongoDB chegam no pacote seguinte)
+grava `databases.runtime = docker` e `databases.image` (`postgres:<v>`, `redis:<v>-alpine`; versão validada como tag).
+Não há unit systemd: o Docker é o supervisor (`restart: unless-stopped`) e o painel reconcilia pelo nome
+`brpaneldb-<nome>` e pelos rótulos `brpanel.managed=1`, `brpanel.kind=db`, `brpanel.db=<nome>`.
+
+- **Provisionamento** (`dbengine/dockerdb.go`): pastas `<dados>/databases/<nome>/{data,backups,conf,run}` (mesma árvore dos
+  bancos do servidor) → baixa a imagem se faltar → descobre o **uid:gid da imagem** (o `Config.User` numérico, ou um
+  contêiner descartável que roda `id -u/-g` da conta do motor: postgres é 999 na imagem Debian e 70 na Alpine) e entrega
+  `data`/`conf`/`run` a ele → grava a configuração (`redis.conf` 0600 com a senha; nada de senha em argv) → rede
+  `brpanel-db-<nome>` → contêiner → espera `healthy` (até 180 s) → `postStart` (cria o banco). Estado `ready` ou `failed`
+  com o motivo no log de provisionamento.
+- **Contêiner** (`containerSpec`): porta do motor publicada em `<BindAddr>:<Porta>` com IPv4 explícito (`127.0.0.1`, ou
+  `0.0.0.0` com `Public` quando o acesso externo está ligado), rede `brpanel-db-<nome>` com apelido `<nome>`,
+  `cap_drop ALL` + `CHOWN DAC_OVERRIDE FOWNER SETGID SETUID KILL NET_BIND_SERVICE`, `no-new-privileges`, init, limite de
+  processos (`docker_pids_limit`), logs `local` rotacionados, `StopTimeout` 60 s e healthcheck. `data` vai no caminho da
+  imagem (postgres usa `PGDATA=.../data/pgdata`); `backups` e `run` são montados **no mesmo caminho absoluto** dentro do
+  contêiner, então o arquivo que o motor grava lá é o arquivo do host.
+- **Clientes por `exec`:** `psql`, `pg_dump`, `pg_restore`, `redis-cli` rodam dentro do contêiner (`runner.ct`,
+  `containerRunner`) com a mesma lógica dos motores do servidor, na porta do motor dentro da rede. Segredos vão no
+  ambiente do exec (`PGPASSWORD`, `REDISCLI_AUTH`) ou no stdin (troca de senha, valor de chave); nunca na linha de comando.
+  A restauração do Redis é offline (para o contêiner, troca `dump.rdb`, religa).
+- **Ciclo de vida:** `Control` (um contêiner que sumiu é recriado do registro), `SetPublic` (recria com o novo `HostIP`: a
+  publicação não muda em contêiner existente), `RegeneratePassword`, `Delete` (recusa e lista os apps ligados à rede
+  `brpanel-db-<nome>`; `DeleteForce` os desconecta antes). `Manager.State/Status/Logs` leem o contêiner (daemon parado =
+  `unknown`, nunca `inactive`); o painel, o canvas, a CLI e as métricas usam essas funções nos dois runtimes.
+- **Alcance:** app nativo → `127.0.0.1:<Porta>` (publicada); app em contêiner → `<nome>:<porta do motor>` pela rede
+  `brpanel-db-<nome>` (`EnsureDBNetwork` recria a rede e religa o banco a ela antes do app subir). Um banco do servidor
+  visto por contêiner continua pela rede `brpanel-hostdb-*` descrita abaixo.
+- **Limites conhecidos:** sem `ulimit nofile` próprio (herda o padrão do daemon, normalmente ≥ 65536); as métricas de
+  CPU/RAM de um banco em contêiner só existem a partir do pacote de métricas de contêineres.
 
 - **Instalação:** se o motor não está instalado, a página de criação mostra o que falta e, em Debian/Ubuntu, instala
   com `apt-get` (`postgresql`, `mariadb-server`, `redis-server`) e desativa a instância padrão da distribuição.

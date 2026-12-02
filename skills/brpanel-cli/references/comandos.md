@@ -77,7 +77,7 @@ diante; 100 = uma CPU), `--rate-limit REQ_S` (0 = desligado), `--auto-deploy` / 
 |---|---|---|---|
 | `dbs list` | Lista os bancos | | `brpanel dbs list` |
 | `dbs show NOME` | Estado do banco e as referências `${{...}}` para as apps | | `brpanel dbs show pg` |
-| `dbs create` | Cria um banco (o servidor do banco precisa estar instalado) | `--kind` (`postgres`, `mysql`, `mariadb`, `mongodb`, `redis`) e `--name NOME`, os dois obrigatórios | `brpanel dbs create --kind postgres --name pg` |
+| `dbs create` | Cria um banco: serviço systemd (o programa do banco precisa estar instalado) ou contêiner Docker (só precisa do Docker rodando) | `--kind` (`postgres`, `mysql`, `mariadb`, `mongodb`, `redis`) e `--name NOME`, os dois obrigatórios; `--runtime systemd` (padrão) ou `--runtime docker`; `--version TAG` escolhe a imagem do contêiner (ex. `17`; só com `--runtime docker`; hoje `postgres` e `redis`) | `brpanel dbs create --kind redis --name cache --runtime docker` |
 | `dbs start NOME` | Liga o banco | | `brpanel dbs start pg` |
 | `dbs stop NOME` | Desliga o banco | | `brpanel dbs stop pg` |
 | `dbs restart NOME` | Reinicia o banco | | `brpanel dbs restart pg` |

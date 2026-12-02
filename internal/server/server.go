@@ -353,6 +353,11 @@ type page struct {
 	DB             store.Database
 	DBSpec         dbengine.Spec
 	DBVersion      string
+	DBRuntimeSel   string // new-database form: "systemd" or "docker"
+	DockerReady    bool   // the Docker daemon answers
+	DockerKind     bool   // the selected engine can run in a container
+	DockerVersion  string // version typed for a container database
+	DockerDefault  string // default image tag of the selected engine
 	Fwd            dbengine.ForwardInfo
 	Conns          []dbengine.Connection
 	Console        string

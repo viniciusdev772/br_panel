@@ -7,7 +7,6 @@ import (
 
 	"github.com/viniciusdev772/br_panel/internal/dbengine"
 	"github.com/viniciusdev772/br_panel/internal/store"
-	"github.com/viniciusdev772/br_panel/internal/systemd"
 )
 
 // card is one resource (app or database) on the architecture canvas.
@@ -83,7 +82,7 @@ func (s *Server) canvas() ([]card, []edge) {
 		case store.DBFailed:
 			c.StatusText, c.StatusClass = "Falhou ao provisionar", "bad"
 		default:
-			if st := systemd.StateUnit(systemd.DBUnitName(d.Name)); st == "active" {
+			if st := s.dbm.State(d); st == "active" {
 				c.StatusText, c.StatusClass = "Online", "ok"
 			} else {
 				c.StatusText, c.StatusClass = "Serviço "+st, "warn"

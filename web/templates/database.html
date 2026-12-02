@@ -14,10 +14,10 @@
     <span class="badge badge--lg b-{{.DB.Kind}}">{{.DBSpec.Badge}}</span>
     <div>
       <h1>{{.DB.Name}}</h1>
-      <div class="sub">{{.DBSpec.Label}}{{if .DBVersion}} · {{.DBVersion}}{{end}} · porta {{.DB.Port}}</div>
+      <div class="sub">{{.DBSpec.Label}}{{if .DBVersion}} · {{.DBVersion}}{{end}}{{if eq .DB.Runtime "docker"}} · Docker{{end}} · porta {{.DB.Port}}</div>
     </div>
     <div class="chips">
-      {{if eq .DB.Status "ready"}}<span class="chip chip--{{.State}}">serviço: {{.State}}</span>{{else}}<span class="chip chip--{{.DB.Status}}">{{.DB.Status}}</span>{{end}}
+      {{if eq .DB.Status "ready"}}<span class="chip chip--{{.State}}">{{if eq .DB.Runtime "docker"}}contêiner{{else}}serviço{{end}}: {{.State}}</span>{{else}}<span class="chip chip--{{.DB.Status}}">{{.DB.Status}}</span>{{end}}
       {{if .DB.Public}}<span class="chip chip--warn">acesso externo</span>{{else}}<span class="chip">somente local</span>{{end}}
       {{if .Busy}}<span class="chip chip--warn">{{.Busy}} em andamento</span>{{end}}
     </div>
@@ -151,15 +151,15 @@
   </section>
 
   <section class="panel" id="tab-logs" data-panel="logs" hidden>
-    {{template "logtools" dict "base" (printf "/databases/%s" .DB.Name) "kinds" "service:Serviço (journal),setup:Provisionamento e backups"}}
+    {{template "logtools" dict "base" (printf "/databases/%s" .DB.Name) "kinds" (or (and (eq .DB.Runtime "docker") "service:Contêiner (logs),setup:Provisionamento e backups") "service:Serviço (journal),setup:Provisionamento e backups")}}
   </section>
 
   <section class="panel" id="tab-configuracoes" data-panel="configuracoes" hidden>
     <div class="card"><div class="card-body">
       <dl class="meta">
-        <dt>Motor</dt><dd>{{.DBSpec.Label}}{{if .DBVersion}} {{.DBVersion}}{{end}}</dd>
+        <dt>Motor</dt><dd>{{.DBSpec.Label}}{{if .DBVersion}} {{.DBVersion}}{{end}}{{if eq .DB.Runtime "docker"}} (contêiner Docker){{end}}</dd>
         <dt>Porta</dt><dd>{{.DB.Port}}</dd>
-        <dt>Serviço</dt><dd><code>brpaneldb-{{.DB.Name}}.service</code></dd>
+        {{if eq .DB.Runtime "docker"}}<dt>Contêiner</dt><dd><code>brpaneldb-{{.DB.Name}}</code> · imagem <code>{{.DB.Image}}</code> · rede <code>brpanel-db-{{.DB.Name}}</code> (apelido <code>{{.DB.Name}}</code>)</dd>{{else}}<dt>Serviço</dt><dd><code>brpaneldb-{{.DB.Name}}.service</code></dd>{{end}}
         <dt>Dados</dt><dd><code>databases/{{.DB.Name}}/data</code></dd>
         <dt>Criado em</dt><dd>{{.DB.CreatedAt.Format "02/01/2006 15:04"}}</dd>
       </dl>
@@ -171,7 +171,7 @@
     </div></div>
     <div class="card"><form method="post" action="/databases/{{.DB.Name}}/public" class="card-body row-between">
       <input type="hidden" name="csrf" value="{{.CSRF}}">
-      <div><strong>Acesso externo</strong><p>Por padrão o banco só aceita conexões locais (127.0.0.1). Ativar abre a porta {{.DB.Port}} em todas as interfaces: libere-a no firewall só para quem precisa e use uma senha forte.</p></div>
+      <div><strong>Acesso externo</strong><p>Por padrão o banco só aceita conexões locais (127.0.0.1). Ativar abre a porta {{.DB.Port}} em todas as interfaces: libere-a no firewall só para quem precisa e use uma senha forte.{{if eq .DB.Runtime "docker"}} <strong>Em contêiner o Docker ignora o UFW para portas publicadas:</strong> o firewall do servidor não bloqueia esta porta. Restrinja por IP de origem com uma regra na cadeia <code>DOCKER-USER</code>.{{end}}</p></div>
       <div class="actions">
         {{template "check" dict "name" "public" "label" "Permitir conexões externas" "checked" .DB.Public}}
         {{template "btn" dict "kind" "outlined" "type" "submit" "label" "Aplicar"}}

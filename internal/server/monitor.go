@@ -80,7 +80,7 @@ func (s *Server) overview() map[string]resOverview {
 		put(a.Name, "app", s.dep.State(a), a.Status, a.Name)
 	}
 	for _, d := range s.store.ListDatabases() {
-		put(d.Name, "db", systemd.StateUnit(systemd.DBUnitName(d.Name)), d.Status, monitor.DBKey(d.Name))
+		put(d.Name, "db", s.dbm.State(d), d.Status, monitor.DBKey(d.Name))
 	}
 	return out
 }

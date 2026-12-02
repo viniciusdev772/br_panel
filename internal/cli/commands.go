@@ -652,9 +652,9 @@ func cmdDBList(x *call) error {
 		fmt.Fprintln(x.out, "Nenhum banco. Crie um com: brpanel dbs create --kind postgres --name pg")
 		return nil
 	}
-	rows := [][]string{{"NOME", "TIPO", "ESTADO", "STATUS", "PORTA", "USADO POR"}}
+	rows := [][]string{{"NOME", "TIPO", "EXECUÇÃO", "ESTADO", "STATUS", "PORTA", "USADO POR"}}
 	for _, d := range dbs {
-		rows = append(rows, []string{d.Name, d.Kind, dash(d.State), dash(d.Status), strconv.Itoa(d.Port), dash(strings.Join(d.UsedBy, ","))})
+		rows = append(rows, []string{d.Name, d.Kind, dash(d.Runtime), dash(d.State), dash(d.Status), strconv.Itoa(d.Port), dash(strings.Join(d.UsedBy, ","))})
 	}
 	table(x.out, rows)
 	return nil
@@ -675,7 +675,7 @@ func cmdDBShow(x *call) error {
 			writeJSON(x.out, d)
 			return nil
 		}
-		table(x.out, [][]string{{"nome:", d.Name}, {"tipo:", d.Kind}, {"estado:", dash(d.State)}, {"status:", dash(d.Status)},
+		table(x.out, [][]string{{"nome:", d.Name}, {"tipo:", d.Kind}, {"execução:", dash(d.Runtime)}, {"estado:", dash(d.State)}, {"status:", dash(d.Status)},
 			{"porta:", strconv.Itoa(d.Port)}, {"acesso externo:", yesNo(d.Public)}, {"backup agendado:", dash(d.Schedule)},
 			{"criado em:", d.Created}, {"usado por:", dash(strings.Join(d.UsedBy, ", "))}})
 		fmt.Fprintln(x.out, "Para conectar uma app, use estas referências nas variáveis (brpanel apps env-set APP CHAVE='${{...}}'):")
@@ -691,7 +691,13 @@ func cmdDBCreate(x *call) error {
 	if !x.set("kind") || !x.set("name") {
 		return usageErr(x.cmd, "faltou --kind e/ou --name")
 	}
-	_, _, err := x.c.act("POST", "/databases", url.Values{"kind": {x.s("kind")}, "name": {x.s("name")}})
+	form := url.Values{"kind": {x.s("kind")}, "name": {x.s("name")}}
+	for _, f := range []string{"runtime", "version"} {
+		if x.set(f) {
+			form.Set(f, x.s(f))
+		}
+	}
+	_, _, err := x.c.act("POST", "/databases", form)
 	if err != nil {
 		return err
 	}
