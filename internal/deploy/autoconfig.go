@@ -114,7 +114,9 @@ func (d *Deployer) PortConflict(a store.App) string {
 // autoConfigure fills in missing commands by inspecting the checkout. An empty start
 // command means "detect"; the result is saved so it shows up (and can be edited) in the UI.
 func (d *Deployer) autoConfigure(ctx context.Context, a store.App, src string, log io.Writer) (store.App, error) {
-	if a.StartCmd != "" {
+	if a.StartCmd != "" || a.IsDocker() {
+		// A container carries its own tools and command; detection that fills in a start command
+		// and a port belongs to the auto source, which comes with the Dockerfile packages.
 		return a, nil
 	}
 	det := detect.DetectApp(src, a.RootDir)

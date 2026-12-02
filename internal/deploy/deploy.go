@@ -142,6 +142,8 @@ type Deployer struct {
 	volMu   sync.Mutex // guards the volume backup/restore running on each app
 	volBusy map[string]string
 
+	dk dockerRuntime // container backend state: cached list, test timings
+
 	probe      portProbe // what the post-deploy port check looks at (portcheck.go)
 	watchTimes portWatch
 }
@@ -315,6 +317,7 @@ func (d *Deployer) StartClean(name, reason string) bool {
 type startOpts struct {
 	clean      bool // throw away the checkout and private caches first
 	rollbackTo int  // release number to activate again instead of building (docker apps; 0 = a normal deploy)
+	reason     string
 }
 
 // Busy reports whether any deploy is running: the shared cache must not be pruned meanwhile.
@@ -329,6 +332,7 @@ func (d *Deployer) start(name, reason string, opts startOpts) bool {
 	if !ok {
 		return false
 	}
+	opts.reason = reason
 	timeout := deployTimeout
 	if _, isTemplate := templates.ForRepo(a.Repo); isTemplate {
 		timeout = templateDeployTimeout // n8n alone is more than 2 GB of npm packages
@@ -421,7 +425,8 @@ func (d *Deployer) waitSiblings(ctx context.Context, a store.App, log io.Writer)
 func (d *Deployer) deploy(ctx context.Context, a store.App, log io.Writer, opts startOpts) error {
 	a.Replicas = max(a.Replicas, 1)
 	useCache := false
-	if d.Cache != nil {
+	// Containers get their caches from BuildKit mounts in the image build, not from the host.
+	if d.Cache != nil && !a.IsDocker() {
 		if err := d.Cache.Ensure(d.Settings().AppUser); err != nil {
 			fmt.Fprintf(log, "AVISO: não consegui preparar o cache compartilhado (%v); as ferramentas usarão o cache do próprio app\n", err)
 		} else {
@@ -447,7 +452,9 @@ func (d *Deployer) deploy(ctx context.Context, a store.App, log io.Writer, opts 
 		d.cleanApp(a.Name, log)
 	}
 	tpl, fromTemplate := templates.ForRepo(a.Repo)
+	needRepo := !a.IsDocker() || a.Docker.NeedsRepo()
 	switch {
+	case !needRepo: // an image (or an inline file): nothing to clone
 	case strings.HasPrefix(a.Repo, templates.RefPrefix) && !fromTemplate:
 		return fmt.Errorf("o template %q não existe mais nesta versão do painel", strings.TrimPrefix(a.Repo, templates.RefPrefix))
 	case fromTemplate && tpl.FilesBased():
@@ -459,8 +466,10 @@ func (d *Deployer) deploy(ctx context.Context, a store.App, log io.Writer, opts 
 			return err
 		}
 	}
-	if err := d.checkProjectDir(a); err != nil {
-		return err
+	if needRepo {
+		if err := d.checkProjectDir(a); err != nil {
+			return err
+		}
 	}
 	if fromTemplate {
 		if err := d.ensureRequires(ctx, tpl.Requires, log); err != nil {
@@ -476,7 +485,9 @@ func (d *Deployer) deploy(ctx context.Context, a store.App, log io.Writer, opts 
 	if a, err2 = d.autoConfigure(ctx, a, src, log); err2 != nil {
 		return err2
 	}
-	d.checkRepo(a, src, log)
+	if needRepo {
+		d.checkRepo(a, src, log)
+	}
 	if env, err = d.buildEnv(a, useCache); err != nil {
 		return err
 	}
@@ -486,16 +497,38 @@ func (d *Deployer) deploy(ctx context.Context, a store.App, log io.Writer, opts 
 	rc.publish = func(ctx context.Context) error { return d.publishApp(ctx, rc.app, log) }
 
 	be := d.backendFor(a)
+	if a.IsDocker() {
+		commit, msg := "", ""
+		if needRepo {
+			commit, _ = d.capture(ctx, src, env, "git", "rev-parse", "HEAD")
+			msg, _ = d.capture(ctx, src, env, "git", "log", "-1", "--format=%s")
+		}
+		if rc.release, err = d.Store.BeginRelease(a.Name, opts.reason, commit, msg, snapshotOf(a)); err != nil {
+			return fmt.Errorf("registrar a versão: %w", err)
+		}
+	}
 	art, err := be.build(ctx, rc)
 	if err != nil {
-		return err
+		return d.failRelease(rc, art, err)
 	}
 	unlock, err := d.lockApp(ctx, a.Name)
 	if err != nil {
-		return err
+		return d.failRelease(rc, art, err)
 	}
 	defer unlock()
-	return be.activate(ctx, rc, art)
+	return d.failRelease(rc, art, be.activate(ctx, rc, art))
+}
+
+// failRelease records a failed docker deploy on its release row (a release that was activated
+// stays active) and passes the error through. It does nothing for systemd apps or on success.
+func (d *Deployer) failRelease(rc *runCtx, art artifact, err error) error {
+	if err == nil || !rc.app.IsDocker() || rc.release.ID == 0 {
+		return err
+	}
+	if cur, ok := d.Store.GetRelease(rc.app.Name, rc.release.Seq); ok && cur.Status != store.ReleaseActive {
+		_ = d.Store.FinishRelease(rc.release.ID, store.ReleaseFailed, art.Image, art.ImageID, err.Error())
+	}
+	return err
 }
 
 // publishApp is the nginx step of a deploy: the vhost (or its removal, without a domain) and then

@@ -437,3 +437,16 @@ func TestRegistryName(t *testing.T) {
 		}
 	}
 }
+
+func TestDockerUser(t *testing.T) {
+	for _, ok := range []string{"", "1000", "1000:1000", "node", "node:node", "www-data", "_apt", "70:root"} {
+		if err := DockerUser(ok); err != nil {
+			t.Errorf("%q: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"-x", "a b", "a;b", "$(id)", "root:", ":1", "a:b:c", "x\ny", strings.Repeat("a", 70), "99999999999"} {
+		if DockerUser(bad) == nil {
+			t.Errorf("%q deveria ser recusado", bad)
+		}
+	}
+}

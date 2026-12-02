@@ -20,13 +20,14 @@
       <div class="sub">{{if .App.Kind}}{{.App.Kind}}{{else}}Aplicação{{end}}{{if .App.Domain}} · <a href="{{if .SSL}}https{{else}}http{{end}}://{{.App.Domain}}" target="_blank" rel="noopener noreferrer">{{.App.Domain}}</a>{{end}}</div>
     </div>
     <div class="chips">
+      {{if .App.IsDocker}}<span class="chip">Docker{{if .ActiveSeq}} · v{{.ActiveSeq}}{{end}}</span>{{end}}
       <span class="chip chip--{{.State}}">serviço: {{.State}}</span>
       <span class="chip chip--{{.App.Status}}" id="deploy-status" data-deploying="{{.App.Deploying}}">deploy: {{.App.Status}}</span>
       {{if .App.Domain}}<span class="chip {{if .SSL}}chip--active{{end}}">{{if .SSL}}SSL ativo{{else}}sem SSL{{end}}</span>{{end}}
     </div>
     <div class="head-actions">
       {{template "action" dict "name" .App.Name "action" "deploy" "csrf" .CSRF "icon" "rocket_launch" "label" "Deploy" "raised" true "disabled" .App.Deploying}}
-      {{template "action" dict "name" .App.Name "action" "deploy-clean" "csrf" .CSRF "icon" "cleaning_services" "label" "Refazer do zero" "disabled" .App.Deploying "confirm" "Apagar o código baixado, as dependências instaladas e o cache deste app e refazer tudo? Demora mais que um deploy normal e o site pode oscilar durante o build. Os arquivos do Armazenamento não são apagados."}}
+      {{if not .App.IsDocker}}{{template "action" dict "name" .App.Name "action" "deploy-clean" "csrf" .CSRF "icon" "cleaning_services" "label" "Refazer do zero" "disabled" .App.Deploying "confirm" "Apagar o código baixado, as dependências instaladas e o cache deste app e refazer tudo? Demora mais que um deploy normal e o site pode oscilar durante o build. Os arquivos do Armazenamento não são apagados."}}{{end}}
     </div>
   </div>
 
@@ -46,11 +47,20 @@
     {{if and .Mono.Monorepo (not .App.RootDir)}}<div class="banner"><md-icon>account_tree</md-icon><div><strong>Monorepo.</strong> Este repositório tem mais de um projeto ({{range $i, $c := .Mono.Apps}}{{if $i}}, {{end}}<code>{{$c.Path}}</code>{{end}}). Esta aplicação publica a raiz. Para publicar uma pasta, crie outra aplicação e escolha a <em>Pasta do projeto</em>.</div></div>{{end}}
     <div class="card"><div class="card-body">
       <dl class="meta">
+        {{if .App.IsDocker}}
+        <dt>Imagem</dt><dd><code>{{.App.Docker.Image}}</code>{{if .App.Docker.Registry}} <span class="muted">(registro {{.App.Docker.Registry}})</span>{{end}}</dd>
+        <dt>Versão ativa</dt><dd>{{if .ActiveSeq}}v{{.ActiveSeq}}{{else}}<span class="muted">ainda sem deploy</span>{{end}}</dd>
+        <dt>Estratégia</dt><dd>{{if eq .App.Docker.Strategy "recreate"}}trocar no lugar (recreate){{else}}sem parada (bluegreen){{end}}</dd>
+        {{if .App.Docker.ContainerPort}}<dt>Porta no contêiner</dt><dd>{{.App.Docker.ContainerPort}} <span class="muted">· no servidor: 127.0.0.1:{{.App.InstancePort 0}}{{if gt .App.Replicas 1}} a {{.App.LastPort}}{{end}}</span></dd>{{end}}
+        {{else}}
         <dt>Repositório</dt><dd>{{.App.Repo}} <span class="muted">({{.App.Branch}})</span></dd>
+        {{end}}
         {{if .App.RootDir}}<dt>Pasta no repositório</dt><dd><code>{{.App.RootDir}}</code>{{if .App.WatchPaths}} <span class="muted">· também publica por mudanças em {{range $i, $p := .App.WatchLines}}{{if $i}}, {{end}}<code>{{$p}}</code>{{end}}</span>{{end}}</dd>{{end}}
+        {{if not .App.IsDocker}}
         <dt>Build</dt><dd><code>{{or .App.BuildCmd "—"}}</code></dd>
         <dt>Início</dt><dd><code>{{or .App.StartCmd "—"}}</code></dd>
         {{if .App.Port}}<dt>Porta</dt><dd>{{.App.Port}}{{if gt .App.Replicas 1}} a {{.App.LastPort}}{{end}}</dd>{{end}}
+        {{else if .App.Port}}<dt>Portas reservadas</dt><dd>{{.App.Port}} a {{.App.PortEnd}} <span class="muted">(duas faixas, para subir a versão nova ao lado da antiga)</span></dd>{{end}}
         {{if or (gt .App.Replicas 1) .App.AutoScale.Enabled}}<dt>Instâncias</dt><dd>{{.App.Replicas}} <span class="muted">({{if .App.AutoScale.Enabled}}ajustado sozinho, {{end}}deploy uma por vez)</span></dd>{{end}}
         {{if .App.AutoScale.Enabled}}<dt>Escalonamento automático</dt><dd>{{.App.AutoScale.Min}} a {{.App.AutoScale.Max}} instâncias, meta de CPU {{.App.AutoScale.TargetCPU}}%{{if .App.AutoScale.TargetMem}} e de memória {{.App.AutoScale.TargetMem}}%{{end}}</dd>{{end}}
         {{if or .App.MemoryMB .App.CPUPercent}}<dt>Limites por instância</dt><dd>{{if .App.MemoryMB}}{{.App.MemoryMB}} MB de memória{{end}}{{if and .App.MemoryMB .App.CPUPercent}}, {{end}}{{if .App.CPUPercent}}{{.App.CPUPercent}}% de CPU{{end}}</dd>{{end}}
@@ -125,7 +135,7 @@
           <md-select-option value="file"><div slot="headline">Um arquivo de configuração</div></md-select-option>
         </md-outlined-select>
         {{template "field" dict "name" "mount_name" "label" "Nome" "required" true "autocomplete" "off" "hint" "Só para você identificar. Ex.: uploads"}}
-        {{template "field" dict "name" "mount_target" "label" "Onde aparece na aplicação" "required" true "autocomplete" "off" "hint" "Ex.: storage/uploads"}}
+        {{template "field" dict "name" "mount_target" "label" "Onde aparece na aplicação" "required" true "autocomplete" "off" "hint" (or (and .App.IsDocker "Caminho absoluto DENTRO do contêiner. Ex.: /var/lib/dados") "Ex.: storage/uploads")}}
         <div id="mount-src-box" hidden>
           {{template "field" dict "name" "mount_source" "label" "Pasta no servidor" "autocomplete" "off" "hint" "Ex.: /srv/midia. O painel não cria nem apaga essa pasta."}}
         </div>
@@ -279,7 +289,7 @@
     </div></div>
     <div class="card danger-zone"><div class="card-body row-between">
       <div><strong>Excluir aplicação</strong><p>Remove o serviço, o domínio no Nginx, os arquivos, os volumes e os backups. Não pode ser desfeito.</p></div>
-      {{template "action" dict "name" .App.Name "action" "delete" "csrf" .CSRF "icon" "delete" "label" "Excluir" "danger" true "confirm" "Excluir a aplicação, o serviço, os arquivos, os volumes e os backups?"}}
+      {{template "action" dict "name" .App.Name "action" "delete" "csrf" .CSRF "icon" "delete" "label" "Excluir" "danger" true "confirm" "Excluir a aplicação, o serviço, os arquivos, os volumes e os backups{{if .App.IsDocker}}, as imagens e as versões anteriores{{end}}?"}}
     </div></div>
   </section>
 </div>

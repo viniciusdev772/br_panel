@@ -1,0 +1,236 @@
+package server
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/viniciusdev772/br_panel/internal/store"
+	"github.com/viniciusdev772/br_panel/internal/validate"
+)
+
+// dockerSourcesNow are the sources a docker app can use in this version of the panel; the other
+// ones named in validate.DockerSources arrive with the packages that implement them.
+var dockerSourcesNow = []string{"image"}
+
+// runtimeOf reads the runtime of a new app from the form: "" and "systemd" are the native one.
+func runtimeOf(r *http.Request) (string, error) {
+	switch v := strings.TrimSpace(r.PostFormValue("runtime")); v {
+	case "", "systemd":
+		return store.RuntimeSystemd, nil
+	case "docker":
+		return store.RuntimeDocker, nil
+	default:
+		return "", fmt.Errorf("runtime inválido %q (use systemd ou docker)", v)
+	}
+}
+
+// applyDockerForm reads the docker fields into a.Docker. On edit it starts from the stored spec
+// and overlays only what the form posted, so the fields that are not form inputs (Keep,
+// StopTimeout, PidsLimit, Platform, BuildSecrets, Stride, Publish...) survive an edit. A browser
+// form marks itself with docker_form: there an unchecked box is simply absent and means off.
+func applyDockerForm(r *formReader, a *store.App, old *store.App) error {
+	spec := store.DockerSpec{Source: "image"}
+	if old != nil {
+		spec = old.Docker
+	}
+	browser := r.has("docker_form")
+	text := func(key string, cur string) string {
+		if r.has(key) {
+			return strings.TrimSpace(r.value(key))
+		}
+		return cur
+	}
+	flag := func(key string, cur bool) bool {
+		switch r.value(key) {
+		case "on":
+			return true
+		case "off":
+			return false
+		}
+		if browser {
+			return false
+		}
+		return cur
+	}
+	spec.Source = text("docker_source", spec.Source)
+	if spec.Source == "" {
+		spec.Source = "image"
+	}
+	if err := validate.DockerSource(spec.Source); err != nil {
+		return err
+	}
+	if !contains(dockerSourcesNow, spec.Source) {
+		return fmt.Errorf("a origem %q de apps Docker ainda não está disponível nesta versão: use uma imagem pronta (image)", spec.Source)
+	}
+	spec.Image = text("image", spec.Image)
+	spec.Registry = text("registry", spec.Registry)
+	spec.Command = text("docker_cmd", spec.Command)
+	spec.User = text("docker_user", spec.User)
+	spec.HealthPath = text("health_path", spec.HealthPath)
+	spec.HealthHost = text("health_host", spec.HealthHost)
+	spec.Strategy = text("strategy", spec.Strategy)
+	spec.Hardening = text("hardening", spec.Hardening)
+	if r.has("container_port") {
+		n, err := strconv.Atoi(strings.TrimSpace(r.value("container_port")))
+		if err != nil && strings.TrimSpace(r.value("container_port")) != "" {
+			return errors.New("a porta do contêiner precisa ser um número")
+		}
+		spec.ContainerPort = n
+	}
+	spec.HealthAny = flag("health_any", spec.HealthAny)
+	spec.ReadOnly = flag("read_only", spec.ReadOnly)
+	if r.has("cap_add") || browser {
+		var caps []string
+		for _, v := range r.values("cap_add") {
+			for _, c := range strings.Split(v, ",") {
+				if c = strings.TrimSpace(c); c != "" {
+					caps = append(caps, c)
+				}
+			}
+		}
+		canon, err := validate.Caps(caps)
+		if err != nil {
+			return err
+		}
+		spec.CapAdd = canon
+	}
+
+	if spec.Source == "image" {
+		if spec.Image == "" {
+			return errors.New("informe a imagem (ex.: nginx:1.27 ou ghcr.io/dono/app:v1)")
+		}
+		if err := validate.ImageRef(spec.Image, a.Name); err != nil {
+			return err
+		}
+	}
+	if spec.Registry != "" {
+		if err := validate.RegistryName(spec.Registry); err != nil {
+			return err
+		}
+	}
+	if err := validate.ContainerPort(spec.ContainerPort); err != nil {
+		return err
+	}
+	if spec.Command != "" {
+		if _, err := validate.CommandWords(spec.Command); err != nil {
+			return err
+		}
+	}
+	for _, err := range []error{validate.DockerUser(spec.User), validate.HealthPath(spec.HealthPath),
+		validate.DockerStrategy(spec.Strategy), validate.DockerHardening(spec.Hardening)} {
+		if err != nil {
+			return err
+		}
+	}
+	if h := spec.HealthHost; h != "" && net.ParseIP(h) == nil {
+		if err := validate.Domain(h); err != nil {
+			return errors.New("host do healthcheck inválido: use um domínio ou um IP")
+		}
+	}
+	if spec.Strategy == store.DockerStrategyBlueGreen {
+		spec.Strategy = "" // the default is stored as nothing
+	}
+	if spec.ContainerPort > 0 && spec.IsBlueGreen() && a.Domain == "" {
+		return errors.New("sem domínio não há Nginx para trocar de versão sem parada: informe um domínio ou escolha a estratégia recreate (o app fica só em 127.0.0.1)")
+	}
+	// The stride (size of one blue/green port block) is fixed at creation and only ever grows.
+	grown := *a
+	grown.Docker = spec
+	spec.Stride = max(spec.Stride, grown.ColorSlots())
+	a.Docker = spec
+	// Native-only fields mean nothing to a container.
+	a.BuildCmd, a.StartCmd, a.RootDir, a.WatchPaths = "", "", "", ""
+	return nil
+}
+
+func contains(l []string, v string) bool {
+	for _, x := range l {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+// formReader is the posted form, with the lookups applyDockerForm needs.
+type formReader struct{ f map[string][]string }
+
+func (r *formReader) has(k string) bool        { _, ok := r.f[k]; return ok }
+func (r *formReader) values(k string) []string { return r.f[k] }
+func (r *formReader) value(k string) string {
+	if v := r.f[k]; len(v) > 0 {
+		return v[0]
+	}
+	return ""
+}
+
+// checkDockerRefs verifies what a docker app names that lives in the database: its registry.
+func (s *Server) checkDockerRefs(a store.App) error {
+	if a.IsDocker() && a.Docker.Registry != "" {
+		if _, ok := s.store.GetRegistry(a.Docker.Registry); !ok {
+			return fmt.Errorf("o registro %q não existe (cadastre em Docker > Registros)", a.Docker.Registry)
+		}
+	}
+	return nil
+}
+
+// nameFromImage derives an app name from an image reference: ghcr.io/dono/meu-app:v1 -> meu-app.
+func nameFromImage(img string) string {
+	base := img
+	if i := strings.LastIndex(base, "/"); i >= 0 {
+		base = base[i+1:]
+	}
+	base, _, _ = strings.Cut(base, "@")
+	base, _, _ = strings.Cut(base, ":")
+	n := strings.Trim(nameSlug.ReplaceAllString(strings.ToLower(base), "-"), "-")
+	if len(n) > 32 {
+		n = strings.Trim(n[:32], "-")
+	}
+	return n
+}
+
+var nameSlug = regexp.MustCompile(`[^a-z0-9]+`)
+
+// validateDockerMount checks a storage entry of a docker app: the target is a path INSIDE the
+// container (so /etc/nginx/conf.d is fine), and a host source goes through the bind-source deny
+// list instead of the host-target rules.
+func validateDockerMount(m store.Mount, dataDir string) error {
+	if err := validate.MountName(m.Name); err != nil {
+		return err
+	}
+	if err := validate.ContainerMount(m.Target); err != nil {
+		return err
+	}
+	switch m.Kind {
+	case store.MountVolume:
+		if m.Source != "" || m.Content != "" {
+			return errors.New("um volume não tem origem nem conteúdo")
+		}
+	case store.MountBind:
+		if m.Content != "" {
+			return errors.New("uma pasta do servidor não tem conteúdo")
+		}
+		if !strings.HasPrefix(m.Source, "/") {
+			return errors.New("origem: use um caminho absoluto do servidor, como /srv/dados")
+		}
+		return validate.DockerBindSource(m.Source, dataDir)
+	case store.MountFile:
+		if m.Source != "" {
+			return errors.New("um arquivo não tem origem")
+		}
+		if len(m.Content) > validate.MaxFileBytes {
+			return fmt.Errorf("o arquivo passa de %d KB", validate.MaxFileBytes>>10)
+		}
+		if strings.ContainsRune(m.Content, 0) {
+			return errors.New("o arquivo só pode ter texto")
+		}
+	default:
+		return errors.New("tipo de armazenamento inválido")
+	}
+	return nil
+}

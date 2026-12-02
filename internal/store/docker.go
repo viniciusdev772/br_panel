@@ -167,3 +167,6 @@ func (a App) Overlaps(lo, hi int) bool {
 
 // CoversPort reports whether port is inside a range the app reserves.
 func (a App) CoversPort(port int) bool { return a.Overlaps(port, port) }
+
+// PortEnd is the last port the app reserves.
+func (a App) PortEnd() int { return a.Port + max(a.Slots(), 1) - 1 }

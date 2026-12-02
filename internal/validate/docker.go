@@ -503,3 +503,14 @@ func RegistryName(n string) error {
 	}
 	return nil
 }
+
+var dockerUserRe = regexp.MustCompile(`^([0-9]{1,10}|[A-Za-z_][A-Za-z0-9_.-]{0,63})(:([0-9]{1,10}|[A-Za-z_][A-Za-z0-9_.-]{0,63}))?$`)
+
+// DockerUser validates the user a container runs as: "" (the image's own), uid, name, or either
+// followed by :gid or :group. The value reaches the container create call, never a shell.
+func DockerUser(u string) error {
+	if u != "" && !dockerUserRe.MatchString(u) {
+		return errors.New("usuário do contêiner inválido: use um número (1000), um nome (node) ou usuário:grupo")
+	}
+	return nil
+}

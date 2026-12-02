@@ -109,6 +109,19 @@ A tela **Docker** do menu mostra se o Docker está instalado e rodando (versão,
 
 Pela linha de comando: `brpanel docker status`, `docker install --wait`, `docker registry-list`, `docker registry-add` e `docker registry-remove`.
 
+### Apps em Docker: uma imagem pronta, sem parada na troca
+
+Ao criar uma aplicação, escolha **Docker** em vez de **Nativo (systemd)** (a escolha não muda depois). Informe a imagem (`nginx:1.27`, `ghcr.io/dono/app:v1`), a porta em que o app escuta **dentro** do contêiner e, se a imagem for privada, o registro cadastrado. O painel baixa a imagem, sobe o contêiner (publicado só em `127.0.0.1`, o Nginx é a porta de entrada) e confere se ele está de pé antes de tocar no site.
+
+- **Troca sem parada (bluegreen, o padrão)**: a versão nova sobe numa segunda faixa de portas ao lado da antiga, precisa passar na verificação de saúde (a porta responde dentro do contêiner, ou o caminho HTTP escolhido devolve 2xx/3xx, e o `HEALTHCHECK` da imagem, se houver) e só então o Nginx passa a apontar para ela; a antiga fica no ar alguns segundos para terminar as requisições e some. Se a nova não ficar saudável, a antiga continua no ar e o deploy falha com o log do contêiner. Por isso um app Docker **reserva o dobro de portas** e, com porta, exige domínio. Sem domínio, ou quando você prefere gastar menos memória, use **recreate**: troca no lugar e, se a versão nova falhar, volta sozinho para a anterior.
+- **Versões**: cada deploy é uma versão (`v1`, `v2`…) com a imagem guardada como `brpanel/<app>:rN` e uma cópia da configuração; o painel mantém as últimas 5 (ajuste em Docker > Configuração).
+- **Instâncias**: várias instâncias e o ajuste automático funcionam como nos apps nativos, sem deploy; o número máximo vem da reserva de portas feita ao criar (aumente-o e faça um deploy).
+- **Proteção por padrão**: o contêiner roda sem privilégios extras (sem `privileged`, sem socket do Docker, `no-new-privileges`, capabilities reduzidas ao que as imagens oficiais precisam, limite de processos, logs com rotação), com memória e CPU nos limites que você definir. Em "Troca de versão e proteção" dá para endurecer (estrita), afrouxar (permissiva), liberar capabilities da lista permitida e deixar o sistema de arquivos só leitura.
+- **Armazenamento**: o destino é um caminho absoluto dentro do contêiner; as pastas ficam em `volumes/<app>` no servidor, entram nos backups e pertencem ao usuário que a imagem usa. Uma pasta do servidor nunca pode ser `/`, `/etc`, o socket do Docker ou os dados do painel.
+- **Depois de reiniciar o servidor ou o painel**, o painel confere os contêineres e recria os que sumiram (um app parado por você continua parado). Excluir o app remove contêineres, imagens e rede.
+
+Pela CLI: `brpanel apps create --runtime docker --image nginx:1.27 --name site --domain site.example.com --container-port 80 --wait`; veja as opções `--strategy`, `--health-path`, `--hardening`, `--cap-add` e `--read-only` em `brpanel help apps create`. Histórico e reversão de versões chegam nos próximos pacotes.
+
 ## Gráficos de uso
 
 O painel mede o processador e a memória de cada projeto a cada 15 segundos e guarda 24 horas. A página do projeto mostra os gráficos de 1, 6 e 24 horas. Você vê rápido qual projeto está pesado e em que horário.

@@ -53,6 +53,9 @@ func (s *Server) canvas() ([]card, []edge) {
 	sort.Slice(apps, func(i, j int) bool { return apps[i].Name < apps[j].Name })
 	for _, a := range apps {
 		b := appBadge(a.Kind)
+		if a.IsDocker() {
+			b = badge{"Docker", "b-docker"}
+		}
 		c := card{Type: "app", Name: a.Name, Badge: b.Text, BadgeClass: b.Class, Href: "/apps/" + a.Name, Time: a.LastDeploy}
 		c.Sub = a.Domain
 		if c.Sub == "" {

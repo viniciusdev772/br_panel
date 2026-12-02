@@ -65,6 +65,10 @@ type Server struct {
 	// CreateWarnings are returned in the Warnings of every container create.
 	CreateWarnings []string
 
+	// Users maps a user name to {uid, gid} for the fake `id -u|-g NAME` of a one-off container.
+	// Set it before the first container starts.
+	Users map[string][2]int
+
 	ExecHook func(container string, cmd []string, stdin string) (stdout, stderr string, code int, handled bool)
 
 	mu     sync.Mutex
@@ -783,6 +787,11 @@ func (s *Server) attach(c *ctr, n *netw, aliases []string) {
 	c.nets[n.name] = &endpoint{ip: ip, gw: n.gw, aliases: aliases, netID: n.id}
 }
 
+// hubShort drops the docker.io spelling, which the real daemon treats as the same reference.
+func hubShort(ref string) string {
+	return strings.TrimPrefix(strings.TrimPrefix(ref, "docker.io/"), "library/")
+}
+
 func (s *Server) lookupImage(ref string) *img {
 	if i, ok := s.imgs[ref]; ok {
 		return i
@@ -793,7 +802,7 @@ func (s *Server) lookupImage(ref string) *img {
 	ref = canonical(ref)
 	for _, i := range s.imgs {
 		for _, t := range i.tags {
-			if t == ref {
+			if t == ref || hubShort(t) == hubShort(ref) {
 				return i
 			}
 		}
@@ -914,11 +923,23 @@ func (s *Server) listContainers(w http.ResponseWriter, r *http.Request) {
 		out = append(out, map[string]any{
 			"Id": c.id, "Names": []string{"/" + c.name}, "Image": c.image, "ImageID": c.imageID,
 			"Command": strings.Join(c.cmd, " "), "Created": c.created.Unix(), "State": c.status,
-			"Status": c.status, "Labels": c.labels, "Ports": ports,
+			"Status": humanStatus(c), "Labels": c.labels, "Ports": ports,
 			"NetworkSettings": map[string]any{"Networks": nets}, "Mounts": []any{},
 		})
 	}
 	s.writeJSON(w, 200, out)
+}
+
+// humanStatus is the Status text of a list row, in the daemon's shape ("Up 3 minutes",
+// "Exited (143) 2 minutes ago").
+func humanStatus(c *ctr) string {
+	switch c.status {
+	case "running":
+		return "Up a few seconds"
+	case "exited":
+		return fmt.Sprintf("Exited (%d) a few seconds ago", c.exit)
+	}
+	return strings.ToUpper(c.status[:1]) + c.status[1:]
 }
 
 func contains(l []string, v string) bool {
@@ -950,6 +971,17 @@ func (s *Server) start(c *ctr) int {
 	c.pid = 2_000_000_000 + len(s.ctrs) // never a real process: Kill on it is harmless
 	s.emit("container", "start", c.id, s.ctrAttrs(c))
 	out, errOut, code, sleeps := interpret(c.cmd, "", c.env, nil)
+	if len(c.cmd) == 3 && c.cmd[0] == "id" {
+		// `id -u NAME` / `id -g NAME`, used to resolve the numeric owner of an image user.
+		out, errOut, code, sleeps = "", "", 0, false
+		if ids, ok := s.Users[c.cmd[2]]; ok && c.cmd[1] == "-u" {
+			out = strconv.Itoa(ids[0]) + "\n"
+		} else if ok && c.cmd[1] == "-g" {
+			out = strconv.Itoa(ids[1]) + "\n"
+		} else {
+			errOut, code = "id: '"+c.cmd[2]+"': no such user\n", 1
+		}
+	}
 	now := time.Now()
 	for _, l := range splitLines(out) {
 		c.logs = append(c.logs, logEntry{1, now, l})

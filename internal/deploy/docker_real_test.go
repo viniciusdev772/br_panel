@@ -1,0 +1,122 @@
+package deploy
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/viniciusdev772/br_panel/internal/docker"
+	"github.com/viniciusdev772/br_panel/internal/docker/dockertest"
+	"github.com/viniciusdev772/br_panel/internal/githubapp"
+	"github.com/viniciusdev772/br_panel/internal/secretbox"
+	"github.com/viniciusdev772/br_panel/internal/settings"
+	"github.com/viniciusdev772/br_panel/internal/store"
+)
+
+// freePair finds two consecutive free loopback ports outside the panel's app range.
+func freePair(t *testing.T) int {
+	t.Helper()
+	for i := 0; i < 50; i++ {
+		p := dockertest.FreePort(t)
+		l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", p+1))
+		if err == nil {
+			l.Close()
+			return p
+		}
+	}
+	t.Skip("sem duas portas consecutivas livres")
+	return 0
+}
+
+func httpBody(t *testing.T, port int) string {
+	t.Helper()
+	cl := &http.Client{Timeout: 3 * time.Second}
+	resp, err := cl.Get(fmt.Sprintf("http://127.0.0.1:%d/", port))
+	if err != nil {
+		return "ERRO: " + err.Error()
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return string(b)
+}
+
+// Real daemon: nginx under the `standard` hardening deploys, answers on its published port, the
+// second deploy switches to the other block and removes the first, and a container that exits
+// leaves the previous version serving.
+func TestRealDockerDeployBlueGreenAndFailure(t *testing.T) {
+	dk := dockertest.RequireDaemon(t)
+	dockertest.RealImage(t, dk, dockertest.Nginx)
+	data := t.TempDir()
+	st := openTestStore(t)
+	box, err := secretbox.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.UseKey(box)
+	set := settings.Default()
+	set.AppUser = ""
+	set.NginxDir, set.AcmeRoot, set.UnitDir = filepath.Join(data, "nginx"), filepath.Join(data, "acme"), filepath.Join(data, "units")
+	set.DockerDrainSeconds = "0"
+	d := New(st, data, func() settings.Settings { return set }, func() *githubapp.Client { return nil })
+	_ = os.MkdirAll(filepath.Join(data, "logs"), 0o755)
+	d.dk.stable = 200 * time.Millisecond
+	fakeBin(t, map[string]string{"nginx": "exit 0", "systemctl": "exit 0", "certbot": "exit 0"})
+
+	name := dockertest.Unique("wp6")
+	port := freePair(t)
+	a := store.App{Name: name, Branch: "main", Replicas: 1, Port: port, Domain: name + ".example.com", Runtime: store.RuntimeDocker,
+		Docker: store.DockerSpec{Source: "image", Image: dockertest.Nginx, ContainerPort: 80, Stride: 1, HealthTimeout: 60, HealthPath: "/"}}
+	if err := st.Create(a); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.Remove(name) })
+	rig := &dockerRig{d: d, st: st}
+
+	log, err := rig.deploy(t, name)
+	if err != nil {
+		t.Fatalf("deploy 1: %v\n%s", err, log)
+	}
+	if body := httpBody(t, port); !strings.Contains(body, "nginx") {
+		t.Fatalf("a porta %d não serve o nginx: %.200s", port, body)
+	}
+	if log, err = rig.deploy(t, name); err != nil {
+		t.Fatalf("deploy 2: %v\n%s", err, log)
+	}
+	cur, _ := st.Get(name)
+	if cur.InstancePort(0) != port+1 {
+		t.Fatalf("o segundo deploy usa o outro bloco: %d", cur.InstancePort(0))
+	}
+	if body := httpBody(t, port+1); !strings.Contains(body, "nginx") {
+		t.Errorf("a porta nova não serve: %.200s", body)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	list, _ := dk.ListContainers(ctx, docker.ListOpts{All: true, Filters: map[string][]string{"label": {labelApp + "=" + name}}})
+	if len(list) != 1 || list[0].Name() != "brp-"+name+"-r2-0" {
+		t.Fatalf("só a v2 deve existir: %+v", list)
+	}
+
+	// An app whose process exits keeps the previous version.
+	cur.Docker.Command = "false"
+	if err := st.UpdateConfig(cur); err != nil {
+		t.Fatal(err)
+	}
+	log, err = rig.deploy(t, name)
+	if err == nil || !strings.Contains(err.Error(), "continua no ar") {
+		t.Fatalf("deploy 3 deveria falhar mantendo a v2: %v\n%s", err, log)
+	}
+	if body := httpBody(t, port+1); !strings.Contains(body, "nginx") {
+		t.Errorf("a v2 deixou de servir: %.200s", body)
+	}
+	list, _ = dk.ListContainers(ctx, docker.ListOpts{All: true, Filters: map[string][]string{"label": {labelApp + "=" + name}}})
+	if len(list) != 1 {
+		t.Errorf("sobrou candidato: %d contêineres", len(list))
+	}
+}

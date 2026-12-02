@@ -302,11 +302,39 @@ func appForm(x *call, b AppInfo) (url.Values, error) {
 	v.Set("scale_out_cd", strconv.Itoa(b.AutoScale.OutCD))
 	v.Set("scale_in_cd", strconv.Itoa(b.AutoScale.InCD))
 	v.Set("env", b.Env)
+	dockerForm(x, v)
 	return v, err
 }
 
+// dockerForm posts the docker flags the caller gave. Nothing is sent for the ones left out: on an
+// edit the panel keeps the stored value of every field that is not in the form.
+func dockerForm(x *call, v url.Values) {
+	for _, f := range [][2]string{{"runtime", "runtime"}, {"image", "image"}, {"registry", "registry"}, {"container-port", "container_port"},
+		{"cmd", "docker_cmd"}, {"health-path", "health_path"}, {"health-host", "health_host"}, {"strategy", "strategy"}, {"hardening", "hardening"}} {
+		if x.set(f[0]) {
+			v.Set(f[1], x.s(f[0]))
+		}
+	}
+	for _, f := range [][2]string{{"health-any", "health_any"}, {"read-only", "read_only"}} {
+		if x.set(f[0]) {
+			v.Set(f[1], map[bool]string{true: "on", false: "off"}[x.on(f[0])])
+		}
+	}
+	for _, c := range x.list("cap-add") {
+		v.Add("cap_add", c)
+	}
+}
+
 func cmdAppsCreate(x *call) error {
-	if !x.set("repo") {
+	docker := x.s("runtime") == "docker"
+	switch {
+	case x.s("runtime") != "" && x.s("runtime") != "docker" && x.s("runtime") != "systemd":
+		return usageErr(x.cmd, fmt.Sprintf("--runtime aceita systemd ou docker, recebi %q", x.s("runtime")))
+	case docker && !x.set("image"):
+		return usageErr(x.cmd, "com --runtime docker faltou --image (a imagem pronta, ex.: nginx:1.27)")
+	case !docker && x.set("image"):
+		return usageErr(x.cmd, "--image só vale com --runtime docker")
+	case !docker && !x.set("repo"):
 		return usageErr(x.cmd, "faltou --repo (o repositório Git da aplicação)")
 	}
 	form, err := appForm(x, AppInfo{Branch: "main", Replicas: 1})
@@ -339,6 +367,9 @@ func cmdAppsSet(x *call) error {
 	cur, err := getApp(x, x.pos[0])
 	if err != nil {
 		return err
+	}
+	if x.set("runtime") && (x.s("runtime") == "docker") != (cur.Runtime == "docker") {
+		return usageErr(x.cmd, "o runtime não muda depois que a app é criada (a app roda em "+dflt(cur.Runtime, "systemd")+"). Crie uma app nova com --runtime e apague esta")
 	}
 	form, err := appForm(x, cur)
 	if err != nil {

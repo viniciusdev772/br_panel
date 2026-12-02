@@ -2,8 +2,34 @@
 <div class="page-head"><h1>{{.Title}}</h1></div>
 <div class="card"><form method="post" class="card-body" id="app-wizard" data-editing="{{.Editing}}" action="{{if .Editing}}/apps/{{.App.Name}}/edit{{else}}/apps{{end}}">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
+  {{if .App.IsDocker}}<input type="hidden" name="runtime" value="docker"><input type="hidden" name="docker_form" value="1"><input type="hidden" name="docker_source" value="image">{{end}}
+  {{if not .Editing}}
+  <div class="detect-row">
+    {{template "btn" dict "kind" (or (and (not .App.IsDocker) "tonal") "outlined") "href" "/apps/new" "icon" "terminal" "label" "Nativo (systemd)"}}
+    {{template "btn" dict "kind" (or (and .App.IsDocker "tonal") "outlined") "href" "/apps/new?runtime=docker" "icon" "view_in_ar" "label" "Docker"}}
+  </div>
+  <p class="hint">Docker roda uma imagem pronta num contêiner isolado e troca de versão sem parada. Nativo roda o código do Git como serviço do sistema. A escolha não muda depois de criar.</p>
+  {{else if .App.IsDocker}}<p class="hint">Esta aplicação roda em Docker. O modo de execução não muda depois de criada.</p>{{end}}
   <ol class="stepper" id="stepper" aria-label="Etapas" hidden></ol>
 
+  {{if .App.IsDocker}}
+  <section class="step" data-title="Imagem">
+    <h2 class="step-title">Qual imagem você quer rodar?</h2>
+    <p class="step-lead">O painel baixa a imagem, sobe o contêiner ao lado da versão atual e só troca quando ele estiver saudável.</p>
+    {{template "field" dict "name" "image" "label" "Imagem" "value" .App.Docker.Image "required" true "hint" "Por exemplo nginx:1.27 ou ghcr.io/dono/app:v1. Prefira uma versão fixa a latest."}}
+    {{template "field" dict "name" "registry" "label" "Registro privado (opcional)" "value" .App.Docker.Registry "hint" "Nome de um registro cadastrado em Docker > Registros. Em branco, a imagem é pública."}}
+    {{template "field" dict "name" "container_port" "label" "Porta no contêiner" "value" (or .App.Docker.ContainerPort "") "type" "number" "hint" "A porta em que o app escuta DENTRO do contêiner. Em branco, o painel usa a que a imagem declara."}}
+    {{template "field" dict "name" "port" "label" "Porta no servidor" "value" .App.PortField "type" "number" "hint" "Em branco, o painel reserva um grupo de portas livres (o dobro, para a troca sem parada). Só aceita conexões de 127.0.0.1."}}
+    {{template "field" dict "name" "name" "label" "Nome da aplicação" "value" .App.Name "required" .Editing "readonly" .Editing "hint" (or (and .Editing "O nome não pode ser alterado.") "Opcional. Em branco, usamos o nome da imagem.")}}
+    <details class="advanced" {{if or .Editing .App.Docker.Command .App.Docker.User}}open{{end}}>
+      <summary>Ajustar à mão</summary>
+      <div class="step-group">
+        {{template "field" dict "name" "docker_cmd" "label" "Comando (troca o CMD da imagem)" "value" .App.Docker.Command "hint" "Palavras como no shell, sem sh -c: node server.js. Em branco, usa o da imagem."}}
+        {{template "field" dict "name" "docker_user" "label" "Usuário do contêiner" "value" .App.Docker.User "hint" "Número (1000), nome (node) ou usuário:grupo. Em branco, o da imagem."}}
+      </div>
+    </details>
+  </section>
+  {{else}}
   <section class="step" data-title="Código">
     <h2 class="step-title">Qual projeto você quer publicar?</h2>
     <p class="step-lead">Diga onde está o código. O painel baixa o projeto do Git e cuida do resto.</p>
@@ -38,6 +64,7 @@
       </div>
     </details>
   </section>
+  {{end}}
 
   <section class="step" data-title="Endereço">
     <h2 class="step-title">Onde as pessoas vão acessar?</h2>
@@ -71,10 +98,35 @@
   <section class="step" data-title="Ajustes">
     <h2 class="step-title">Últimos ajustes</h2>
     <p class="step-lead">Tudo aqui é opcional e pode ser mudado depois.</p>
+    {{if not .App.IsDocker}}
     {{template "area" dict "name" "watch_paths" "label" "Outras pastas que também publicam esta aplicação (monorepo)" "value" .App.WatchPaths "rows" 3 "hint" "Uma por linha, como packages/ui/**. Comece com ! para ignorar, por exemplo !**/*.md. Em branco, só mudanças na pasta do projeto e nos arquivos de configuração da raiz (como pnpm-lock.yaml) publicam esta aplicação."}}
+    {{end}}
     {{template "area" dict "name" "env" "label" "Variáveis de ambiente" "value" .App.Env "rows" 6 "hint" "Uma por linha, no formato CHAVE=valor. Para usar um banco criado no painel, escreva ${{nome-do-banco.DATABASE_URL}}."}}
+    {{if .App.IsDocker}}
+    <details class="advanced" {{if or .Editing .App.Docker.HealthPath .App.Docker.Strategy}}open{{end}}>
+      <summary>Troca de versão e proteção do contêiner</summary>
+      <div class="step-group">
+        <md-outlined-select class="full" name="strategy" label="Estratégia de deploy">
+          <md-select-option value="bluegreen" {{if ne .App.Docker.Strategy "recreate"}}selected{{end}}><div slot="headline">Sem parada (bluegreen): exige domínio</div></md-select-option>
+          <md-select-option value="recreate" {{if eq .App.Docker.Strategy "recreate"}}selected{{end}}><div slot="headline">Trocar no lugar (recreate): usa menos memória, sem domínio fica só em 127.0.0.1</div></md-select-option>
+        </md-outlined-select>
+        {{template "field" dict "name" "health_path" "label" "Caminho de saúde (opcional)" "value" .App.Docker.HealthPath "hint" "Por exemplo /up. O deploy só troca de versão quando esse caminho responde 2xx/3xx. Em branco, basta a porta aceitar conexões."}}
+        {{template "field" dict "name" "health_host" "label" "Host da sondagem (opcional)" "value" .App.Docker.HealthHost "hint" "Cabeçalho Host da sondagem. Em branco, o domínio da aplicação."}}
+        {{template "check" dict "name" "health_any" "label" "Aceitar qualquer status abaixo de 500 na sondagem (páginas que pedem login)" "checked" .App.Docker.HealthAny}}
+        <md-outlined-select class="full" name="hardening" label="Proteção do contêiner">
+          <md-select-option value="standard" {{if or (not .App.Docker.Hardening) (eq .App.Docker.Hardening "standard")}}selected{{end}}><div slot="headline">Padrão: sem privilégios além do que as imagens oficiais precisam</div></md-select-option>
+          <md-select-option value="strict" {{if eq .App.Docker.Hardening "strict"}}selected{{end}}><div slot="headline">Estrita: nenhuma capability (pode quebrar imagens que trocam de usuário)</div></md-select-option>
+          <md-select-option value="permissive" {{if eq .App.Docker.Hardening "permissive"}}selected{{end}}><div slot="headline">Permissiva: as capabilities padrão do Docker</div></md-select-option>
+        </md-outlined-select>
+        <p class="hint">Capabilities extras permitidas:</p>
+        {{range $c := split "NET_RAW,SYS_NICE,SYS_CHROOT,SETPCAP,SETFCAP,FSETID,MKNOD,AUDIT_WRITE,IPC_LOCK" ","}}<label class="check-row"><md-checkbox name="cap_add" value="{{$c}}" {{if hasCap $.App.Docker.CapAdd $c}}checked{{end}}></md-checkbox><span>{{$c}}</span></label>{{end}}
+        {{template "check" dict "name" "read_only" "label" "Sistema de arquivos só leitura (com /tmp em memória)" "checked" .App.Docker.ReadOnly}}
+      </div>
+    </details>
+    {{else}}
     {{template "check" dict "name" "auto_deploy" "label" "Publicar de novo a cada push nesta branch" "checked" .App.AutoDeploy}}
     <p class="hint">Precisa do GitHub App configurado, para o painel receber o aviso de cada push.</p>
+    {{end}}
   </section>
 
   <div class="actions wizard-nav">

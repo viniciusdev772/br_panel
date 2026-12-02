@@ -50,6 +50,11 @@ type Status struct {
 type artifact struct {
 	Image   string // image reference to run
 	ImageID string // image ID of what was built or pulled
+
+	ExposedPort    int      // first TCP port the image exposes (0 = none)
+	ImageVolumes   []string // paths the image declares as VOLUME
+	HasHealthcheck bool     // the image defines a HEALTHCHECK
+	Owner          string   // "uid:gid" the container's user maps to (volume ownership)
 }
 
 // runCtx is everything build and activate need, assembled once per deploy by Deployer.deploy.
@@ -188,3 +193,6 @@ func (d *Deployer) Exec(ctx context.Context, a store.App, instance int, service 
 	}
 	return -1, errDockerUnavailable
 }
+
+// errDockerUnavailable is what the console answers until the exec package lands.
+var errDockerUnavailable = errors.New("o console de apps Docker ainda não está disponível nesta versão do painel")

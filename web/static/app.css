@@ -169,7 +169,7 @@ details.advanced > md-outlined-text-field + md-outlined-text-field { margin-top:
 .badge--lg { width: 56px; height: 56px; border-radius: 16px; font-size: 17px; }
 .badge--sm { width: 28px; height: 28px; border-radius: 8px; font-size: 11px; }
 .b-js { --brand: #3c873a; } .b-go { --brand: #007d9c; } .b-py { --brand: #3776ab; } .b-rb { --brand: #cc342d; }
-.b-rs { --brand: #b7410e; } .b-php { --brand: #777bb3; } .b-ht { --brand: #e34f26; } .b-app { --brand: var(--muted); }
+.b-rs { --brand: #b7410e; } .b-php { --brand: #777bb3; } .b-ht { --brand: #e34f26; } .b-app { --brand: var(--muted); } .b-docker { --brand: #1d63ed; }
 .b-postgres { --brand: #336791; } .b-mysql { --brand: #00758f; } .b-mongodb { --brand: #47a248; } .b-redis { --brand: #dc382d; }
 
 /* ---------- servidor: canvas of services ---------- */

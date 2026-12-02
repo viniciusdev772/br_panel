@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log"
@@ -73,6 +74,14 @@ func (s *Server) appInfo(a store.App) cli.AppInfo {
 	}
 	if a.Domain != "" {
 		info.URL = "https://" + a.Domain
+	}
+	if a.IsDocker() {
+		info.Runtime, info.Source, info.Image = a.Runtime, a.Docker.Source, a.Docker.Image
+		info.ContainerPort, info.Strategy = a.Docker.ContainerPort, cmp.Or(a.Docker.Strategy, store.DockerStrategyBlueGreen)
+		if rel, ok := s.store.ActiveRelease(a.Name); ok {
+			info.ActiveRelease = rel.Seq
+		}
+		info.ReleasesKept = len(s.store.ListReleases(a.Name, 0))
 	}
 	scan := s.dep.RepoScan(a.Name)
 	info.Monorepo = scan.Monorepo

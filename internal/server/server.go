@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -115,6 +116,7 @@ func (s *Server) Run(ctx context.Context) error {
 	go autoscale.Run(ctx, s.store, s.dep)
 	go s.dbm.RunScheduler(ctx)
 	go s.dep.RunVolumeScheduler(ctx)
+	go s.dep.Reconcile(ctx)
 	go s.serveCLI(ctx)
 	if s.configured.Load() {
 		if s.settings().PanelDomain != "" {
@@ -209,10 +211,11 @@ func (s *Server) loadTemplates() error {
 			}
 			return m
 		},
-		"bytes": humanBytes,
-		"iso":   func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
-		"join":  strings.Join,
-		"split": strings.Split,
+		"bytes":  humanBytes,
+		"iso":    func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
+		"join":   strings.Join,
+		"split":  strings.Split,
+		"hasCap": func(list []string, c string) bool { return slices.Contains(list, c) },
 	}
 	for _, page := range []string{"login", "apps", "app_form", "app", "github", "github_create", "github_done", "settings", "database", "database_new", "cli", "templates", "template", "ai", "docker"} {
 		t, err := template.New("").Funcs(funcs).ParseFS(web.FS, "templates/layout.html", "templates/"+page+".html")
@@ -370,6 +373,7 @@ type page struct {
 	VolumeBackups  []volume.Info
 	VolumeSchedule string
 	VolumeBusy     string
+	ActiveSeq      int // docker apps: the release number in service
 
 	Tpls []templates.Template
 	Tpl  templates.Template

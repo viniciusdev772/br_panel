@@ -341,19 +341,34 @@ func (d *Deployer) restoreVolume(ctx context.Context, app, vol, backup string, l
 	if err != nil {
 		return err
 	}
-	err = volume.Extract(f, tmp)
+	a, _ := d.Store.Get(app)
+	// A container's files belong to numeric ids that mean nothing on the host: keep the owners the
+	// backup recorded and give the tree back to the image user (the active release's owner).
+	owner := ""
+	if rel, ok := d.Store.ActiveRelease(app); ok && a.IsDocker() {
+		owner = rel.Owner
+	}
+	if a.IsDocker() {
+		err = volume.ExtractNumeric(f, tmp)
+	} else {
+		err = volume.Extract(f, tmp)
+	}
 	_ = f.Close()
 	if err != nil {
 		_ = os.RemoveAll(tmp)
 		return err
 	}
-	if user := d.Settings().AppUser; user != "" {
+	if uid, gid, ok := parseOwner(owner); ok && a.IsDocker() {
+		if err := volume.ChownTreeIDs(tmp, uid, gid); err != nil {
+			_ = os.RemoveAll(tmp)
+			return err
+		}
+	} else if user := d.Settings().AppUser; user != "" && !a.IsDocker() {
 		if err := volume.ChownTree(tmp, user); err != nil {
 			_ = os.RemoveAll(tmp)
 			return err
 		}
 	}
-	a, _ := d.Store.Get(app)
 	a.Name = app
 	_ = d.StopForMaintenance(a) // best effort, like before: the swap below still has to be attempted
 	fmt.Fprintln(log, "instâncias paradas para trocar a pasta")

@@ -412,6 +412,51 @@ Configuração. Aqui o painel **não** cria nenhum app ou banco em contêiner ai
 - **CLI**: `docker status`, `docker install [--wait]`, `docker registry-list`, `docker registry-add NOME --server
   --user --password-stdin`, `docker registry-remove NOME --yes`.
 
+### Apps em contêiner: imagem pronta (`runtime = docker`, `source = image`)
+
+- **Runtime**: `store.App.Runtime` (`""` = systemd, `"docker"`), escolhido na criação e imutável (um `runtime` postado numa
+  edição é ignorado; `apps set --runtime` falha). A edição parte do `DockerSpec` guardado e sobrepõe só o que o formulário
+  enviou, então `Keep`, `StopTimeout`, `PidsLimit`, `Platform`, `BuildSecrets`, `Stride` e `Publish` sobrevivem. Origens
+  `dockerfile`, `auto` e `compose` são recusadas até os pacotes que as implementam.
+- **Portas** (o dobro): o app reserva `Port .. Port+Slots()-1`; `Slots() = 2*Stride` em bluegreen (dois blocos) e `Stride`
+  em recreate, com `Stride = max(instâncias, máximo do autoscale, 1)` fixado na criação (só cresce). A instância `k` do
+  bloco vivo escuta em `Port + PortOff + k`; `idleOffset` escolhe o bloco ocioso (0 ou `Stride`) que não toca o vivo, ou
+  manda aquele deploy para recreate. Publicação sempre `127.0.0.1:<porta do servidor>:<porta do contêiner>`. A "Porta no
+  servidor" é a faixa do painel; a "Porta no contêiner" é onde o app escuta (`PORT` no ambiente, `HOST=0.0.0.0`, sem `HOME`).
+- **Deploy** (`deploy/docker_backend.go`): baixa a imagem (um deploy sempre baixa de novo; se o registro falhar e a imagem
+  já estiver aqui, segue), etiqueta `brpanel/<app>:r<seq>`, lê porta exposta, `VOLUME`s, `HEALTHCHECK` e usuário da imagem,
+  cria e inicia os contêineres na rede `brpanel-app-<app>`, espera o portão de saúde (`docker_gate.go`), grava a release
+  como ativa **antes** de publicar no Nginx, espera o escoamento (`docker_drain_seconds`) e remove os antigos. O portão
+  testa o **IP do contêiner** (o docker-proxy aceita conexões na porta publicada mesmo sem nada escutando), dois sucessos
+  seguidos, e confirma o mapeamento pela porta publicada. Worker (sem porta): precisa ficar de pé e estável. Falha: log do
+  contêiner no log do deploy, candidatos removidos, release `failed`, a versão anterior segue no ar (em recreate, a anterior
+  é restaurada).
+- **Endurecimento** de cada contêiner: `restart unless-stopped`, `no-new-privileges`, `Init`, `cap_drop ALL` + `cap_add`
+  do preset (`standard`: `CHOWN DAC_OVERRIDE FOWNER SETGID SETUID KILL NET_BIND_SERVICE`; `strict`: nenhuma; `permissive`:
+  as do Docker) mais as extras da lista permitida, memória (sem swap) e CPU do app, `docker_pids_limit`, log `local`
+  10 MB x 3, rede por app; nunca `privileged`, `host` nem o socket. Sem `ulimit` explícito (vale o `default-ulimits` do
+  daemon, que o painel acrescenta ao `daemon.json`): forçar um valor falha em hospedagens que não deixam subir o limite.
+- **Armazenamento** (`prepareDockerMounts`): destino = caminho absoluto no contêiner (`validate.ContainerMount`; `/etc/...`
+  é permitido, o destino nunca é criado no host); origem de pasta do servidor passa por `validate.DockerBindSource`;
+  volumes e arquivos nascem em `volumes/<app>` e `files/<app>` com dono numérico `uid:gid` do usuário da imagem (nome
+  resolvido por um contêiner descartável `id -u`, sem rede nem capabilities; sem o comando `id`, fica root). `VOLUME_<NOME>`
+  vale o caminho no contêiner. `VOLUME` da imagem sem armazenamento vira volume anônimo e o deploy avisa que os dados se perdem.
+- **Versões**: tabela `releases` (uma linha por deploy; status `building`, `failed`, `active`, `retired`, `pruned`). A
+  retenção mantém as últimas `docker_keep_releases` (ou `Keep` do app) e remove a etiqueta de imagem só quando nenhuma
+  linha restante a usa.
+- **Escala, reinício, controle**: `Scale` sobe/remove instâncias da release ativa sem deploy, recusa acima do `Stride` da
+  release e durante um deploy; reinício e `stop/start` agem nos contêineres da release ativa, um por vez quando há várias.
+- **Reconciliação** (`Deployer.Reconcile`, no `Server.Run`): espera o daemon responder (com recuo; daemon fora = estado
+  `unknown`, nunca "sem contêineres"), recria os contêineres que sumiram de apps `deployed`, remove o que pertence a
+  versões antigas ou a apps que não existem mais (contêineres, redes `brpanel-app-*` e imagens `brpanel/*`); um contêiner
+  parado pelo usuário continua parado.
+- **Estado/logs**: `Status` vem de uma lista de contêineres em cache de 2 s (o painel consulta todos os apps de uma vez);
+  logs juntam os contêineres da release ativa por horário, com prefixo `[k]` quando há mais de um.
+- **Campos do formulário/CLI**: `runtime`, `image`, `registry`, `container_port`, `docker_cmd`, `docker_user`,
+  `health_path`, `health_host`, `health_any`, `strategy`, `hardening`, `cap_add`, `read_only` (CLI: `--runtime --image
+  --registry --container-port --cmd --health-path --health-host --health-any --strategy --hardening --cap-add --read-only`).
+  Sem domínio, um app com porta precisa de `strategy=recreate`. Métricas de contêiner chegam no pacote seguinte.
+
 ## Segurança
 
 - Senha do admin com **Argon2id** (32 MiB, t=3; acima do mínimo da OWASP); entrada limitada a 128 caracteres.

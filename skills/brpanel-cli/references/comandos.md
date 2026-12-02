@@ -33,7 +33,7 @@ Convenção: em `NOME` você coloca o nome da app ou do banco; `--opção VALOR`
 |---|---|---|---|
 | `apps list` | Lista as apps com estado e domínio | | `brpanel apps list --json` |
 | `apps show NOME` | Configuração e estado de uma app (sem as variáveis) | | `brpanel apps show loja` |
-| `apps create` | Cria a app a partir de um repositório Git e já faz o 1º deploy | `--repo URL` (obrigatória), `--name`, `--env CHAVE=VALOR` (repetível), `--wait`, `--timeout SEGUNDOS` e as opções de configuração abaixo | `brpanel apps create --repo https://github.com/exemplo/loja --name loja --domain loja.example.com --wait` |
+| `apps create` | Cria a app a partir de um repositório Git e já faz o 1º deploy | `--repo URL` (obrigatória, ou `--image IMAGEM` com `--runtime docker`), `--name`, `--env CHAVE=VALOR` (repetível), `--wait`, `--timeout SEGUNDOS` e as opções de configuração abaixo | `brpanel apps create --repo https://github.com/exemplo/loja --name loja --domain loja.example.com --wait` |
 | `apps set NOME` | Muda a configuração (só o que você passar). Vale após `apps deploy` | `--repo URL` e as opções de configuração abaixo | `brpanel apps set loja --replicas 2 --memory-mb 512` |
 | `apps deploy NOME` | Baixa o código, faz o build e reinicia | `--wait`, `--timeout SEGUNDOS`, `--clean` (refaz do zero, demora mais) | `brpanel apps deploy loja --wait` |
 | `apps wait NOME` | Espera o deploy em andamento; sai com erro se falhar | `--timeout SEGUNDOS` | `brpanel apps wait loja` |
@@ -51,6 +51,18 @@ painel escolhe), `--build COMANDO`, `--start COMANDO` (use `$PORT` e `$HOST`), `
 diante; 100 = uma CPU), `--rate-limit REQ_S` (0 = desligado), `--auto-deploy` / `--no-auto-deploy`,
 `--autoscale` / `--no-autoscale`, `--scale-min N`, `--scale-max N`, `--scale-cpu PCT` (10 a 95),
 `--scale-mem PCT` (0 = ignorar, ou 10 a 95).
+
+**Apps Docker** (opções de `apps create` e `apps set`): `--runtime systemd|docker` (padrão `systemd`;
+só vale ao criar, o runtime não muda depois), `--image IMAGEM` (imagem pronta, como `nginx:1.27`;
+obrigatória com `--runtime docker`), `--registry NOME` (registro cadastrado em `docker registry-list`),
+`--container-port PORTA` (porta DENTRO do contêiner; `--port` é a porta no servidor), `--cmd TEXTO`
+(troca o CMD da imagem, sem `sh -c`), `--health-path /CAMINHO` (o deploy só troca de versão quando esse
+caminho responde 2xx/3xx), `--health-host HOST`, `--health-any` / `--no-health-any` (aceita qualquer
+status abaixo de 500), `--strategy bluegreen|recreate` (bluegreen troca sem parada e exige domínio;
+recreate troca no lugar), `--hardening standard|strict|permissive`, `--cap-add CAP` (repetível, só as
+capabilities permitidas) e `--read-only` / `--no-read-only`. Um deploy novo sobe a versão nova ao
+lado da antiga e só troca se ela ficar saudável; se falhar, a antiga continua no ar. Exemplo:
+`brpanel apps create --runtime docker --image nginx:1.27 --name site --domain site.example.com --container-port 80 --wait`.
 
 ## Variáveis de ambiente
 

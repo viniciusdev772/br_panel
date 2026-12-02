@@ -72,6 +72,20 @@ var appFlags = []Flag{
 	{"scale-max", "N", "autoscale: máximo de instâncias"},
 	{"scale-cpu", "PCT", "autoscale: CPU média alvo, em %"},
 	{"scale-mem", "PCT", "autoscale: memória média alvo, em % (0 = ignorar)"},
+
+	// Docker apps (--runtime docker). The runtime is chosen when the app is created and never changes.
+	{"runtime", "systemd|docker", "como a app roda (padrão systemd); só vale ao criar, não muda depois"},
+	{"image", "IMAGEM", "Docker: imagem pronta, como nginx:1.27 ou ghcr.io/dono/app:v1"},
+	{"registry", "NOME", "Docker: registro cadastrado (docker registry-list) para baixar a imagem"},
+	{"container-port", "PORTA", "Docker: porta em que a app escuta DENTRO do contêiner (vazio = a da imagem; --port é a porta no servidor)"},
+	{"cmd", "TEXTO", "Docker: comando que troca o CMD da imagem, em palavras como no shell (sem sh -c), ex.: 'node server.js'"},
+	{"health-path", "/CAMINHO", "Docker: o deploy só vira a chave quando este caminho HTTP responde 2xx/3xx (vazio = basta conectar na porta)"},
+	{"health-host", "HOST", "Docker: cabeçalho Host da sondagem de saúde (padrão: o domínio da app)"},
+	{"health-any", "", "Docker: aceita qualquer status abaixo de 500 na sondagem; --no-health-any desliga"},
+	{"strategy", "bluegreen|recreate", "Docker: bluegreen sobe a versão nova ao lado da antiga e troca sem parada (precisa de domínio); recreate troca no lugar"},
+	{"hardening", "standard|strict|permissive", "Docker: proteção do contêiner (padrão standard: sem privilégios extras além do necessário às imagens oficiais)"},
+	{"cap-add", "CAP", "Docker: capability extra permitida (ex.: NET_RAW); repita para várias"},
+	{"read-only", "", "Docker: sistema de arquivos do contêiner só leitura (com /tmp em memória); --no-read-only desliga"},
 }
 
 func with(base []Flag, extra ...Flag) []Flag { return append(append([]Flag{}, extra...), base...) }
@@ -100,9 +114,9 @@ var Catalog = []Cmd{
 	{Group: "Aplicações", Name: "apps show", Aliases: []string{"show"}, Args: "NOME", Min: 1, Summary: "Mostra a configuração e o estado de uma aplicação (sem as variáveis).",
 		Examples: []string{"brpanel apps show loja"}},
 	{Group: "Aplicações", Name: "apps create", Aliases: []string{"create"}, Min: 0,
-		Summary: "Cria uma aplicação a partir de um repositório Git e já faz o primeiro deploy.",
+		Summary: "Cria uma aplicação a partir de um repositório Git (ou, com --runtime docker, de uma imagem pronta) e já faz o primeiro deploy.",
 		Flags: with(appFlags,
-			Flag{"repo", "URL", "repositório Git (obrigatório), ex.: https://github.com/exemplo/loja"},
+			Flag{"repo", "URL", "repositório Git (obrigatório, a menos que use --image), ex.: https://github.com/exemplo/loja"},
 			Flag{"name", "NOME", "nome da app (padrão: derivado do repositório)"},
 			Flag{"env", "CHAVE=VALOR", "variável de ambiente; repita para várias"},
 			Flag{"wait", "", "espera o primeiro deploy terminar e diz se deu certo"},
@@ -110,7 +124,8 @@ var Catalog = []Cmd{
 		Examples: []string{
 			"brpanel apps create --repo https://github.com/exemplo/loja --name loja --domain loja.example.com",
 			"brpanel apps create --repo https://github.com/exemplo/mono --name mono-web --root apps/web --watch 'packages/ui/**' --auto-deploy",
-			"brpanel apps create --repo https://github.com/exemplo/api --env NODE_ENV=production --env 'DATABASE_URL=${{pg.DATABASE_URL}}'"}},
+			"brpanel apps create --repo https://github.com/exemplo/api --env NODE_ENV=production --env 'DATABASE_URL=${{pg.DATABASE_URL}}'",
+			"brpanel apps create --runtime docker --image nginx:1.27 --name site --domain site.example.com --container-port 80 --wait"}},
 	{Group: "Aplicações", Name: "apps set", Args: "NOME", Min: 1,
 		Summary: "Altera a configuração. Só o que você passar muda. Depois rode `apps deploy` para aplicar.",
 		Flags:   with(appFlags, Flag{"repo", "URL", "novo repositório Git"}), Examples: []string{"brpanel apps set loja --replicas 2 --memory-mb 512", "brpanel apps set loja --no-auto-deploy", "brpanel apps set mono-web --root apps/web --watch 'packages/ui/**,!**/*.md'"}},
@@ -170,7 +185,7 @@ var Catalog = []Cmd{
 	{Group: "Bancos de dados", Name: "dbs delete", Args: "NOME", Min: 1, Danger: true, Summary: "Exclui o banco e todos os dados dele.", Examples: []string{"brpanel dbs delete pg --yes"}},
 
 	{Group: "Templates (um clique)", Name: "templates list", Aliases: []string{"templates"},
-		Summary:  "Lista os apps prontos para instalar com um clique, sem Docker (n8n, Uptime Kuma, Gitea…).",
+		Summary:  "Lista os apps prontos para instalar com um clique, sem precisar de Docker (n8n, Uptime Kuma, Gitea…).",
 		Examples: []string{"brpanel templates list", "brpanel templates list --json"}},
 	{Group: "Templates (um clique)", Name: "templates show", Args: "ID", Min: 1,
 		Summary: "Mostra o que o template instala, o que ele precisa e o que fazer depois.", Examples: []string{"brpanel templates show n8n"}},

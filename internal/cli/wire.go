@@ -40,6 +40,16 @@ type AppInfo struct {
 	ReadTimeout int          `json:"read_timeout"`
 
 	AutoScale ScaleInfo `json:"autoscale"`
+
+	// Docker apps only (runtime is "" for systemd). Registry passwords, build secrets and inline
+	// compose content are never included.
+	Runtime       string `json:"runtime,omitempty"` // "" (systemd) or "docker"
+	Source        string `json:"source,omitempty"`  // image
+	Image         string `json:"image,omitempty"`
+	ContainerPort int    `json:"container_port,omitempty"`
+	Strategy      string `json:"strategy,omitempty"`
+	ActiveRelease int    `json:"active_release,omitempty"` // version number in service
+	ReleasesKept  int    `json:"releases_kept,omitempty"`
 }
 
 // DomainInfo is an extra domain of an app: served as an alias or redirected.

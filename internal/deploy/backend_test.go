@@ -5,10 +5,12 @@ import (
 	"context"
 	"math/rand"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/viniciusdev772/br_panel/internal/docker"
 	"github.com/viniciusdev772/br_panel/internal/store"
 )
 
@@ -90,9 +92,10 @@ func TestStopForMaintenanceAndStartAfter(t *testing.T) {
 	}
 }
 
-// A docker app must never fall through to systemd, even before the Docker packages exist.
+// A docker app must never fall through to systemd, even with no daemon to talk to.
 func TestDockerAppNeverReachesSystemd(t *testing.T) {
 	d, st := mountDeployer(t)
+	d.Docker = func() *docker.Client { return docker.New(filepath.Join(t.TempDir(), "sem-daemon.sock")) }
 	log := fakeBin(t, map[string]string{"systemctl": fakeSystemctl, "journalctl": `echo x >> "$(dirname "$0")/calls"`})
 	a := store.App{Name: "site", Repo: "-", Branch: "main", Port: 3100, Runtime: store.RuntimeDocker}
 	if err := st.Create(a); err != nil {
