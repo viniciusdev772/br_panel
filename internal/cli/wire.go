@@ -108,6 +108,12 @@ type TemplateInfo struct {
 	After       string   `json:"after"`
 	Source      string   `json:"source"`
 	MemoryMB    int      `json:"memory_mb"`
+	// Runtimes lists where the template can run (systemd, docker); the first is the default.
+	Runtimes []string `json:"runtimes,omitempty"`
+	// DockerVersion is the default image version of the container form.
+	DockerVersion string `json:"docker_version,omitempty"`
+	// Databases are the container databases an install creates along (postgres…).
+	Databases []string `json:"databases,omitempty"`
 }
 
 // CacheInfo is the JSON the panel serves at /api/cache: the shared build cache.

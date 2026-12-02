@@ -25,12 +25,12 @@ func cmdTemplatesList(x *call) error {
 		writeJSON(x.out, ts)
 		return nil
 	}
-	rows := [][]string{{"ID", "NOME", "CATEGORIA", "O QUE FAZ"}}
+	rows := [][]string{{"ID", "NOME", "CATEGORIA", "RODA COMO", "O QUE FAZ"}}
 	for _, t := range ts {
-		rows = append(rows, []string{t.ID, t.Name, t.Category, t.Summary})
+		rows = append(rows, []string{t.ID, t.Name, t.Category, strings.Join(t.Runtimes, "/"), t.Summary})
 	}
 	table(x.out, rows)
-	fmt.Fprintln(x.out, "Instalar: brpanel templates install ID --domain SEU.DOMINIO --wait")
+	fmt.Fprintln(x.out, "Instalar: brpanel templates install ID --domain SEU.DOMINIO --wait (use --runtime docker para rodar em contêiner)")
 	return nil
 }
 
@@ -50,9 +50,10 @@ func cmdTemplatesShow(x *call) error {
 			return nil
 		}
 		table(x.out, [][]string{{"id:", t.ID}, {"nome:", t.Name}, {"categoria:", t.Category}, {"origem:", t.Source},
-			{"versão padrão:", dash(t.Version)}, {"precisa de:", dash(strings.Join(t.Needs, ", "))},
+			{"roda como:", dash(strings.Join(t.Runtimes, ", "))}, {"versão padrão:", dash(t.Version)}, {"versão padrão (docker):", dash(t.DockerVersion)},
+			{"banco criado junto:", dash(strings.Join(t.Databases, ", "))}, {"precisa de:", dash(strings.Join(t.Needs, ", "))},
 			{"memória sugerida (MB):", fmt.Sprint(t.MemoryMB)}, {"documentação:", dash(t.Docs)}})
-		fmt.Fprintf(x.out, "\n%s\n\nDepois de instalar: %s\nInstalar: brpanel templates install %s --domain SEU.DOMINIO --wait\n", t.Description, t.After, t.ID)
+		fmt.Fprintf(x.out, "\n%s\n\nDepois de instalar: %s\nInstalar: brpanel templates install %s --domain SEU.DOMINIO--wait\n", t.Description, t.After, t.ID)
 		return nil
 	}
 	return fail(fmt.Sprintf("template %q não existe", x.pos[0]), "DICA: templates disponíveis: "+strings.Join(ids, ", "), "DICA: veja a lista com: brpanel templates list")
@@ -60,7 +61,7 @@ func cmdTemplatesShow(x *call) error {
 
 func cmdTemplatesInstall(x *call) error {
 	id := strings.ToLower(x.pos[0])
-	form := url.Values{"name": {x.s("name")}, "domain": {x.s("domain")}, "version": {x.s("version")}}
+	form := url.Values{"name": {x.s("name")}, "domain": {x.s("domain")}, "version": {x.s("version")}, "runtime": {x.s("runtime")}}
 	msg, loc, err := x.c.act("POST", "/templates/"+url.PathEscape(id), form)
 	if err != nil {
 		if strings.HasPrefix(err.Error(), "não encontrado") {

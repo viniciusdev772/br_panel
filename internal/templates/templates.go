@@ -1,7 +1,8 @@
-// Package templates is the catalog of one-click apps (n8n, Uptime Kuma, Gitea…). A template is a
-// preset for an ordinary app: repository or generated files, build and start commands, variables
-// (some with generated secrets) and persistent storage. Nothing here runs Docker; the deployer
-// builds and runs a template exactly like any other app, as a systemd service.
+// Package templates is the catalog of one-click apps (n8n, Uptime Kuma, Gitea, Vaultwarden…). A
+// template is a preset for an ordinary app: repository or generated files, build and start
+// commands, variables (some with generated secrets) and persistent storage; and/or a Docker preset
+// (an image or an inline compose file). This package only describes presets with plain fields:
+// the server turns a Plan into the app, and the deployer runs it like any other app.
 package templates
 
 import (
@@ -19,6 +20,12 @@ const RefPrefix = "template:"
 // VersionVar is the variable that carries the chosen version into the build commands.
 const VersionVar = "TPL_VERSION"
 
+// Runtimes of an app (the values of the store package, repeated here to stay a leaf).
+const (
+	RuntimeSystemd = "systemd"
+	RuntimeDocker  = "docker"
+)
+
 // EnvVar is one variable of the new app.
 type EnvVar struct {
 	Key    string
@@ -30,6 +37,42 @@ type EnvVar struct {
 // Mount is a persistent storage folder of the new app (a panel "volume"); the app reads its real
 // path from VOLUME_<NAME>.
 type Mount struct{ Name, Target string }
+
+// DockerMount is storage of a container app. Target is an absolute path INSIDE the container. With
+// Content it is a text file kept by the panel and mounted read-only; without, a volume.
+type DockerMount struct {
+	Name, Target string
+	Content      string
+}
+
+// DBNeed is a database the app cannot work without. The panel creates it as a container database
+// and puts ${{name.URL}} in the variable Var.
+type DBNeed struct {
+	Kind string // postgres, mysql, mongodb or redis
+	Var  string // variable of the app that receives the connection URL
+}
+
+// DockerPreset is how a template runs as a container: a ready image, or an inline compose file.
+type DockerPreset struct {
+	// Image is the reference to run, pinned by tag; {{version}} is replaced by the chosen version.
+	// Where the vendor publishes a digest it is recorded next to the entry as a comment.
+	Image string
+	// Version and VersionHint are the default tag and its help text for this runtime.
+	Version, VersionHint string
+	Port                 int // port the app listens on inside the container (the compose ingress port)
+	Cmd                  string
+	User                 string // uid[:gid]; empty = the image's
+	HealthPath           string // empty = TCP connect
+	Caps                 []string
+	Env                  []EnvVar
+	Mounts               []DockerMount
+	Needs                []DBNeed
+
+	// Compose replaces Image: an inline compose file ({{version}} works here too). The variables of
+	// Env reach it through ${NAME} interpolation. ComposeService is the service that gets the port.
+	Compose        string
+	ComposeService string
+}
 
 // Template describes one installable app.
 type Template struct {
@@ -43,6 +86,7 @@ type Template struct {
 	After       string // what to do once it is running
 
 	// Source: Repo+version-as-branch when Repo is set, otherwise Files written on every deploy.
+	// A template without Start has no systemd form (it only exists as a Docker preset).
 	Repo        string
 	Files       map[string]string
 	Version     string // default; installs may override it
@@ -54,6 +98,9 @@ type Template struct {
 	Env      []EnvVar
 	Mounts   []Mount
 	MemoryMB int // advice shown on the page; the app is created without a limit
+
+	// Docker is the container form of the template; nil = systemd only.
+	Docker *DockerPreset
 }
 
 // Ref is the Repo value of a files-based app made from t.
@@ -62,10 +109,52 @@ func (t Template) Ref() string { return RefPrefix + t.ID }
 // FilesBased reports whether the sources are generated files rather than a Git checkout.
 func (t Template) FilesBased() bool { return t.Repo == "" }
 
+// HasSystemd reports whether the template can run as a systemd service.
+func (t Template) HasSystemd() bool { return t.Start != "" }
+
+// HasDocker reports whether the template can run as a container.
+func (t Template) HasDocker() bool { return t.Docker != nil }
+
+// Runtimes lists the runtimes the template supports, the default (systemd) first.
+func (t Template) Runtimes() []string {
+	var out []string
+	if t.HasSystemd() {
+		out = append(out, RuntimeSystemd)
+	}
+	if t.HasDocker() {
+		out = append(out, RuntimeDocker)
+	}
+	return out
+}
+
+// DefaultRuntime is the runtime used when the person does not choose: systemd where it exists.
+func (t Template) DefaultRuntime() string {
+	if t.HasSystemd() {
+		return RuntimeSystemd
+	}
+	return RuntimeDocker
+}
+
+// DefaultVersion is the version an install of runtime rt uses when none is typed.
+func (t Template) DefaultVersion(rt string) string {
+	if rt == RuntimeDocker && t.Docker != nil {
+		return t.Docker.Version
+	}
+	return t.Version
+}
+
+// VersionHintFor is the help text of the version field for runtime rt.
+func (t Template) VersionHintFor(rt string) string {
+	if rt == RuntimeDocker && t.Docker != nil {
+		return t.Docker.VersionHint
+	}
+	return t.VersionHint
+}
+
 var idRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 
-// versionRe is deliberately narrow: the version ends up in a branch name and, quoted, in a shell
-// command of the build.
+// versionRe is deliberately narrow: the version ends up in a branch name, in an image tag and,
+// quoted, in a shell command of the build.
 var versionRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$`)
 
 // ValidVersion reports whether v can be used as an install version.
@@ -94,7 +183,7 @@ func Get(id string) (Template, bool) {
 }
 
 // ForRepo finds the template an app was made from: by its "template:<id>" reference, or, for
-// Git-based templates, by the repository URL.
+// Git-based templates, by the repository URL. Container apps have no template repository.
 func ForRepo(repo string) (Template, bool) {
 	if id, ok := strings.CutPrefix(repo, RefPrefix); ok {
 		return Get(id)
@@ -112,26 +201,73 @@ type Input struct {
 	Name    string // app name (validated by the caller)
 	Domain  string // optional, validated by the caller
 	Version string // empty = the template default
+	Runtime string // "" = the template's default runtime
+}
+
+// PlanNeed is a database the install must create before the first deploy.
+type PlanNeed struct {
+	Kind string
+	Name string // database name (also the host name containers reach it at)
+	Var  string
+}
+
+// DockerPlan is the container half of a Plan.
+type DockerPlan struct {
+	Image          string // empty for a compose template
+	Port           int
+	Cmd, User      string
+	HealthPath     string
+	Caps           []string
+	Compose        string
+	ComposeService string
+	Mounts         []DockerMount
+	Needs          []PlanNeed
 }
 
 // Plan is the app and storage to create.
 type Plan struct {
+	Runtime                    string
 	Repo, Branch, Build, Start string
 	Env                        string // KEY=value lines
 	Mounts                     []Mount
+	Docker                     *DockerPlan // set when Runtime is docker
+}
+
+// NeedName is the name of the database an app of this name gets for need n.
+func NeedName(app string, n DBNeed) string {
+	short := map[string]string{"postgres": "pg", "mysql": "my", "mongodb": "mongo", "redis": "redis"}[n.Kind]
+	if short == "" {
+		short = n.Kind
+	}
+	return app + "-" + short
 }
 
 // Instantiate turns the template and the input into what the panel stores. Secrets are random
 // here, once per install, and live only in the app's variables.
 func (t Template) Instantiate(in Input) (Plan, error) {
+	rt := in.Runtime
+	if rt == "" {
+		rt = t.DefaultRuntime()
+	}
+	switch {
+	case rt != RuntimeSystemd && rt != RuntimeDocker:
+		return Plan{}, fmt.Errorf("execução inválida: %q (use systemd ou docker)", rt)
+	case rt == RuntimeSystemd && !t.HasSystemd():
+		return Plan{}, fmt.Errorf("%s só existe como contêiner Docker: use a execução docker", t.Name)
+	case rt == RuntimeDocker && !t.HasDocker():
+		return Plan{}, fmt.Errorf("%s não tem versão em contêiner Docker: use a execução systemd", t.Name)
+	}
 	version := in.Version
 	if version == "" {
-		version = t.Version
+		version = t.DefaultVersion(rt)
 	}
 	if version != "" && !ValidVersion(version) {
 		return Plan{}, fmt.Errorf("versão inválida: use letras, números, ponto, hífen e sublinhado (até 40 caracteres)")
 	}
-	p := Plan{Repo: t.Ref(), Branch: "main", Build: t.Build, Start: t.Start, Mounts: append([]Mount(nil), t.Mounts...)}
+	if rt == RuntimeDocker {
+		return t.instantiateDocker(in, version)
+	}
+	p := Plan{Runtime: rt, Repo: t.Ref(), Branch: "main", Build: t.Build, Start: t.Start, Mounts: append([]Mount(nil), t.Mounts...)}
 	if t.Repo != "" {
 		p.Repo, p.Branch = t.Repo, version
 	}
@@ -139,22 +275,50 @@ func (t Template) Instantiate(in Input) (Plan, error) {
 	if version != "" {
 		env = append(env, VersionVar+"="+version)
 	}
-	for _, e := range t.Env {
-		if (e.When == "domain" && in.Domain == "") || (e.When == "nodomain" && in.Domain != "") {
+	lines, err := envLines(t.Env, in.Domain)
+	if err != nil {
+		return Plan{}, err
+	}
+	p.Env = strings.Join(append(env, lines...), "\n")
+	return p, nil
+}
+
+func (t Template) instantiateDocker(in Input, version string) (Plan, error) {
+	d := *t.Docker
+	sub := func(s string) string { return strings.ReplaceAll(s, "{{version}}", version) }
+	plan := &DockerPlan{Image: sub(d.Image), Port: d.Port, Cmd: d.Cmd, User: d.User, HealthPath: d.HealthPath,
+		Caps: append([]string(nil), d.Caps...), Compose: sub(d.Compose), ComposeService: d.ComposeService,
+		Mounts: append([]DockerMount(nil), d.Mounts...)}
+	lines, err := envLines(d.Env, in.Domain)
+	if err != nil {
+		return Plan{}, err
+	}
+	for _, n := range d.Needs {
+		name := NeedName(in.Name, n)
+		plan.Needs = append(plan.Needs, PlanNeed{Kind: n.Kind, Name: name, Var: n.Var})
+		lines = append(lines, n.Var+"=${{"+name+".URL}}")
+	}
+	return Plan{Runtime: RuntimeDocker, Env: strings.Join(lines, "\n"), Docker: plan}, nil
+}
+
+// envLines renders the variables that apply to this install.
+func envLines(vars []EnvVar, domain string) ([]string, error) {
+	var env []string
+	for _, e := range vars {
+		if (e.When == "domain" && domain == "") || (e.When == "nodomain" && domain != "") {
 			continue
 		}
-		v := strings.ReplaceAll(e.Value, "{{domain}}", in.Domain)
+		v := strings.ReplaceAll(e.Value, "{{domain}}", domain)
 		if e.Secret {
 			b := make([]byte, 32)
 			if _, err := rand.Read(b); err != nil {
-				return Plan{}, err
+				return nil, err
 			}
 			v = hex.EncodeToString(b)
 		}
 		env = append(env, e.Key+"="+v)
 	}
-	p.Env = strings.Join(env, "\n")
-	return p, nil
+	return env, nil
 }
 
 // Validate checks the catalog itself; a test runs it so a bad entry never ships.
@@ -162,18 +326,64 @@ func Validate(t Template) error {
 	switch {
 	case !idRe.MatchString(t.ID):
 		return fmt.Errorf("id inválido: %q", t.ID)
-	case t.Name == "" || t.Summary == "" || t.Category == "" || t.Start == "":
-		return fmt.Errorf("%s: faltam nome, resumo, categoria ou comando de início", t.ID)
-	case t.Repo == "" && len(t.Files) == 0:
-		return fmt.Errorf("%s: precisa de repositório ou arquivos", t.ID)
-	case t.Repo != "" && !strings.HasPrefix(t.Repo, "https://"):
-		return fmt.Errorf("%s: repositório precisa ser https", t.ID)
+	case t.Name == "" || t.Summary == "" || t.Category == "":
+		return fmt.Errorf("%s: faltam nome, resumo ou categoria", t.ID)
+	case !t.HasSystemd() && !t.HasDocker():
+		return fmt.Errorf("%s: precisa de comando de início (systemd) ou de uma receita Docker", t.ID)
 	case t.Version != "" && !ValidVersion(t.Version):
 		return fmt.Errorf("%s: versão padrão inválida", t.ID)
+	}
+	if t.HasSystemd() {
+		switch {
+		case t.Repo == "" && len(t.Files) == 0:
+			return fmt.Errorf("%s: precisa de repositório ou arquivos", t.ID)
+		case t.Repo != "" && !strings.HasPrefix(t.Repo, "https://"):
+			return fmt.Errorf("%s: repositório precisa ser https", t.ID)
+		}
 	}
 	for name := range t.Files {
 		if name == "" || strings.HasPrefix(name, "/") || strings.Contains(name, "..") {
 			return fmt.Errorf("%s: nome de arquivo inválido: %q", t.ID, name)
+		}
+	}
+	if d := t.Docker; d != nil {
+		return validateDocker(t.ID, *d)
+	}
+	return nil
+}
+
+func validateDocker(id string, d DockerPreset) error {
+	switch {
+	case (d.Image == "") == (d.Compose == ""):
+		return fmt.Errorf("%s: a receita Docker precisa de imagem ou de arquivo compose (só um)", id)
+	case d.Port < 1 || d.Port > 65535:
+		return fmt.Errorf("%s: porta do contêiner fora do intervalo", id)
+	case d.Version != "" && !ValidVersion(d.Version):
+		return fmt.Errorf("%s: versão Docker padrão inválida", id)
+	case d.Compose != "" && d.ComposeService == "":
+		return fmt.Errorf("%s: o compose precisa dizer qual serviço recebe a porta", id)
+	case d.Compose == "" && d.ComposeService != "":
+		return fmt.Errorf("%s: serviço compose sem arquivo compose", id)
+	case (strings.Contains(d.Image, "{{version}}") || strings.Contains(d.Compose, "{{version}}")) && d.Version == "":
+		return fmt.Errorf("%s: {{version}} sem versão padrão", id)
+	}
+	seen := map[string]bool{}
+	for _, m := range d.Mounts {
+		switch {
+		case m.Name == "" || !strings.HasPrefix(m.Target, "/"):
+			return fmt.Errorf("%s: montagem %q precisa de nome e destino absoluto", id, m.Name)
+		case seen[m.Name] || seen[m.Target]:
+			return fmt.Errorf("%s: montagem repetida: %s", id, m.Name)
+		case strings.Contains(m.Target, "docker.sock"):
+			return fmt.Errorf("%s: o socket do Docker não pode ser montado", id)
+		case d.Compose != "":
+			return fmt.Errorf("%s: um compose declara os próprios volumes", id)
+		}
+		seen[m.Name], seen[m.Target] = true, true
+	}
+	for _, n := range d.Needs {
+		if n.Var == "" || !map[string]bool{"postgres": true, "mysql": true, "mongodb": true, "redis": true}[n.Kind] {
+			return fmt.Errorf("%s: banco necessário inválido: %+v", id, n)
 		}
 	}
 	return nil

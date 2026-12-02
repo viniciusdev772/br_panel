@@ -1,6 +1,7 @@
 package templates
 
 import (
+	"github.com/viniciusdev772/br_panel/internal/validate"
 	"strings"
 	"testing"
 )
@@ -105,5 +106,159 @@ func TestForRepo(t *testing.T) {
 		if _, ok := ForRepo(r); ok {
 			t.Errorf("%q não é de template", r)
 		}
+	}
+}
+
+// Every Docker preset must pass the same checks the install applies to an app made by hand: a valid
+// image reference (also with the version substituted), no socket mounts, ports in range.
+func TestDockerPresetsAreValid(t *testing.T) {
+	docker := 0
+	for _, tp := range All() {
+		d := tp.Docker
+		if d == nil {
+			continue
+		}
+		docker++
+		p, err := tp.Instantiate(Input{Name: "app", Domain: "app.example.com", Runtime: RuntimeDocker})
+		if err != nil {
+			t.Errorf("%s: %v", tp.ID, err)
+			continue
+		}
+		dp := p.Docker
+		if dp == nil || p.Runtime != RuntimeDocker {
+			t.Errorf("%s: plano sem receita Docker: %+v", tp.ID, p)
+			continue
+		}
+		if strings.Contains(dp.Image, "{{") || strings.Contains(dp.Compose, "{{") || strings.Contains(p.Env, "{{domain}}") {
+			t.Errorf("%s: sobrou um marcador sem substituir", tp.ID)
+		}
+		if dp.Image != "" {
+			if err := validate.ImageRef(dp.Image, "app"); err != nil {
+				t.Errorf("%s: %v", tp.ID, err)
+			}
+			if strings.HasPrefix(dp.Image, "brpanel/") || strings.Contains(dp.Image, "docker.sock") {
+				t.Errorf("%s: imagem proibida", tp.ID)
+			}
+		}
+		if err := validate.ContainerPort(dp.Port); err != nil || dp.Port == 0 {
+			t.Errorf("%s: porta %d", tp.ID, dp.Port)
+		}
+		if err := validate.HealthPath(dp.HealthPath); err != nil {
+			t.Errorf("%s: %v", tp.ID, err)
+		}
+		if err := validate.DockerUser(dp.User); err != nil {
+			t.Errorf("%s: %v", tp.ID, err)
+		}
+		if _, err := validate.Caps(dp.Caps); err != nil {
+			t.Errorf("%s: %v", tp.ID, err)
+		}
+		if dp.Cmd != "" {
+			if _, err := validate.CommandWords(dp.Cmd); err != nil {
+				t.Errorf("%s: %v", tp.ID, err)
+			}
+		}
+		if _, err := validate.ParseEnv(p.Env); err != nil {
+			t.Errorf("%s: variáveis: %v", tp.ID, err)
+		}
+		for _, m := range dp.Mounts {
+			if err := validate.MountName(m.Name); err != nil {
+				t.Errorf("%s: %v", tp.ID, err)
+			}
+			if err := validate.ContainerMount(m.Target); err != nil {
+				t.Errorf("%s: %v", tp.ID, err)
+			}
+		}
+		for _, n := range dp.Needs {
+			if err := validate.Name(n.Name); err != nil {
+				t.Errorf("%s: %v", tp.ID, err)
+			}
+			if !strings.Contains(p.Env, n.Var+"=${{"+n.Name+".URL}}") {
+				t.Errorf("%s: a variável %s não aponta para o banco:\n%s", tp.ID, n.Var, p.Env)
+			}
+		}
+		if dp.Compose != "" && !strings.Contains(dp.Compose, "\n  "+dp.ComposeService+":") {
+			t.Errorf("%s: o compose não tem o serviço %s", tp.ID, dp.ComposeService)
+		}
+		// Instantiating twice never repeats a secret.
+		q, _ := tp.Instantiate(Input{Name: "app", Domain: "app.example.com", Runtime: RuntimeDocker})
+		for _, e := range d.Env {
+			if e.Secret && keyOf(p.Env, e.Key) == keyOf(q.Env, e.Key) {
+				t.Errorf("%s: o segredo %s se repetiu", tp.ID, e.Key)
+			}
+		}
+	}
+	for _, id := range []string{"n8n", "uptime-kuma", "gitea", "vaultwarden", "grafana", "filebrowser", "it-tools", "adminer", "pgweb", "minio", "umami", "wordpress", "ghost"} {
+		tp, ok := Get(id)
+		if !ok || !tp.HasDocker() {
+			t.Errorf("%s precisa estar no catálogo com receita Docker", id)
+		}
+	}
+	if docker < 13 {
+		t.Errorf("receitas Docker: %d", docker)
+	}
+}
+
+func TestInstantiateRuntimes(t *testing.T) {
+	n8n, _ := Get("n8n")
+	if got := n8n.Runtimes(); len(got) != 2 || got[0] != RuntimeSystemd || n8n.DefaultRuntime() != RuntimeSystemd {
+		t.Errorf("runtimes do n8n: %v", got)
+	}
+	p, err := n8n.Instantiate(Input{Name: "flows", Runtime: RuntimeDocker, Version: "2.50.5"})
+	if err != nil || p.Docker.Image != "n8nio/n8n:2.50.5" || p.Repo != "" || p.Build != "" || p.Start != "" || len(p.Mounts) != 0 {
+		t.Errorf("n8n docker: %+v %v", p, err)
+	}
+	if strings.Contains(p.Env, "TPL_VERSION") {
+		t.Error("o contêiner não usa TPL_VERSION")
+	}
+	if _, err := n8n.Instantiate(Input{Name: "x", Runtime: RuntimeDocker, Version: "1;rm -rf /"}); err == nil {
+		t.Error("versão perigosa no contêiner")
+	}
+	if _, err := n8n.Instantiate(Input{Name: "x", Runtime: "podman"}); err == nil {
+		t.Error("execução inválida")
+	}
+	vw, _ := Get("vaultwarden")
+	if vw.DefaultRuntime() != RuntimeDocker {
+		t.Error("vaultwarden só roda em Docker")
+	}
+	if _, err := vw.Instantiate(Input{Name: "x", Runtime: RuntimeSystemd}); err == nil || !strings.Contains(err.Error(), "Docker") {
+		t.Errorf("vaultwarden em systemd: %v", err)
+	}
+	if v, err := vw.Instantiate(Input{Name: "x"}); err != nil || v.Runtime != RuntimeDocker || !strings.Contains(v.Docker.Image, ":1.") {
+		t.Errorf("padrão: %+v %v", v, err)
+	}
+	um, _ := Get("umami")
+	u, err := um.Instantiate(Input{Name: "stats"})
+	if err != nil || len(u.Docker.Needs) != 1 || u.Docker.Needs[0].Name != "stats-pg" || !strings.Contains(u.Env, "DATABASE_URL=${{stats-pg.URL}}") {
+		t.Errorf("umami: %+v %v", u, err)
+	}
+	wp, _ := Get("wordpress")
+	w, err := wp.Instantiate(Input{Name: "blog"})
+	if err != nil || !strings.Contains(w.Docker.Compose, "image: wordpress:6.9-apache") || w.Docker.Image != "" {
+		t.Errorf("wordpress: %+v %v", w, err)
+	}
+}
+
+func TestValidateRejectsBadDockerPresets(t *testing.T) {
+	base := Template{ID: "x", Name: "X", Summary: "s", Category: "c"}
+	for name, d := range map[string]DockerPreset{
+		"sem imagem nem compose": {Port: 80},
+		"imagem e compose":       {Image: "a:1", Compose: "services: {}", ComposeService: "a", Port: 80},
+		"porta zero":             {Image: "a:1"},
+		"compose sem serviço":    {Compose: "services: {}", Port: 80},
+		"versão sem padrão":      {Image: "a:{{version}}", Port: 80},
+		"socket":                 {Image: "a:1", Port: 80, Mounts: []DockerMount{{Name: "s", Target: "/var/run/docker.sock"}}},
+		"destino relativo":       {Image: "a:1", Port: 80, Mounts: []DockerMount{{Name: "s", Target: "data"}}},
+		"banco desconhecido":     {Image: "a:1", Port: 80, Needs: []DBNeed{{Kind: "oracle", Var: "X"}}},
+	} {
+		tp := base
+		tp.Docker = &d
+		if Validate(tp) == nil {
+			t.Errorf("%s: deveria ser recusado", name)
+		}
+	}
+	tp := base
+	tp.Docker = &DockerPreset{Image: "a:1", Port: 80}
+	if err := Validate(tp); err != nil {
+		t.Errorf("receita só Docker válida: %v", err)
 	}
 }

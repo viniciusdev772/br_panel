@@ -4,8 +4,11 @@
   <p>{{.Tpl.Description}}</p>
   <dl class="meta">
     <dt>Categoria</dt><dd>{{.Tpl.Category}}</dd>
-    <dt>Origem</dt><dd>{{if .Tpl.Repo}}<code>{{.Tpl.Repo}}</code>{{else}}arquivos do painel{{end}}</dd>
-    {{if .Tpl.Requires}}<dt>Precisa de</dt><dd>{{join .Tpl.Requires ", "}} <span class="muted">(o Node.js o painel instala sozinho)</span></dd>{{end}}
+    <dt>Roda como</dt><dd>{{if .Tpl.HasSystemd}}serviço do sistema (systemd){{end}}{{if and .Tpl.HasSystemd .Tpl.HasDocker}} ou {{end}}{{if .Tpl.HasDocker}}<span class="chip">Docker</span>{{end}}</dd>
+    {{if .Tpl.HasSystemd}}<dt>Origem</dt><dd>{{if .Tpl.Repo}}<code>{{.Tpl.Repo}}</code>{{else}}arquivos do painel{{end}}</dd>
+    {{if .Tpl.Requires}}<dt>Precisa de</dt><dd>{{join .Tpl.Requires ", "}} <span class="muted">(o Node.js o painel instala sozinho)</span></dd>{{end}}{{end}}
+    {{if .Tpl.HasDocker}}<dt>Imagem Docker</dt><dd>{{if .Tpl.Docker.Image}}<code>{{.Tpl.Docker.Image}}</code>{{else}}pilha Docker Compose gerenciada pelo painel{{end}}</dd>
+    {{range .Tpl.Docker.Needs}}<dt>Banco criado junto</dt><dd>{{.Kind}} em contêiner (variável <code>{{.Var}}</code>)</dd>{{end}}{{end}}
     {{if .Tpl.MemoryMB}}<dt>Memória sugerida</dt><dd>{{.Tpl.MemoryMB}} MB livres</dd>{{end}}
     {{if .Tpl.Docs}}<dt>Documentação</dt><dd><a href="{{.Tpl.Docs}}" target="_blank" rel="noopener noreferrer">{{.Tpl.Docs}}</a></dd>{{end}}
   </dl>
@@ -14,11 +17,17 @@
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   {{template "field" dict "name" "name" "label" "Nome da aplicação" "value" (index .Form "name") "required" true "autocomplete" "off" "hint" "Letras minúsculas, números e hífen. É o nome do serviço no servidor."}}
   {{template "field" dict "name" "domain" "label" "Domínio (opcional)" "value" (index .Form "domain") "autocomplete" "off" "hint" "Por exemplo app.exemplo.com.br, com o DNS apontando para este servidor: o painel configura o Nginx e o SSL. Sem domínio, a aplicação abre pela porta do servidor."}}
-  {{if .Tpl.Version}}{{template "field" dict "name" "version" "label" "Versão" "value" (index .Form "version") "autocomplete" "off" "hint" .Tpl.VersionHint}}{{end}}
+  {{if and .Tpl.HasSystemd .Tpl.HasDocker}}
+  <md-outlined-select class="full" name="runtime" label="Como rodar">
+    <md-select-option value="systemd" {{if ne (index .Form "runtime") "docker"}}selected{{end}}><div slot="headline">Serviço do sistema (systemd)</div></md-select-option>
+    <md-select-option value="docker" {{if eq (index .Form "runtime") "docker"}}selected{{end}}><div slot="headline">Contêiner Docker</div></md-select-option>
+  </md-outlined-select>
+  {{else}}<input type="hidden" name="runtime" value="{{.Tpl.DefaultRuntime}}">{{end}}
+  {{if tplHasVersion .Tpl}}{{template "field" dict "name" "version" "label" "Versão (opcional)" "value" (index .Form "version") "autocomplete" "off" "hint" (printf "Em branco usa a padrão. %s" (tplVersionHint .Tpl))}}{{end}}
   <div class="actions form-end">
     {{template "btn" dict "kind" "text" "href" "/templates" "label" "Voltar"}}
     {{template "btn" dict "kind" "filled" "type" "submit" "icon" "download" "label" (printf "Instalar %s" .Tpl.Name)}}
   </div>
-  <p class="muted">A instalação roda em segundo plano (pode levar alguns minutos); o andamento aparece nos Logs da aplicação.</p>
+  <p class="muted">A instalação roda em segundo plano (pode levar alguns minutos); o andamento aparece nos Logs da aplicação.{{if .Tpl.HasDocker}} Com Docker, o painel baixa a imagem na primeira vez e a mantém isolada num contêiner com limites de segurança.{{end}}</p>
 </form></div>
 {{end}}

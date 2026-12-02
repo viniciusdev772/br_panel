@@ -14,7 +14,7 @@ Ele foi pensado para quem tem um servidor (uma VPS) e quer cuidar dele sem virar
 - Publicar vários projetos de um mesmo repositório, cada um como uma aplicação, e atualizar só os que mudaram.
 - Publicar de novo em menos tempo: o painel guarda o que já baixou e não repete trabalho quando nada mudou.
 - Acompanhar quanto de processador e de memória cada projeto usa, em gráficos das últimas 24 horas.
-- Instalar programas prontos, como n8n, Uptime Kuma e Gitea, com um clique.
+- Instalar programas prontos com um clique, como serviço do sistema ou contêiner Docker: n8n, Uptime Kuma, Gitea, Vaultwarden, Grafana, File Browser, IT Tools, Adminer, pgweb, MinIO, Umami, WordPress e Ghost.
 - Criar bancos de dados (PostgreSQL, MySQL, MongoDB e Redis) e ligá-los aos seus projetos; os quatro também em contêiner Docker, sem instalar nada no servidor.
 - Guardar arquivos importantes e fazer cópias de segurança, manuais ou agendadas.
 - Aguentar mais visitantes: o painel liga várias cópias do projeto e reparte o movimento entre elas.

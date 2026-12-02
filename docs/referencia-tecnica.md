@@ -148,9 +148,9 @@ Antes de subir, o painel cria o destino dentro da pasta do projeto e passa `Bind
 
 **Backups:** manual ou agendado (diário/semanal), um `.tar.gz` por volume em `<data>/backups/volumes/<app>/` (os 7 mais recentes), com download, restauração e exclusão. Restaurar para as instâncias, troca a pasta do volume e as inicia de novo.
 
-## Templates: apps prontos com um clique, sem Docker
+## Templates: apps prontos com um clique
 
-Em **Criar → Templates** (ou `brpanel templates install n8n` na CLI) o painel instala programas conhecidos como uma aplicação comum: baixa o programa oficial, prepara e roda como serviço systemd, com Nginx e SSL se você informar um domínio. Nada de contêineres. Os dados ficam numa pasta de armazenamento (aba **Armazenamento**) que sobrevive a atualizações, entra nos backups de volume e pode ser restaurada. Um novo deploy atualiza para a versão que estiver nas variáveis (`TPL_VERSION`).
+Em **Criar → Templates** (ou `brpanel templates install n8n` na CLI) o painel instala programas conhecidos como uma aplicação comum: baixa o programa oficial, prepara e roda como serviço systemd (padrão) ou, com `--runtime docker` / a escolha "Como rodar", como contêiner Docker, com Nginx e SSL se você informar um domínio. Os dados ficam numa pasta de armazenamento (aba **Armazenamento**) que sobrevive a atualizações, entra nos backups de volume e pode ser restaurada. Um novo deploy atualiza para a versão que estiver nas variáveis (`TPL_VERSION`).
 
 | Template | O que é | Origem |
 |---|---|---|
@@ -159,6 +159,24 @@ Em **Criar → Templates** (ou `brpanel templates install n8n` na CLI) o painel 
 | **Gitea** | hospedagem de repositórios Git (SQLite) | binário oficial, com a soma SHA-256 publicada conferida antes de usar |
 
 Cada instalação ganha segredos próprios gerados na hora (por exemplo a chave de criptografia do n8n), porta livre, e variáveis certas para o endereço: com domínio, os webhooks já saem com o `https://` correto; sem domínio, o n8n funciona por `http` na porta do servidor. O Node.js, quando falta, o painel instala com o nvm. O n8n precisa de uns 1 GB de memória livre na instalação.
+
+### Templates em Docker
+
+n8n, Uptime Kuma e Gitea têm as duas formas; os demais só existem como contêiner. A instalação em Docker cria um app comum de runtime Docker (`source=image`, ou `compose` para o WordPress), com as mesmas validações do formulário de app: imagem fixada por tag (`validate.ImageRef`), porta do contêiner, usuário, caminho de saúde, comando sem shell, capabilities só da lista permitida. Sem domínio a estratégia é `recreate` (não há Nginx para trocar de versão); com domínio vale a troca sem parada. O armazenamento vira montagens `volume` com destino absoluto dentro do contêiner (`validate.ContainerMount`; o socket do Docker é recusado) e, para arquivos de configuração, montagens `file` somente leitura. A versão escolhida substitui `{{version}}` na imagem (ou no compose); a versão padrão da forma Docker é independente da forma systemd e a caixa de versão em branco usa a padrão do runtime escolhido.
+
+| Template | Imagem (tag fixada) | Observação |
+|---|---|---|
+| n8n / Uptime Kuma / Gitea | `n8nio/n8n`, `louislam/uptime-kuma`, `gitea/gitea:…-rootless` | as duas formas, mesmos segredos e variáveis |
+| Vaultwarden | `vaultwarden/server` | HTTPS obrigatório para os apps Bitwarden |
+| Grafana | `grafana/grafana` | senha de admin gerada em `GF_SECURITY_ADMIN_PASSWORD` |
+| File Browser, IT Tools | `filebrowser/filebrowser`, `corentinth/it-tools` | |
+| Adminer, pgweb | `adminer`, `sosedoff/pgweb` | sem login próprio: proteger com senha no Nginx |
+| MinIO | `quay.io/minio/minio` | console na porta do app; API S3 (9000) não publicada; a edição comunitária não recebe mais imagens novas |
+| Umami | `ghcr.io/umami-software/umami:postgresql-v…` | cria um PostgreSQL em contêiner `<app>-pg` e põe `DATABASE_URL=${{<app>-pg.URL}}`; o primeiro deploy espera o banco ficar pronto |
+| WordPress | compose (`wordpress:…-apache` + `mariadb`) | senhas em `DB_PASSWORD` / `DB_ROOT_PASSWORD`, interpoladas no compose |
+| Ghost | `ghost:…-alpine` (SQLite) | exige domínio para os links |
+
+As tags foram conferidas nos registros no dia da escrita; o resumo da imagem (digest) não é fixado porque nem todo projeto o publica. Se a criação do banco ou do armazenamento falhar, o app e os bancos já criados são removidos.
 
 **Criar um template novo** é uma entrada em `internal/templates/catalog.go`: um repositório Git (versão = tag) ou arquivos próprios, o comando de build e o de início (uma linha cada; scripts maiores vão em `Files`), variáveis (`Secret` gera um valor aleatório), e a pasta de armazenamento. Um teste valida o catálogo, e o template só deve ser listado depois de instalado num servidor de verdade. Binários baixados precisam de soma SHA-256 publicada pelo projeto.
 

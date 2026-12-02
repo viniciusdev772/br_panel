@@ -220,12 +220,14 @@ func (s *Server) loadTemplates() error {
 			}
 			return m
 		},
-		"bytes":        humanBytes,
-		"iso":          func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
-		"join":         strings.Join,
-		"split":        strings.Split,
-		"hasCap":       func(list []string, c string) bool { return slices.Contains(list, c) },
-		"publishLines": publishLines,
+		"bytes":          humanBytes,
+		"iso":            func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
+		"join":           strings.Join,
+		"split":          strings.Split,
+		"hasCap":         func(list []string, c string) bool { return slices.Contains(list, c) },
+		"publishLines":   publishLines,
+		"tplVersionHint": tplVersionHint,
+		"tplHasVersion":  tplHasVersion,
 	}
 	for _, page := range []string{"login", "apps", "app_form", "app", "github", "github_create", "github_done", "settings", "database", "database_new", "cli", "templates", "template", "ai", "docker", "integrations"} {
 		t, err := template.New("").Funcs(funcs).ParseFS(web.FS, "templates/layout.html", "templates/"+page+".html")

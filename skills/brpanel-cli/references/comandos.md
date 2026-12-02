@@ -149,13 +149,13 @@ serviço: não há `--replicas` nem autoscale. Se a versão nova não subir, a a
 | `dbs regenerate NOME` | Troca a senha do banco; as apps que o usam precisam de novo deploy | `--yes` obrigatório | `brpanel dbs regenerate pg --yes` |
 | `dbs delete NOME` | Exclui o banco **e todos os dados** | `--yes` obrigatório | `brpanel dbs delete pg --yes` |
 
-## Templates (apps prontos, sem Docker)
+## Templates (apps prontos, systemd ou Docker)
 
 | Comando | Para quê | Opções | Exemplo |
 |---|---|---|---|
-| `templates list` | Lista os templates (n8n, Uptime Kuma, Gitea) | | `brpanel templates list` |
+| `templates list` | Lista os templates (n8n, Uptime Kuma, Gitea, Vaultwarden, Grafana, WordPress…) e como cada um roda | | `brpanel templates list` |
 | `templates show ID` | O que instala, o que precisa e o que fazer depois | | `brpanel templates show n8n` |
-| `templates install ID` | Instala como app nova | `--name NOME`, `--domain DOMINIO`, `--version VERSAO`, `--wait`, `--timeout SEGUNDOS` | `brpanel templates install n8n --domain flows.example.com --wait` |
+| `templates install ID` | Instala como app nova | `--name NOME`, `--domain DOMINIO`, `--version VERSAO`, `--runtime systemd|docker`, `--wait`, `--timeout SEGUNDOS` | `brpanel templates install vaultwarden --domain senhas.example.com --runtime docker --wait` |
 
 ## Acesso remoto e tokens
 

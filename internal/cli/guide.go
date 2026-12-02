@@ -119,7 +119,7 @@ esperar o resultado. Mudar configuração ou variáveis só vale depois de um no
 
 RECEITAS (copie e troque os valores)
 
-0) Instalar um app pronto (n8n, Uptime Kuma, Gitea…), sem precisar de Docker:
+0) Instalar um app pronto (n8n, Uptime Kuma, Gitea, Vaultwarden, WordPress…), em systemd ou em contêiner Docker (--runtime docker):
    brpanel templates list                       (ids disponíveis)
    brpanel templates install n8n --domain flows.example.com --wait
    Sem --domain o app abre pela porta do servidor (brpanel apps show NOME mostra a porta).

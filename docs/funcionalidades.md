@@ -94,6 +94,8 @@ Em Templates você instala programas conhecidos sem configurar nada:
 - Uptime Kuma, que avisa quando um site sai do ar;
 - Gitea, para guardar os seus próprios repositórios de código.
 
+Esses três rodam como serviço do sistema ou como contêiner Docker (você escolhe ao instalar). Com o Docker instalado pelo painel, há ainda programas que só existem como contêiner: Vaultwarden (senhas), Grafana (painéis de métricas), File Browser (arquivos pelo navegador), IT Tools (ferramentas de desenvolvedor), Adminer e pgweb (bancos de dados pelo navegador), MinIO (armazenamento compatível com S3), Umami (estatísticas de sites, com um PostgreSQL criado junto), WordPress (com MariaDB) e Ghost (blogs).
+
 Cada um recebe senhas geradas na hora, um lugar protegido para guardar os dados e o endereço certo. Para atualizar, basta publicar de novo.
 
 ![Lista de programas prontos](img/28-templates.png)
