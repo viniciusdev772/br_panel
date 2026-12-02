@@ -23,7 +23,7 @@ var catalog = []Template{
 		MemoryMB: 1024,
 		Docker: &DockerPreset{
 			Image: "n8nio/n8n:{{version}}", Version: "2.50.6", VersionHint: "uma tag da imagem n8nio/n8n, como 2.50.6",
-			Port: 5678, User: "1000:1000", HealthPath: "/healthz", Env: n8nEnv,
+			Port: 5678, User: "1000:1000", HealthPath: "/healthz", Env: n8nDockerEnv,
 			Mounts: []DockerMount{{Name: "data", Target: "/home/node/.n8n"}},
 		},
 	},
@@ -136,7 +136,8 @@ var catalog = []Template{
 		After:       "O Adminer não tem login próprio: proteja a aplicação com senha (Nginx) antes de abrir ao público. Para que ele alcance um banco criado no painel, acrescente nas variáveis uma referência a ele, como ADMINER_DEFAULT_SERVER=${{meubanco.HOST}}.",
 		Docker: &DockerPreset{
 			Image: "adminer:{{version}}", Version: "6.3.1-standalone", VersionHint: "uma tag da imagem adminer, como 6.3.1-standalone",
-			Port: 8080, HealthPath: "/",
+			// The image's own command listens on [::]:8080, which fails where IPv6 is off.
+			Port: 8080, HealthPath: "/", Cmd: "php -S 0.0.0.0:8080 -t /var/www/html",
 		},
 		MemoryMB: 128,
 	},
@@ -155,11 +156,11 @@ var catalog = []Template{
 	{
 		ID: "minio", Name: "MinIO", Category: "Armazenamento", Icon: "sd_storage",
 		Summary:     "Armazenamento de objetos compatível com o S3, com console web.",
-		Description: "Roda o MinIO como contêiner Docker (imagem do quay.io). O console web fica no endereço da aplicação e os objetos numa pasta de armazenamento que sobrevive a deploys. A API S3 (porta 9000) não é publicada por padrão. O projeto MinIO não publica mais imagens novas da edição comunitária: a versão fixada aqui é a última que a imagem oficial oferece.",
-		Docs:        "https://min.io/docs/minio/container/index.html",
+		Description: "Roda o MinIO como contêiner Docker, com a imagem pgsty/minio: a MinIO parou de publicar as imagens da edição comunitária (as do quay.io e do Docker Hub não estão mais disponíveis) e arquivou o projeto aberto; o fork da comunidade mantém o mesmo servidor, com correções de segurança e o console de administração. O console web fica no endereço da aplicação e os objetos numa pasta de armazenamento que sobrevive a deploys. A API S3 (porta 9000) não é publicada por padrão.",
+		Docs:        "https://github.com/pgsty/minio",
 		After:       "Entre no console com o usuário e a senha das variáveis MINIO_ROOT_USER e MINIO_ROOT_PASSWORD da aplicação. Para usar a API S3 de fora, publique a porta 9000 nas configurações da aplicação.",
 		Docker: &DockerPreset{
-			Image: "quay.io/minio/minio:{{version}}", Version: "RELEASE.2025-04-22T22-12-26Z", VersionHint: "uma tag da imagem quay.io/minio/minio",
+			Image: "pgsty/minio:{{version}}", Version: "RELEASE.2026-08-04T00-00-00Z", VersionHint: "uma tag da imagem pgsty/minio, como RELEASE.2026-08-04T00-00-00Z",
 			Port: 9001, Cmd: "server /data --console-address :9001", HealthPath: "/",
 			Env: []EnvVar{
 				{Key: "MINIO_ROOT_USER", Value: "admin"},
@@ -211,6 +212,8 @@ var catalog = []Template{
 				{Key: "database__connection__filename", Value: "/var/lib/ghost/content/data/ghost.db"},
 				{Key: "url", Value: "https://{{domain}}", When: "domain"},
 				{Key: "url", Value: "http://localhost:2368", When: "nodomain"},
+				// Ghost binds "::" by default and stops with Code -97 (EAFNOSUPPORT) where IPv6 is off.
+				{Key: "server__host", Value: "0.0.0.0"},
 			},
 			Mounts: []DockerMount{{Name: "content", Target: "/var/lib/ghost/content"}},
 		},
@@ -228,6 +231,11 @@ var n8nEnv = []EnvVar{
 	{Key: "WEBHOOK_URL", Value: "https://{{domain}}/", When: "domain"},
 	{Key: "N8N_SECURE_COOKIE", Value: "false", When: "nodomain"}, // plain http by IP:port has no HTTPS for the cookie
 }
+
+// n8nDockerEnv adds the listen address for the container: n8n binds "::" by default and exits
+// ("address '::' is not available") where the kernel has IPv6 off; the systemd form already
+// passes N8N_LISTEN_ADDRESS=$HOST on its start command.
+var n8nDockerEnv = append(append([]EnvVar{}, n8nEnv...), EnvVar{Key: "N8N_LISTEN_ADDRESS", Value: "0.0.0.0"})
 
 var giteaEnv = []EnvVar{
 	{Key: "GITEA__server__DISABLE_SSH", Value: "true"},

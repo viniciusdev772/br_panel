@@ -4,6 +4,9 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 
 ## [Não lançado]
 
+### Corrigido
+- **Templates em Docker que não subiam**: o MinIO falhava com `401 UNAUTHORIZED` porque a MinIO retirou as imagens da edição comunitária do quay.io e do Docker Hub; o template agora usa o fork da comunidade `pgsty/minio` (RELEASE.2026-08-04). n8n, Adminer e Ghost paravam ao iniciar em servidores com IPv6 desligado (tentavam escutar em `::`); agora escutam em `0.0.0.0`. Todos os 13 templates foram rodados num Docker real com o endurecimento do painel. Um app MinIO já criado precisa trocar a imagem para `pgsty/minio:RELEASE.2026-08-04T00-00-00Z` (ou ser reinstalado).
+
 ### Mudado
 - **Instalador compila do código-fonte**: `scripts/install.sh` não baixa mais o binário da release. Ele clona o repositório inteiro em `/opt/brpanel/src`, instala o Go oficial só para o painel em `/opt/brpanel/go` (SHA-256 conferido com a lista de `go.dev`), cria swap temporário em servidor com pouca memória e compila. Rodar de novo atualiza e recompila usando o cache. `--ref` escolhe tag, branch ou commit (`--version` continua aceito).
 
