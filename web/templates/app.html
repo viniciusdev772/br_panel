@@ -64,6 +64,7 @@
         {{end}}
         <dt>Versão ativa</dt><dd>{{if .ActiveSeq}}v{{.ActiveSeq}}{{else}}<span class="muted">ainda sem deploy</span>{{end}}</dd>
         <dt>Estratégia</dt><dd>{{if eq .App.Docker.Strategy "recreate"}}trocar no lugar (recreate){{else}}sem parada (bluegreen){{end}}</dd>
+        {{range .App.Docker.Publish}}<dt>Porta {{.Protocol}}</dt><dd><code>{{.IP}}:{{.Host}}</code> → {{.Container}}{{if .Public}} <span class="chip chip--warn">aberta ao mundo</span> <span class="muted">o Docker ignora o UFW nesta porta</span>{{end}}</dd>{{end}}
         {{if .App.Docker.ContainerPort}}<dt>Porta no contêiner</dt><dd>{{.App.Docker.ContainerPort}} <span class="muted">· no servidor: 127.0.0.1:{{.App.InstancePort 0}}{{if gt .App.Replicas 1}} a {{.App.LastPort}}{{end}}</span></dd>{{end}}
         {{else}}
         <dt>Repositório</dt><dd>{{.App.Repo}} <span class="muted">({{.App.Branch}})</span></dd>

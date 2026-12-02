@@ -118,6 +118,8 @@ func (d *Deployer) containerSpec(a store.App, art artifact, rel store.Release, k
 		spec.Publish = []docker.PortBinding{{HostIP: "127.0.0.1", HostPort: hostPort, ContainerPort: sp.ContainerPort}}
 		spec.Labels[labelHostPort] = strconv.Itoa(hostPort)
 	}
+	// Opt-in raw TCP/UDP ports (instance 0 only: a fixed host port has one owner).
+	spec.Publish = append(spec.Publish, publishBindings(a, k)...)
 	return spec, nil
 }
 

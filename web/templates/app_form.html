@@ -187,6 +187,15 @@
         {{template "check" dict "name" "read_only" "label" "Sistema de arquivos só leitura (com /tmp em memória)" "checked" .App.Docker.ReadOnly}}
       </div>
     </details>
+    <details class="advanced" {{if .App.Docker.Publish}}open{{end}}>
+      <summary>Portas TCP/UDP (apps que não são HTTP)</summary>
+      <div class="step-group">
+        {{template "area" dict "name" "publish" "label" "Portas publicadas" "value" (publishLines .App.Docker.Publish) "rows" 3 "hint" "Uma por linha: PORTA_DO_SERVIDOR:PORTA_DO_CONTÊINER, com /udp para UDP (ex.: 2525:25 ou 3478:3478/udp). Por padrão só em 127.0.0.1. Para abrir ao mundo, escreva 0.0.0.0:2525:25 e marque a confirmação abaixo."}}
+        {{template "check" dict "name" "publish_public" "label" "Confirmo abrir ao mundo as portas 0.0.0.0 (o Docker ignora o UFW: `ufw deny` não protege essas portas)" "checked" false}}
+        {{template "check" dict "name" "publish_low" "label" "Confirmo usar portas do servidor abaixo de 1024" "checked" false}}
+        <p class="hint">Com portas publicadas o app usa a estratégia recreate (troca no lugar) e uma instância só. 22, 80 e 443 não podem ser usadas.</p>
+      </div>
+    </details>
     {{if or (eq .App.Docker.Source "dockerfile") (eq .App.Docker.Source "auto") (eq .App.Docker.Source "compose")}}
     {{template "check" dict "name" "auto_deploy" "label" "Construir e publicar de novo a cada push nesta branch" "checked" .App.AutoDeploy}}
     {{end}}

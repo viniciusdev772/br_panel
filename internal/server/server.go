@@ -25,6 +25,7 @@ import (
 	"github.com/viniciusdev772/br_panel/internal/dbengine"
 	"github.com/viniciusdev772/br_panel/internal/deploy"
 	"github.com/viniciusdev772/br_panel/internal/detect"
+	"github.com/viniciusdev772/br_panel/internal/docker"
 	"github.com/viniciusdev772/br_panel/internal/githubapp"
 	"github.com/viniciusdev772/br_panel/internal/monitor"
 	"github.com/viniciusdev772/br_panel/internal/nodeenv"
@@ -211,11 +212,12 @@ func (s *Server) loadTemplates() error {
 			}
 			return m
 		},
-		"bytes":  humanBytes,
-		"iso":    func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
-		"join":   strings.Join,
-		"split":  strings.Split,
-		"hasCap": func(list []string, c string) bool { return slices.Contains(list, c) },
+		"bytes":        humanBytes,
+		"iso":          func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
+		"join":         strings.Join,
+		"split":        strings.Split,
+		"hasCap":       func(list []string, c string) bool { return slices.Contains(list, c) },
+		"publishLines": publishLines,
 	}
 	for _, page := range []string{"login", "apps", "app_form", "app", "github", "github_create", "github_done", "settings", "database", "database_new", "cli", "templates", "template", "ai", "docker"} {
 		t, err := template.New("").Funcs(funcs).ParseFS(web.FS, "templates/layout.html", "templates/"+page+".html")
@@ -328,6 +330,8 @@ type page struct {
 	Authed        bool
 	Docker        cli.DockerInfo // /docker page
 	DockerTab     string
+	WorldPorts    []docker.WorldPort // /docker: ports Docker publishes to every interface
+	UFWActive     bool
 	DockerPreview dockerPreview
 	CSRF          string
 	Flash         string

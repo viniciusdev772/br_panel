@@ -67,6 +67,15 @@ capabilities permitidas) e `--read-only` / `--no-read-only`. Um deploy novo sobe
 lado da antiga e só troca se ela ficar saudável; se falhar, a antiga continua no ar. Exemplo:
 `brpanel apps create --runtime docker --image nginx:1.27 --name site --domain site.example.com --container-port 80 --wait`.
 
+**Portas TCP/UDP cruas** (apps Docker que não são HTTP: SMTP, MQTT, TURN, jogos): `--publish
+PORTA_DO_SERVIDOR:PORTA_DO_CONTÊINER[/udp]` (repetível; a lista informada substitui a anterior;
+`--unpublish` remove todas). Por padrão a porta fica só em `127.0.0.1`. Para abrir ao mundo escreva
+`0.0.0.0:PORTA:PORTA` e confirme com `--publish-public`; portas abaixo de 1024 pedem `--publish-low`;
+22, 80 e 443 nunca. ATENÇÃO: o Docker publica antes do UFW, então `ufw deny` não protege uma porta
+aberta ao mundo (use uma regra na cadeia `DOCKER-USER`). Com portas publicadas o app usa a estratégia
+`recreate` e uma instância só. Exemplo:
+`brpanel apps set smtp --publish 0.0.0.0:2525:25 --publish-public`.
+
 **Construir de um Dockerfile** (no lugar de `--image`, com `--runtime docker`): `--dockerfile CAMINHO`
 (Dockerfile do repositório, relativo à raiz do projeto; exige `--repo`), `--context PASTA` (pasta enviada
 ao build; o Dockerfile precisa estar dentro dela), `--target ESTAGIO`, `--build-arg CHAVE=VALOR`

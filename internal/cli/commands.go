@@ -365,6 +365,17 @@ func dockerForm(x *call, v url.Values) error {
 	for _, c := range x.list("cap-add") {
 		v.Add("cap_add", c)
 	}
+	switch {
+	case x.set("publish"):
+		v.Set("publish", strings.Join(x.list("publish"), "\n"))
+	case x.on("unpublish"):
+		v.Set("publish", "")
+	}
+	for _, f := range [][2]string{{"publish-public", "publish_public"}, {"publish-low", "publish_low"}} {
+		if x.on(f[0]) {
+			v.Set(f[1], "on")
+		}
+	}
 	return nil
 }
 

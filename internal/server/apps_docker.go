@@ -162,6 +162,9 @@ func applyDockerForm(r *formReader, a *store.App, old *store.App) error {
 			return errors.New("host do healthcheck inválido: use um domínio ou um IP")
 		}
 	}
+	if err := applyPublishForm(r, a, &spec); err != nil {
+		return err
+	}
 	if spec.Strategy == store.DockerStrategyBlueGreen {
 		spec.Strategy = "" // the default is stored as nothing
 	}
@@ -365,4 +368,65 @@ func applyComposeForm(r *formReader, a *store.App, spec *store.DockerSpec) error
 	spec.Image, spec.Dockerfile, spec.Context, spec.Target, spec.DockerfileInline, spec.BuildArgs, spec.BuildSecrets = "", "", "", "", "", "", nil
 	spec.Command = ""
 	return nil
+}
+
+// applyPublishForm reads the opt-in raw TCP/UDP ports (textarea "publish", one HOST:CONTAINER[/udp]
+// per line, 0.0.0.0: prefix for the whole world). The confirmations "publish_public" and
+// "publish_low" are only needed for entries that were not already saved, so editing something else
+// never asks again. A browser form always carries the textarea; the CLI sends it only to change it.
+func applyPublishForm(r *formReader, a *store.App, spec *store.DockerSpec) error {
+	if r.has("publish") || r.has("docker_form") {
+		var lines []string
+		for _, v := range r.values("publish") {
+			lines = append(lines, validate.SplitPublish(v)...)
+		}
+		known := map[string]bool{}
+		for _, p := range spec.Publish {
+			known[validate.Published{HostIP: p.IP(), Host: p.Host, Container: p.Container, Proto: p.Protocol()}.String()] = true
+		}
+		opt := validate.PublishOptions{Public: r.value("publish_public") == "on", Low: r.value("publish_low") == "on"}
+		var list []store.PublishedPort
+		seen := map[string]bool{}
+		for _, l := range lines {
+			p, err := validate.ParsePublish(l, opt)
+			if err != nil {
+				// An entry saved earlier stays valid without asking again.
+				q, err2 := validate.ParsePublish(l, validate.PublishOptions{Public: true, Low: true})
+				if err2 != nil || !known[q.String()] {
+					return err
+				}
+				p = q
+			}
+			key := strconv.Itoa(p.Host) + "/" + p.Proto
+			if seen[key] {
+				return fmt.Errorf("a porta %d/%s foi informada duas vezes", p.Host, p.Proto)
+			}
+			seen[key] = true
+			list = append(list, store.PublishedPort{Host: p.Host, Container: p.Container, Proto: p.Proto, HostIP: p.HostIP})
+		}
+		if len(list) > validate.MaxPublish {
+			return fmt.Errorf("no máximo %d portas publicadas por app", validate.MaxPublish)
+		}
+		spec.Publish = list
+	}
+	if len(spec.Publish) == 0 {
+		return nil
+	}
+	// A fixed host port has one owner: no second color, no replicas.
+	spec.Strategy = store.DockerStrategyRecreate
+	return validate.PublishWith(len(spec.Publish), spec.Strategy, a.Replicas, a.AutoScale.Enabled)
+}
+
+// publishText spells one published port the way the form and the CLI read it back.
+func publishText(p store.PublishedPort) string {
+	return validate.Published{HostIP: p.IP(), Host: p.Host, Container: p.Container, Proto: p.Protocol()}.String()
+}
+
+// publishLines is the textarea value of the "Portas TCP/UDP" field: one mapping per line.
+func publishLines(list []store.PublishedPort) string {
+	var out []string
+	for _, p := range list {
+		out = append(out, publishText(p))
+	}
+	return strings.Join(out, "\n")
 }

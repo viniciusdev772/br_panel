@@ -46,6 +46,9 @@ type Policy struct {
 	// Networks are the external networks the panel itself injects (brpanel-db-*, brpanel-hostdb-*):
 	// every service joins them and the file may name them as external.
 	Networks []string
+	// Publish are the raw TCP/UDP ports the admin opted into; the only `ports` entries of a
+	// service that survive besides the ingress one.
+	Publish []PublishedPort
 	// Strict also refuses unknown keys that carry no value (a Compose release newer than the
 	// tested ones).
 	Strict bool
@@ -70,9 +73,10 @@ type Result struct {
 	Ingress     string // service that receives the published port ("" = none)
 	IngressPort int    // its port inside the container (0 = none)
 	Services    []string
-	Builds      []string    // services built from a Dockerfile
-	Images      []string    // images to pull (services without build)
-	Volumes     []VolumeDir // named volumes, now folders
+	Builds      []string        // services built from a Dockerfile
+	Images      []string        // images to pull (services without build)
+	Volumes     []VolumeDir     // named volumes, now folders
+	Published   []PublishedPort // raw ports kept because the admin opted into them
 }
 
 // Violations is the error SanitizeCompose returns: every rule the file broke.
@@ -839,6 +843,11 @@ func (s *sanitizer) ports(name, where string, svc map[string]any) {
 			kept = append(kept, ingressPort(s.p.HostPort, t))
 			continue
 		}
+		if pub, ok := s.publishFor(t, str(m["protocol"])); ok {
+			kept = append(kept, rawPort(pub))
+			s.res.Published = append(s.res.Published, pub)
+			continue
+		}
 		dropped = true
 	}
 	if name == s.res.Ingress && len(kept) == 0 && s.res.IngressPort > 0 {
@@ -1275,4 +1284,31 @@ func (s *sanitizer) volumeCollisions() {
 		}
 		seen[n] = k
 	}
+}
+
+// PublishedPort is an opt-in raw mapping of the app (store.DockerSpec.Publish) the compose file
+// may use: a service `ports` entry whose target and protocol match is rewritten to the host
+// address and port the admin chose, every other entry is still dropped.
+type PublishedPort struct {
+	HostIP    string
+	Host      int
+	Container int
+	Proto     string // tcp | udp
+}
+
+// publishFor returns the opt-in mapping an entry with this target and protocol asks for.
+func (s *sanitizer) publishFor(target int, proto string) (PublishedPort, bool) {
+	if proto == "" {
+		proto = "tcp"
+	}
+	for _, p := range s.p.Publish {
+		if p.Container == target && p.Proto == proto {
+			return p, true
+		}
+	}
+	return PublishedPort{}, false
+}
+
+func rawPort(p PublishedPort) map[string]any {
+	return map[string]any{"host_ip": p.HostIP, "published": strconv.Itoa(p.Host), "target": float64(p.Container), "protocol": p.Proto}
 }

@@ -36,6 +36,13 @@
     </div>
     <p class="muted">O acesso ao socket do Docker equivale a ser root no servidor: só o painel o usa, e ele nunca é montado em contêineres.</p>
   </div></div>
+  {{if .WorldPorts}}
+  <h2 class="section-title">Portas expostas ao mundo</h2>
+  {{if .UFWActive}}<div class="banner bad"><md-icon>error</md-icon><div>O UFW está ativo, mas <strong>não protege</strong> estas portas: o Docker as publica antes das regras do UFW. Para fechá-las use uma regra na cadeia <code>DOCKER-USER</code> ou republique o app só em 127.0.0.1.</div></div>{{else}}<div class="banner warn"><md-icon>warning</md-icon><div>Estas portas aceitam conexões de qualquer endereço. Em servidores com UFW, <code>ufw deny</code> não as fecha (o Docker publica antes do UFW).</div></div>{{end}}
+  <div class="card"><div class="card-body"><div class="checks">
+    {{range .WorldPorts}}<div class="check"><span><strong>{{.IP}}:{{.Port}}/{{.Proto}}</strong> <span class="muted">→ {{.Target}} em {{if .App}}<a href="/apps/{{.App}}">{{.App}}</a>{{else}}{{.Container}} (fora do painel){{end}}</span></span></div>{{end}}
+  </div></div></div>
+  {{end}}
 </section>
 
 <section class="panel" id="tab-registros" data-panel="registros" {{if ne .DockerTab "registros"}}hidden{{end}}>

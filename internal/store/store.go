@@ -762,6 +762,9 @@ func (s *Store) UsedPorts() map[int]bool {
 				used[p] = true
 			}
 		}
+		for _, pub := range a.Docker.Publish {
+			used[pub.Host] = true
+		}
 	}
 	rows, err := s.db.Query(`SELECT port FROM databases`)
 	if err != nil {

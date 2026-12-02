@@ -267,3 +267,52 @@ func main() {
 		t.Errorf("a porta %d não serve o programa: %.200s\n%s", port, body, log)
 	}
 }
+
+// Real daemon: a worker app publishes a UDP echo on 127.0.0.1 through Docker.Publish and answers.
+func TestRealPublishedUDPEcho(t *testing.T) {
+	dk := dockertest.RequireDaemon(t)
+	dockertest.RealImage(t, dk, dockertest.Alpine)
+	data := t.TempDir()
+	st := openTestStore(t)
+	box, err := secretbox.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.UseKey(box)
+	set := settings.Default()
+	set.AppUser = ""
+	set.NginxDir, set.AcmeRoot, set.UnitDir = filepath.Join(data, "nginx"), filepath.Join(data, "acme"), filepath.Join(data, "units")
+	set.DockerDrainSeconds = "0"
+	d := New(st, data, func() settings.Settings { return set }, func() *githubapp.Client { return nil })
+	_ = os.MkdirAll(filepath.Join(data, "logs"), 0o755)
+	d.dk.stable = 300 * time.Millisecond
+	fakeBin(t, map[string]string{"nginx": "exit 0", "systemctl": "exit 0", "certbot": "exit 0"})
+
+	name := dockertest.Unique("wp18")
+	hostPort := dockertest.FreePort(t)
+	a := store.App{Name: name, Branch: "main", Replicas: 1, Port: freePair(t), Runtime: store.RuntimeDocker,
+		Docker: store.DockerSpec{Source: "image", Image: dockertest.Alpine, Stride: 1, HealthTimeout: 60, Strategy: store.DockerStrategyRecreate,
+			Command: "nc -u -l -p 9999 -e /bin/cat", Publish: []store.PublishedPort{{Host: hostPort, Container: 9999, Proto: "udp"}}}}
+	if err := st.Create(a); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.Remove(name) })
+	rig := &dockerRig{d: d, st: st}
+	if log, err := rig.deploy(t, name); err != nil {
+		t.Fatalf("deploy: %v\n%s", err, log)
+	}
+	conn, err := net.Dial("udp", fmt.Sprintf("127.0.0.1:%d", hostPort))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := conn.Write([]byte("eco\n")); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 64)
+	n, err := conn.Read(buf)
+	if err != nil || !strings.Contains(string(buf[:n]), "eco") {
+		t.Fatalf("sem eco UDP: %q %v", buf[:n], err)
+	}
+}

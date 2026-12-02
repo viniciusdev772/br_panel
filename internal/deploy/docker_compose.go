@@ -272,7 +272,9 @@ func (b dockerBackend) buildCompose(ctx context.Context, dk *docker.Client, rc *
 		IngressService: sp.ComposeService, IngressPort: sp.ComposePort, HostPort: a.Port,
 		MemoryMB: a.MemoryMB, CPUPercent: a.CPUPercent, DefaultMemMB: composeDefaultMB,
 		PidsLimit: d.Settings().DockerPidsLimitN(), CapAdd: caps, CapDrop: drop, Networks: dbc.Networks, Strict: strict,
+		Publish: composePublish(a),
 	}
+	logPublish(log, a)
 	res, err := docker.SanitizeCompose(model, pol)
 	if err != nil {
 		return artifact{}, err

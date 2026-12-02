@@ -15,6 +15,7 @@ import (
 	"github.com/viniciusdev772/br_panel/internal/dbengine"
 	"github.com/viniciusdev772/br_panel/internal/store"
 	"github.com/viniciusdev772/br_panel/internal/systemd"
+	"github.com/viniciusdev772/br_panel/internal/validate"
 )
 
 type cliKey struct{}
@@ -81,6 +82,9 @@ func (s *Server) appInfo(a store.App) cli.AppInfo {
 		info.Dockerfile, info.BuildSecrets = a.Docker.Dockerfile, a.Docker.BuildSecrets
 		info.ComposeFile, info.ComposeInline = a.Docker.ComposeFile, a.Docker.ComposeInline != ""
 		info.ComposeService, info.ComposePort = a.Docker.ComposeService, a.Docker.ComposePort
+		for _, p := range a.Docker.Publish {
+			info.Publish = append(info.Publish, validate.Published{HostIP: p.IP(), Host: p.Host, Container: p.Container, Proto: p.Protocol()}.String())
+		}
 		if rel, ok := s.store.ActiveRelease(a.Name); ok {
 			info.ActiveRelease = rel.Seq
 		}

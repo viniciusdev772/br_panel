@@ -54,6 +54,7 @@ type AppInfo struct {
 	ComposeService string   `json:"compose_service,omitempty"` // entry service
 	ComposePort    int      `json:"compose_port,omitempty"`    // entry service port inside the container
 	Strategy       string   `json:"strategy,omitempty"`
+	Publish        []string `json:"publish,omitempty"`        // raw TCP/UDP ports: [0.0.0.0:]HOST:CONTAINER[/udp]
 	ActiveRelease  int      `json:"active_release,omitempty"` // version number in service
 	ReleasesKept   int      `json:"releases_kept,omitempty"`
 }

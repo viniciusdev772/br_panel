@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -269,6 +270,9 @@ func (d *Deployer) startSet(ctx context.Context, log io.Writer, dk *docker.Clien
 		return nil, err
 	}
 	var out []cand
+	if slices.Contains(ks, 0) {
+		logPublish(log, a)
+	}
 	fail := func(err error) ([]cand, error) {
 		removeContainers(dk, 0, ids(out)...)
 		return nil, err

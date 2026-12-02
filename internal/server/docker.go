@@ -157,6 +157,9 @@ func (s *Server) renderDocker(w http.ResponseWriter, r *http.Request, p page) {
 	defer cancel()
 	p.Title, p.Nav = "Docker", "docker"
 	p.Docker = s.dockerInfo(ctx)
+	if p.Docker.Running {
+		p.WorldPorts, p.UFWActive = s.worldPorts(ctx)
+	}
 	p.Set = s.settings()
 	if p.DockerTab == "" {
 		p.DockerTab = "geral"
@@ -435,4 +438,29 @@ func (s *Server) handleDockerRegistryDelete(w http.ResponseWriter, r *http.Reque
 	}
 	s.store.AddEvent("docker", "docker", "Registro "+name+" removido")
 	dockerDone(w, r, "registros", "Registro "+name+" removido.")
+}
+
+// worldPorts lists what the daemon publishes on every interface (panel apps and anything else on
+// the box), and whether ufw is active: then the red banner explains that ufw does not apply.
+func (s *Server) worldPorts(ctx context.Context) ([]docker.WorldPort, bool) {
+	dk := s.dep.Docker()
+	if dk == nil {
+		return nil, false
+	}
+	list, err := dk.ListContainers(ctx, docker.ListOpts{})
+	if err != nil {
+		return nil, false
+	}
+	ports := docker.WorldPorts(list)
+	if len(ports) == 0 {
+		return nil, false
+	}
+	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	ufw := false
+	if _, err := exec.LookPath("ufw"); err == nil {
+		out, _ := exec.CommandContext(cctx, "ufw", "status").Output()
+		ufw = strings.Contains(string(out), "Status: active")
+	}
+	return ports, ufw
 }

@@ -60,8 +60,28 @@ type DockerSpec struct {
 type PublishedPort struct {
 	Host      int    `json:"host"`
 	Container int    `json:"container"`
-	Proto     string `json:"proto,omitempty"` // tcp (default) | udp
+	Proto     string `json:"proto,omitempty"`   // tcp (default) | udp
+	HostIP    string `json:"host_ip,omitempty"` // 127.0.0.1 (default) | 0.0.0.0 (the whole world, UFW does not apply)
 }
+
+// IP is the bind address: loopback unless the port was explicitly made public.
+func (p PublishedPort) IP() string {
+	if p.HostIP == "" {
+		return "127.0.0.1"
+	}
+	return p.HostIP
+}
+
+// Protocol is tcp unless the port is udp.
+func (p PublishedPort) Protocol() string {
+	if p.Proto == "udp" {
+		return "udp"
+	}
+	return "tcp"
+}
+
+// Public reports whether the port listens on every interface.
+func (p PublishedPort) Public() bool { return p.IP() == "0.0.0.0" }
 
 // NeedsRepo reports whether deploying needs the Git checkout: sources dockerfile and auto, and a
 // compose file from the repository. An image source and an inline Dockerfile or compose file do not.

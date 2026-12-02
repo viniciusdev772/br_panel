@@ -108,7 +108,7 @@ func (d *Deployer) PortConflict(a store.App) string {
 			return fmt.Sprintf("a porta %d é do banco %q e cai entre as portas das instâncias (%d a %d)", db.Port, db.Name, a.Port, last)
 		}
 	}
-	return ""
+	return d.publishConflict(a)
 }
 
 // autoConfigure fills in missing commands by inspecting the checkout. An empty start

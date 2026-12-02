@@ -707,3 +707,31 @@ func TestVolumeFolderNames(t *testing.T) {
 		t.Fatalf("collision accepted: %v", err)
 	}
 }
+
+func TestSanitizePublishOptIn(t *testing.T) {
+	f := newFixture(t)
+	f.p.Publish = []PublishedPort{{HostIP: "0.0.0.0", Host: 15432, Container: 5432, Proto: "tcp"}, {HostIP: "127.0.0.1", Host: 3478, Container: 3478, Proto: "udp"}}
+	m := f.model()
+	svc(m, "db")["ports"] = []any{
+		map[string]any{"target": 5432.0, "published": "5432", "protocol": "tcp"},
+		map[string]any{"target": 9999.0, "published": "9999", "protocol": "tcp"},
+	}
+	res, err := SanitizeCompose(m, f.p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ports, _ := svc(res.Model, "db")["ports"].([]any)
+	if len(ports) != 1 {
+		t.Fatalf("ports = %v", ports)
+	}
+	p := ports[0].(map[string]any)
+	if p["host_ip"] != "0.0.0.0" || p["published"] != "15432" || p["protocol"] != "tcp" {
+		t.Errorf("entrada reescrita = %v", p)
+	}
+	if len(res.Published) != 1 || res.Published[0].Host != 15432 {
+		t.Errorf("Published = %v", res.Published)
+	}
+	if !strings.Contains(strings.Join(res.Warnings, "\n"), "portas publicadas não são aceitas") {
+		t.Errorf("a porta 9999 devia ser removida com aviso: %v", res.Warnings)
+	}
+}

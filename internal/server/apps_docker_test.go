@@ -288,3 +288,62 @@ func TestAppFromFormComposeForcesOneInstanceAndRecreate(t *testing.T) {
 		t.Fatalf("edit: %v %+v", err, a.Docker)
 	}
 }
+
+func TestAppFromFormDockerPublish(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		extra  url.Values
+		errSub string
+	}{
+		{"loopback", url.Values{"publish": {"2525:25"}}, ""},
+		{"udp e tcp", url.Values{"publish": {"3478:3478/udp\n3478:3478"}}, ""},
+		{"mundo sem confirmar", url.Values{"publish": {"0.0.0.0:2525:25"}}, "ignora o firewall"},
+		{"mundo confirmado", url.Values{"publish": {"0.0.0.0:2525:25"}, "publish_public": {"on"}}, ""},
+		{"porta baixa sem confirmar", url.Values{"publish": {"25:25"}}, "1024"},
+		{"porta baixa confirmada", url.Values{"publish": {"25:25"}, "publish_low": {"on"}}, ""},
+		{"porta do nginx", url.Values{"publish": {"443:443"}, "publish_low": {"on"}}, "Nginx"},
+		{"repetida", url.Values{"publish": {"2525:25\n2525:26"}}, "duas vezes"},
+		{"lixo", url.Values{"publish": {"abc"}}, "inválida"},
+		{"com réplicas", url.Values{"publish": {"2525:25"}, "replicas": {"2"}}, "mais de uma instância"},
+		{"com autoscale", url.Values{"publish": {"2525:25"}, "autoscale": {"on"}, "scale_min": {"1"}, "scale_max": {"3"}}, "mais de uma instância"},
+	} {
+		a, err := parse(t, dockerForm(tc.extra), nil)
+		if tc.errSub == "" {
+			if err != nil {
+				t.Errorf("%s: %v", tc.name, err)
+			} else if a.Docker.Strategy != store.DockerStrategyRecreate || len(a.Docker.Publish) == 0 {
+				t.Errorf("%s: a estratégia devia virar recreate: %+v", tc.name, a.Docker)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), tc.errSub) {
+			t.Errorf("%s: err = %v, quero %q", tc.name, err, tc.errSub)
+		}
+	}
+}
+
+func TestPublishEditKeepsAndConfirms(t *testing.T) {
+	old := store.App{Name: "web", Runtime: store.RuntimeDocker, Replicas: 1, Domain: "app.example.com", Port: 3100,
+		Docker: store.DockerSpec{Source: "image", Image: "nginx:1.27", ContainerPort: 80, Strategy: "recreate",
+			Publish: []store.PublishedPort{{Host: 2525, Container: 25, Proto: "tcp", HostIP: "0.0.0.0"}}}}
+	// An entry saved before stays valid without the confirmation (editing something else).
+	a, err := parse(t, url.Values{"docker_form": {"1"}, "image": {"nginx:1.28"}, "domain": {"app.example.com"}, "replicas": {"1"},
+		"container_port": {"80"}, "publish": {"0.0.0.0:2525:25"}}, &old)
+	if err != nil || len(a.Docker.Publish) != 1 || !a.Docker.Publish[0].Public() {
+		t.Fatalf("%v %+v", err, a.Docker.Publish)
+	}
+	// A new public entry asks.
+	if _, err := parse(t, url.Values{"docker_form": {"1"}, "image": {"nginx:1.28"}, "domain": {"app.example.com"}, "replicas": {"1"},
+		"container_port": {"80"}, "publish": {"0.0.0.0:2525:25\n0.0.0.0:2526:26"}}, &old); err == nil {
+		t.Error("nova porta pública aceita sem confirmação")
+	}
+	// A CLI edit without the field keeps the list; an empty one clears it.
+	a, err = parse(t, url.Values{"image": {"nginx:1.28"}, "domain": {"app.example.com"}, "replicas": {"1"}, "container_port": {"80"}}, &old)
+	if err != nil || len(a.Docker.Publish) != 1 {
+		t.Fatalf("lista perdida: %v %+v", err, a.Docker.Publish)
+	}
+	a, err = parse(t, url.Values{"image": {"nginx:1.28"}, "domain": {"app.example.com"}, "replicas": {"1"}, "container_port": {"80"}, "publish": {""}}, &old)
+	if err != nil || len(a.Docker.Publish) != 0 {
+		t.Fatalf("lista não limpa: %v %+v", err, a.Docker.Publish)
+	}
+}
