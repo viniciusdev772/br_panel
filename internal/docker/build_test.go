@@ -231,6 +231,33 @@ func TestBuildFallsBackToPlainBuildWithoutBuildx(t *testing.T) {
 	}
 }
 
+// From Docker 23 on, `DOCKER_BUILDKIT=1 docker build` fails at once without the buildx plugin:
+// Build says what to install instead of running a command that cannot work.
+func TestBuildWithoutBuildxOnModernCLIAsksForThePlugin(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(t.TempDir(), "docker")
+	script := `#!/bin/sh
+case "$*" in
+  *"buildx version"*) echo "docker: unknown command: docker buildx" >&2; exit 1 ;;
+  *"version --format"*) echo 24.0.7 ;;
+  *) echo "$*" >> '` + filepath.Join(dir, "calls") + `' ;;
+esac
+exit 0
+`
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	srv := dockertest.New(t)
+	dk := srv.Client(docker.WithBinary(bin), docker.WithDataDir(t.TempDir()))
+	err := dk.Build(context.Background(), &bytes.Buffer{}, docker.BuildSpec{Dir: buildContext(t, "Dockerfile"), Dockerfile: "Dockerfile", Tag: "brpanel/a:r1"})
+	if err != docker.ErrNoBuildx {
+		t.Fatalf("err = %v, want ErrNoBuildx", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "calls")); len(b) > 0 {
+		t.Fatalf("a build ran anyway: %s", b)
+	}
+}
+
 func TestBuildWithoutAuthWritesEmptyConfig(t *testing.T) {
 	rec := newRecorder(t, true)
 	dk, _, _ := newBuildClient(t, rec)

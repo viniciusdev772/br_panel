@@ -409,6 +409,41 @@ func TestScanComposeRefs(t *testing.T) {
 	if err := scanComposeRefs(filepath.Join(dir, "compose.yaml"), dir, 0, map[string]bool{}); err == nil {
 		t.Fatal("include env_file accepted")
 	}
+	// The same in flow style.
+	dir = t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("include: [{path: sub.yaml, env_file: segredo.env}]\n"), 0o600)
+	if err := scanComposeRefs(filepath.Join(dir, "compose.yaml"), dir, 0, map[string]bool{}); err == nil {
+		t.Fatal("flow-style include env_file accepted")
+	}
+	// A link whose name is not *.yaml reaches compose all the same (a .json model, no extension).
+	for _, name := range []string{"base.json", "base"} {
+		dir = t.TempDir()
+		if err := os.Symlink(filepath.Join(outside, "model-1.json"), filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("services:\n  app:\n    extends:\n      file: "+name+"\n      service: db\n"), 0o600)
+		if err := scanComposeRefs(filepath.Join(dir, "compose.yaml"), dir, 0, map[string]bool{}); err == nil {
+			t.Fatalf("extends through the link %q accepted", name)
+		}
+	}
+	// An included file is interpolated with the .env beside it: a link there reads another file.
+	dir = t.TempDir()
+	_ = os.MkdirAll(filepath.Join(dir, "sub"), 0o755)
+	_ = os.WriteFile(filepath.Join(dir, "sub", "compose.yaml"), []byte("services:\n  w:\n    image: x\n"), 0o600)
+	if err := os.Symlink(filepath.Join(outside, "model-1.json"), filepath.Join(dir, "sub", ".env")); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("include:\n  - sub/compose.yaml\n"), 0o600)
+	if err := scanComposeRefs(filepath.Join(dir, "compose.yaml"), dir, 0, map[string]bool{}); err == nil {
+		t.Fatal("include whose .env is a link accepted")
+	}
+	// A plain local extends with a service name and a JSON file still works.
+	dir = t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "base.json"), []byte(`{"services":{"db":{"image":"x"}}}`), 0o600)
+	_ = os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("services:\n  app:\n    extends:\n      file: base.json\n      service: db\n"), 0o600)
+	if err := scanComposeRefs(filepath.Join(dir, "compose.yaml"), dir, 0, map[string]bool{}); err != nil {
+		t.Fatalf("local extends refused: %v", err)
+	}
 }
 
 func TestDotenvQuote(t *testing.T) {

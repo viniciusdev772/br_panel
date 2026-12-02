@@ -21,8 +21,10 @@ import (
 // referenced systemd database gets its own tiny Docker bridge, brpanel-hostdb-<db> (a /29 carved
 // from one private supernet), and a socket-activated forwarder that listens on that bridge's
 // gateway and proxies to the database on loopback. The container joins only the host networks of
-// the databases it references, so one app cannot reach another app's database, and the
-// forwarder's cgroup may only talk to that /29 and loopback (IPAddressAllow).
+// the databases it references. Joining is not enough on its own: the gateway is an address of the
+// host, which any container reaches through its own bridge, so the socket unit only accepts
+// connections from that /29 (IPAddressAllow on the .socket) and the forwarder's cgroup may only
+// talk to that /29 and loopback (IPAddressAllow on the .service).
 
 const (
 	// HostNetPrefix starts the name of the Docker network of a systemd database seen from containers.

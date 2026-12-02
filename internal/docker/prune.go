@@ -177,6 +177,13 @@ func (c *Client) pruneImages(ctx context.Context, spec PruneSpec, cutoff time.Ti
 	if err != nil {
 		return err
 	}
+	// GET /images/json does not count containers (Containers is -1), and removing one tag of an
+	// image that has several succeeds even while a container runs from it: the images in use are
+	// taken from the containers themselves, stopped ones included.
+	used, err := c.ImagesInUse(ctx)
+	if err != nil {
+		return err
+	}
 	sort.Slice(imgs, func(a, b int) bool { return imgs[a].ID < imgs[b].ID })
 	for _, im := range imgs {
 		switch {
@@ -186,7 +193,7 @@ func (c *Client) pruneImages(ctx context.Context, spec PruneSpec, cutoff time.Ti
 			continue
 		case spec.KeepImage != nil && spec.KeepImage(im):
 			continue
-		case im.Containers > 0:
+		case used[im.ID] > 0:
 			continue
 		case !cutoff.IsZero() && time.Unix(im.Created, 0).After(cutoff):
 			continue
@@ -223,6 +230,22 @@ func (c *Client) pruneImages(ctx context.Context, spec PruneSpec, cutoff time.Ti
 		}
 	}
 	return nil
+}
+
+// ImagesInUse counts the containers (running or not) of each image ID. GET /images/json leaves
+// ImageSummary.Containers at -1 ("not calculated"), so this is the way to know.
+func (c *Client) ImagesInUse(ctx context.Context) (map[string]int, error) {
+	list, err := c.ListContainers(ctx, ListOpts{All: true})
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]int{}
+	for _, ct := range list {
+		if ct.ImageID != "" {
+			out[ct.ImageID]++
+		}
+	}
+	return out, nil
 }
 
 func (c *Client) pruneContainers(ctx context.Context, spec PruneSpec, cutoff time.Time, res *PruneResult, log io.Writer) error {

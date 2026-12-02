@@ -470,8 +470,11 @@ Para um banco **systemd** citado por um app em contêiner, o painel cria uma red
 `10.250.0.0/20`, `10.251.0.0/20`… o primeiro que não encontra rota, interface nem rede Docker, e gravado em
 `docker_host_subnet`) e um repasse `brpanelfwdh-<banco>.socket`/`.service` que escuta no **gateway** dessa rede
 (`FreeBind=true`, `After=docker.service`) e encaminha para o banco em `127.0.0.1` via `systemd-socket-proxyd`
-(o mesmo mecanismo do repasse de porta padrão). O serviço do repasse só fala com a `/29` e com loopback
-(`IPAddressDeny=any`, `IPAddressAllow=<sub-rede> 127.0.0.0/8`). O app entra **só** nas redes dos bancos que cita.
+(o mesmo mecanismo do repasse de porta padrão). O socket só aceita conexões vindas da `/29`
+(`IPAddressDeny=any`, `IPAddressAllow=<sub-rede>` no `.socket`: o gateway é um endereço do próprio servidor, que
+um contêiner de qualquer outra rede também alcança, e a lista do serviço não vale para o socket recebido por
+ativação) e o serviço do repasse só fala com a `/29` e com loopback (`IPAddressDeny=any`,
+`IPAddressAllow=<sub-rede> 127.0.0.0/8` no `.service`). O app entra **só** nas redes dos bancos que cita.
 Se o `ufw` estiver ativo, o painel acrescenta `ufw allow from <sub-rede> to <gateway> port <porta> proto tcp
 comment brpanel` (melhor esforço; falha vira linha no histórico). Recriar a rede (limpeza do Docker) devolve o
 mesmo endereço, lido da unit do repasse. Excluir o banco remove repasse, regra do ufw e rede. As units são
@@ -600,7 +603,8 @@ Configuração. Aqui o painel **não** cria nenhum app ou banco em contêiner ai
   `<Dockerfile>.dockerignore` (um atalho para `brpanel.db` seria lido como root), e `docker.Build` ainda confere por
   `EvalSymlinks` que o Dockerfile está dentro do contexto. Dockerfile fora do contexto é recusado.
 - **Build**: `docker buildx build --progress=plain --load --provenance=false --sbom=false` (ou `docker build` com BuildKit se
-  não houver buildx), com `-t brpanel/<app>:r<seq>`, rótulos `brpanel.app` e `brpanel.release`. `--pull` só quando
+  não houver buildx e a CLI for anterior ao Docker 23; da 23 em diante, sem o plugin buildx, o build para com a instrução de
+  instalar `docker-buildx-plugin`), com `-t brpanel/<app>:r<seq>`, rótulos `brpanel.app` e `brpanel.release`. `--pull` só quando
   `Pull` está marcado ou algum `FROM` é `latest`/sem versão (o Docker Hub limita downloads); `deploy --clean` usa `--no-cache`.
   O ambiente do processo é uma lista fixa (`PATH`, `HOME`, `DOCKER_HOST`, `DOCKER_CONFIG` temporário só com o registro
   escolhido) mais os valores dos segredos, que o CLI lê com `--secret id=NOME,env=NOME`: nunca vão para o argv. A saída do

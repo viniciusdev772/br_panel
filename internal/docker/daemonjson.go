@@ -285,7 +285,13 @@ func (a DaemonApply) Write(ctx context.Context, merged []byte) (backup string, e
 		return "", err
 	}
 	defer os.Remove(tmp)
-	if err := execx.Run(ctx, log, dockerd, "--validate", "--config-file="+tmp); err != nil {
+	var out bytes.Buffer
+	if err := execx.Run(ctx, io.MultiWriter(log, &out), dockerd, "--validate", "--config-file="+tmp); err != nil {
+		// `dockerd --validate` exists since Docker 23.0: an older daemon did not refuse the file,
+		// it does not know the flag.
+		if strings.Contains(out.String(), "unknown flag") {
+			return "", errors.New("este Docker é anterior ao 23 e não sabe validar o daemon.json (dockerd --validate), então o painel não o altera: atualize o Docker ou edite o arquivo à mão")
+		}
 		return "", fmt.Errorf("o Docker recusou a configuração (nada foi gravado): %w", err)
 	}
 	if old, err := os.ReadFile(p); err == nil {

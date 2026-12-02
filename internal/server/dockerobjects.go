@@ -109,6 +109,12 @@ func (s *Server) handleAPIImages(w http.ResponseWriter, r *http.Request) {
 		writeJSONStatus(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
 	}
+	// The listing leaves Containers at -1: count them from the containers.
+	used, err := dk.ImagesInUse(ctx)
+	if err != nil {
+		writeJSONStatus(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
 	sort.Slice(list, func(a, b int) bool { return list[a].Created > list[b].Created })
 	out := make([]cli.DockerImage, 0, len(list))
 	for _, i := range list {
@@ -118,7 +124,7 @@ func (s *Server) handleAPIImages(w http.ResponseWriter, r *http.Request) {
 				tags = append(tags, t)
 			}
 		}
-		out = append(out, cli.DockerImage{ID: shortID(i.ID), Tags: tags, Size: i.Size, Created: i.Created, Containers: max(i.Containers, 0),
+		out = append(out, cli.DockerImage{ID: shortID(i.ID), Tags: tags, Size: i.Size, Created: i.Created, Containers: used[i.ID],
 			Dangling: len(tags) == 0, Protected: docker.IsReleaseImage(i)})
 	}
 	writeJSON(w, out)

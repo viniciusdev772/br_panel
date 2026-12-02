@@ -164,7 +164,7 @@ func (s Site) readTimeout() int {
 
 // proxyLocation is the location block that forwards to the app. The panel's own vhost also gets
 // a block for the deploy URLs (/hooks/deploy/<secret>) that does not log the request, so the
-// secret in the path never reaches the access log.
+// secret in the path never reaches the access or the error log.
 func proxyLocation(s Site) string {
 	var loc string
 	if s.balanced() {
@@ -173,7 +173,9 @@ func proxyLocation(s Site) string {
 		loc = fmt.Sprintf(proxyBlock, s.Upstream, "$brpanel_connection_upgrade", "", s.readTimeout())
 	}
 	if s.Key == "_panel" {
-		hook := strings.Replace(loc, "    location / {\n", "    location ^~ /hooks/deploy/ {\n        access_log off;\n", 1)
+		// error_log too: when the panel does not answer (a restart, an update) nginx writes the
+		// request line, secret included, into the error log of the failed proxy attempt.
+		hook := strings.Replace(loc, "    location / {\n", "    location ^~ /hooks/deploy/ {\n        access_log off;\n        error_log /dev/null crit;\n", 1)
 		return hook + loc
 	}
 	return loc

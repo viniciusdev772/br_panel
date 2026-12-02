@@ -84,6 +84,10 @@ func renderForwardSpec(f fwdSpec) (socket, service string) {
 	socket += fmt.Sprintf("\n[Socket]\nListenStream=%s:%d\n", f.ListenHost, f.Listen)
 	if bridge {
 		socket += "FreeBind=true\n"
+		// Who may connect is decided here: the service's IP list does not apply to a socket passed
+		// in by socket activation, and a container on any other bridge reaches this host address
+		// too (the host routes to its own addresses), so only the bridge's subnet is let in.
+		socket += fmt.Sprintf("IPAddressDeny=any\nIPAddressAllow=%s\n", f.Allow)
 	}
 	if f.IPv6 {
 		socket += fmt.Sprintf("ListenStream=[::1]:%d\n", f.Listen)

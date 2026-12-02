@@ -77,7 +77,7 @@ func dockerWarnings(inf cli.DockerInfo) []string {
 		w = append(w, "Docker "+inf.Version+": recomendamos o 28.3.3 ou mais novo (correções de segurança nas regras de porta do firewall).")
 	}
 	if inf.Buildx == "" {
-		w = append(w, "Falta o plugin buildx (docker-buildx-plugin): sem ele os builds usam o modo antigo, sem segredos de build.")
+		w = append(w, "Falta o plugin buildx (docker-buildx-plugin): a partir do Docker 23 os builds de imagem (Dockerfile e automático) não funcionam sem ele.")
 	}
 	if inf.Compose == "" {
 		w = append(w, "Falta o plugin compose (docker-compose-plugin): apps Docker Compose não vão funcionar.")

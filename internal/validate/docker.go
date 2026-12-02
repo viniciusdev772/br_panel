@@ -58,11 +58,12 @@ func ImageRef(ref, ownApp string) error {
 	if hasDigest && !imageDigestRe.MatchString(digest) {
 		return bad("o digest deve ser sha256:<64 hexadecimais>")
 	}
+	hasTag := false
 	if i := strings.LastIndex(name, ":"); i > strings.LastIndex(name, "/") {
 		if tag := name[i+1:]; !imageTagRe.MatchString(tag) {
 			return bad("tag inválida")
 		}
-		name = name[:i]
+		name, hasTag = name[:i], true
 	}
 	parts := strings.Split(name, "/")
 	host := ""
@@ -86,8 +87,17 @@ func ImageRef(ref, ownApp string) error {
 			return errors.New("imagem inválida: o prefixo brpanel/ é reservado às versões do próprio painel")
 		}
 	}
+	// The daemon also resolves "sha256:<id>" and a bare hexadecimal name (a prefix of an image ID)
+	// to a local image: that would reach any image of the server, another app's release included,
+	// without ever naming brpanel/.
+	if host == "" && len(parts) == 1 && (parts[0] == "sha256" || !hasTag && !hasDigest && imageIDPrefixRe.MatchString(parts[0])) {
+		return bad("isso é o ID de uma imagem local, não um nome; use repositório:tag")
+	}
 	return nil
 }
+
+// imageIDPrefixRe is a name Docker could take for the start of an image ID.
+var imageIDPrefixRe = regexp.MustCompile(`^[a-f0-9]+$`)
 
 // isRegistryHost applies Docker's rule: the first component names a registry when it has a dot
 // or a port, is "localhost", or has uppercase letters (a repository cannot).

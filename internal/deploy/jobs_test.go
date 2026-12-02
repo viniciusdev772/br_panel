@@ -17,6 +17,21 @@ import (
 	"github.com/viniciusdev772/br_panel/internal/store"
 )
 
+// The daemon reports a command it could not start in the output (exit 126/127), not as an error;
+// a script whose own command is missing (sh: not found, 127) is an ordinary failure.
+func TestExecNotFound(t *testing.T) {
+	oci := "OCI runtime exec failed: exec failed: unable to start container process: exec: \"sh\": executable file not found in $PATH: unknown\r\n"
+	for _, c := range []struct {
+		code int
+		out  string
+		want bool
+	}{{127, oci, true}, {126, oci, true}, {127, "sh: 1: foo: not found\n", false}, {1, oci, false}, {0, "", false}} {
+		if got := execNotFound(c.code, c.out); got != c.want {
+			t.Errorf("execNotFound(%d, %q) = %v", c.code, c.out, got)
+		}
+	}
+}
+
 // jobDeployer is a Deployer over a temp data dir with one systemd app whose code folder exists.
 func jobDeployer(t *testing.T, user string) (*Deployer, store.App) {
 	t.Helper()

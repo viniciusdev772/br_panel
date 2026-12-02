@@ -44,7 +44,14 @@ func (d *Deployer) dockerKeep(spec docker.PruneSpec) docker.PruneSpec {
 				continue
 			}
 			if r.Image != "" {
-				tags[r.Image] = true
+				tags[imageKey(r.Image)] = true
+			}
+			// A compose release has no image of its own: its model names the images (pulled ones
+			// included) that a rollback to it starts again without a pull.
+			if a.IsDocker() && a.Docker.Source == "compose" {
+				for _, img := range d.composeModelImages(a.Name, r.Seq) {
+					tags[imageKey(img)] = true
+				}
 			}
 			if r.ImageID != "" {
 				ids[r.ImageID] = true
@@ -55,7 +62,7 @@ func (d *Deployer) dockerKeep(spec docker.PruneSpec) docker.PruneSpec {
 		}
 		// An `image` app keeps its upstream reference too: it is what a re-pull would use.
 		if ref := a.Docker.Image; ref != "" {
-			tags[ref] = true
+			tags[imageKey(ref)] = true
 		}
 	}
 	spec.KeepImage = func(i docker.ImageSummary) bool {
@@ -63,7 +70,7 @@ func (d *Deployer) dockerKeep(spec docker.PruneSpec) docker.PruneSpec {
 			return true
 		}
 		for _, t := range i.RepoTags {
-			if tags[t] {
+			if tags[imageKey(t)] {
 				return true
 			}
 		}
@@ -83,6 +90,15 @@ func (d *Deployer) dockerKeep(spec docker.PruneSpec) docker.PruneSpec {
 		return ok && c.Labels["brpanel.release"] == fmt.Sprint(seq)
 	}
 	return spec
+}
+
+// imageKey is the canonical spelling of an image reference: "redis:7" in a model and
+// "docker.io/library/redis:7" in an app (or the other way round) are the same tag.
+func imageKey(ref string) string {
+	if r, err := docker.ParseRef(ref); err == nil {
+		return r.String()
+	}
+	return ref
 }
 
 // PruneDocker runs a prune with the store's protections. It refuses while a deploy runs.

@@ -112,11 +112,28 @@ func (d *Deployer) composeSource(a store.App, proj string) (file, projDir, root 
 var (
 	composeRemoteRe = regexp.MustCompile(`(://|git@|oci:|github\.com|\.\.)`)
 	composeAbsRe    = regexp.MustCompile(`(^|[\s"'\[,])/[^\s]`)
-	composeYAMLRe   = regexp.MustCompile(`[A-Za-z0-9_./-]+\.ya?ml`)
+	// composeTokenRe finds the path-like words of an include/extends line. Any word counts, not
+	// only *.yaml: compose reads a .json file (another app's model) or a file without extension
+	// just the same.
+	composeTokenRe = regexp.MustCompile(`[A-Za-z0-9_.][A-Za-z0-9_./-]*`)
+	composeKeyRe   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
 
+// composeRefWords returns the values of one include/extends line: "- path: a.json" gives
+// "a.json", "include: [a, b]" gives "a" and "b". A leading YAML key is dropped so it is not taken
+// for a file name.
+func composeRefWords(line string) []string {
+	v := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "- "))
+	if k, rest, ok := strings.Cut(v, ":"); ok && composeKeyRe.MatchString(strings.TrimSpace(k)) {
+		v = rest
+	}
+	return composeTokenRe.FindAllString(v, -1)
+}
+
 // scanComposeRefs reads the raw YAML before `compose config` (which would fetch a remote include
-// or extend) and refuses `include:` and `extends:` entries that are remote or leave root. Local
+// or extend) and refuses `include:` and `extends:` entries that are remote or leave root. Every
+// word of those entries that names something in the checkout must not pass through a symbolic
+// link, and the `.env` compose reads beside an included file must not be one either. Local
 // included files are scanned the same way. It is a line scan, not a YAML parser: when in doubt
 // it refuses.
 func scanComposeRefs(file, root string, depth int, seen map[string]bool) error {
@@ -133,6 +150,7 @@ func scanComposeRefs(file, root string, depth int, seen map[string]bool) error {
 	}
 	var block []string
 	blockIndent := -1
+	include := false
 	lines := strings.Split(string(data), "\n")
 	for _, ln := range lines {
 		if i := strings.Index(ln, " #"); i >= 0 {
@@ -149,6 +167,7 @@ func scanComposeRefs(file, root string, depth int, seen map[string]bool) error {
 		case starts:
 			blockIndent = indent
 			block = append(block, key)
+			include = include || strings.HasPrefix(key, "include:")
 		case blockIndent >= 0 && (indent > blockIndent || strings.HasPrefix(trim, "-") && indent == blockIndent):
 			block = append(block, trim)
 		default:
@@ -156,16 +175,28 @@ func scanComposeRefs(file, root string, depth int, seen map[string]bool) error {
 		}
 	}
 	dir := filepath.Dir(file)
+	// An included file is interpolated with the .env of its own folder, read by compose (root)
+	// even though the panel replaces the main file's .env.
+	envOf := func(d string) error {
+		if !include {
+			return nil
+		}
+		if err := noSymlinks(root, filepath.Join(d, ".env")); err != nil {
+			return fmt.Errorf("`include`: o .env de %q: %w", d, err)
+		}
+		return nil
+	}
 	for _, b := range block {
 		if composeRemoteRe.MatchString(b) || composeAbsRe.MatchString(b) {
 			return fmt.Errorf("`include`/`extends` apontando para fora do projeto ou para um endereço remoto não é aceito (%q): copie o arquivo para o repositório", strings.TrimSpace(b))
 		}
 		// An include can name an env_file or a project_directory, which compose reads (as root)
-		// for interpolation without the file ever appearing in the model the sanitizer sees.
-		if k := strings.TrimSpace(strings.TrimPrefix(b, "- ")); strings.HasPrefix(k, "env_file") || strings.HasPrefix(k, "project_directory") {
+		// for interpolation without the file ever appearing in the model the sanitizer sees. The
+		// flow style ("- {path: a.yaml, env_file: x}") carries them inside the line.
+		if strings.Contains(b, "env_file") || strings.Contains(b, "project_directory") {
 			return fmt.Errorf("`include` com env_file ou project_directory não é aceito (%q): use as variáveis do app", strings.TrimSpace(b))
 		}
-		for _, ref := range composeYAMLRe.FindAllString(b, -1) {
+		for _, ref := range composeRefWords(b) {
 			sub := filepath.Join(dir, ref)
 			if !under(root, sub) {
 				return fmt.Errorf("`include`/`extends` de %q sai da pasta do projeto", ref)
@@ -174,6 +205,13 @@ func scanComposeRefs(file, root string, depth int, seen map[string]bool) error {
 			// at any file of the server, another app's resolved model with its secrets included.
 			if err := noSymlinks(root, sub); err != nil {
 				return fmt.Errorf("`include`/`extends` de %q: %w", ref, err)
+			}
+			fi, err := os.Stat(sub)
+			if err != nil || !fi.Mode().IsRegular() {
+				continue // a service name, or a file compose will report as missing
+			}
+			if err := envOf(filepath.Dir(sub)); err != nil {
+				return err
 			}
 			if err := scanComposeRefs(sub, root, depth+1, seen); err != nil {
 				return err

@@ -233,6 +233,65 @@ func TestDockerKeepProtectsStoppedComposeProject(t *testing.T) {
 	}
 }
 
+// A compose release has no image of its own: the images its model names (pulled from upstream)
+// are what a rollback to it starts again, so a prune of unused images must keep them.
+func TestDockerKeepProtectsComposeRollbackImages(t *testing.T) {
+	d, st := mountDeployer(t)
+	if err := st.Create(store.App{Name: "pilha", Branch: "main", Port: 3200, Runtime: store.RuntimeDocker,
+		Docker: store.DockerSpec{Source: "compose", ComposeInline: "services: {}", Strategy: store.DockerStrategyRecreate}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, img := range []string{"redis:7", "redis:8"} { // v1 (retired) used redis:7, v2 (active) uses redis:8
+		rel, err := st.BeginRelease("pilha", "deploy", "", "", store.ReleaseSnapshot{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := writeFile(d.composeModel("pilha", rel.Seq), `{"services":{"cache":{"image":"`+img+`"}}}`, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.FinishRelease(rel.ID, store.ReleaseRetired, "", "", ""); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.ActivateRelease("pilha", rel.ID, 0, 1, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keep := d.dockerKeep(docker.PruneSpec{}).KeepImage
+	if !keep(docker.ImageSummary{RepoTags: []string{"redis:7"}}) || !keep(docker.ImageSummary{RepoTags: []string{"docker.io/library/redis:8"}}) {
+		t.Error("an image of a compose release in the window was not protected")
+	}
+	if keep(docker.ImageSummary{RepoTags: []string{"redis:6"}}) {
+		t.Error("an image no release uses was protected")
+	}
+}
+
+// The daemon does not count containers in GET /images/json (-1): an image a running container
+// uses, with a second tag, must not lose its tags to a prune of unused images.
+func TestPruneDockerAllImagesKeepsImagesInUse(t *testing.T) {
+	d, _, fake := janitorFixture(t)
+	ctx := context.Background()
+	dk := fake.Client()
+	id := fake.AddImage("postgres:17", dockertest.ImageSpec{})
+	if err := dk.TagImage(ctx, id, "postgres", "latest"); err != nil {
+		t.Fatal(err)
+	}
+	c, err := dk.CreateContainer(ctx, docker.ContainerSpec{Name: "brpaneldb-pg", Image: "postgres:17",
+		Labels: map[string]string{"brpanel.managed": "1", "brpanel.kind": "db", "brpanel.db": "pg"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = dk.StartContainer(ctx, c.ID)
+	if _, err := d.PruneDocker(ctx, docker.PruneSpec{AllImages: true}, nil); err != nil {
+		t.Fatal(err)
+	}
+	tags := remainingTags(t, fake)
+	for _, want := range []string{"postgres:17", "postgres:latest"} {
+		if !slices.Contains(tags, want) {
+			t.Errorf("%s of an image in use was removed: %v", want, tags)
+		}
+	}
+}
+
 func TestDiskLow(t *testing.T) {
 	for _, c := range []struct {
 		free, total uint64
