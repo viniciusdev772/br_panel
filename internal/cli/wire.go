@@ -142,3 +142,28 @@ type RemoteBackupInfo struct {
 	Time  string `json:"time"`
 	Local bool   `json:"local"`
 }
+
+// JobInfo is a scheduled task of an app (/api/apps/{name}/jobs).
+type JobInfo struct {
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
+	Schedule string `json:"schedule"`
+	Command  string `json:"command"`
+	Service  string `json:"service,omitempty"`
+	Enabled  bool   `json:"enabled"`
+	Timeout  int    `json:"timeout"`
+	Running  bool   `json:"running"`
+	LastRun  string `json:"last_run,omitempty"` // RFC 3339; empty = never ran
+	LastOK   bool   `json:"last_ok"`
+	Next     string `json:"next,omitempty"` // RFC 3339, local time of the server
+}
+
+// JobRunInfo is one execution of a task (/apps/{name}/jobs/{id}/runs).
+type JobRunInfo struct {
+	ID      int64  `json:"id"`
+	Started string `json:"started"`
+	Ended   string `json:"ended,omitempty"`
+	Exit    int    `json:"exit"`
+	Running bool   `json:"running"`
+	Output  string `json:"output"`
+}

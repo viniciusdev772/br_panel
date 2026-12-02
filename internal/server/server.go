@@ -115,6 +115,7 @@ func (s *Server) Run(ctx context.Context) error {
 	go autoscale.Run(ctx, s.store, s.dep)
 	go s.dbm.RunScheduler(ctx)
 	go s.dep.RunVolumeScheduler(ctx)
+	go s.dep.RunJobScheduler(ctx)
 	go s.serveCLI(ctx)
 	s.startNotifier(ctx)
 	if s.configured.Load() {
@@ -248,6 +249,10 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /databases/{name}/backup-target", s.protected(s.handleDBBackupTarget))
 	mux.HandleFunc("POST /databases/{name}/backup-fetch", s.protected(s.handleDBBackupFetch))
 	mux.HandleFunc("POST /apps/{name}/hook", s.protected(s.handleHookManage))
+	mux.HandleFunc("GET /api/apps/{name}/jobs", s.protected(s.handleAPIJobs))
+	mux.HandleFunc("POST /apps/{name}/jobs", s.protected(s.handleJobAdd))
+	mux.HandleFunc("POST /apps/{name}/jobs/{id}/{action}", s.protected(s.handleJobAction))
+	mux.HandleFunc("GET /apps/{name}/jobs/{id}/runs", s.protected(s.handleJobRuns))
 	mux.HandleFunc("GET /github", s.protected(s.handleGitHub))
 	mux.HandleFunc("POST /github/domain", s.protected(s.handleGitHubDomain))
 	mux.HandleFunc("POST /github/publish", s.protected(s.handleGitHubPublish))
@@ -382,6 +387,7 @@ type page struct {
 	HookBase     string // address CI calls, set only when the secret is shown
 
 	Channels    []notifyView // integrations page
+	Jobs        []jobView    // "Tarefas" tab of the app page
 	Targets     []targetView // S3 backup destinations (integrations page; app and database backup sections)
 	CurTarget   string       // destination of this app or database, "" = local only
 	TargetKind  string       // app | db

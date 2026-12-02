@@ -43,6 +43,10 @@ Convenção: em `NOME` você coloca o nome da app ou do banco; `--opção VALOR`
 | `apps logs NOME` | Mostra o log | `--kind service` (app rodando) ou `--kind deploy` (último deploy), `--lines N` (10 a 5000) | `brpanel apps logs loja --kind deploy --lines 100` |
 | `apps delete NOME` | Exclui a app, o serviço, o site **e as pastas de armazenamento com os backups delas**. Não apaga bancos | `--yes` obrigatório | `brpanel apps delete loja --yes` |
 | `apps hook NOME` | URL de deploy para CI: ativa e mostra o segredo **uma vez** (é segredo, não repita na conversa) | `--regenerate` (troca o segredo), `--off` (desativa) | `brpanel apps hook loja` |
+| `apps jobs NOME` | Lista as tarefas agendadas (cron) do app: agenda, estado, última e próxima execução | `--runs TAREFA` (histórico e saída das últimas execuções de uma tarefa) | `brpanel apps jobs loja --runs limpeza` |
+| `apps job-add NOME TAREFA` | Cria uma tarefa agendada: comando que roda sozinho no horário (cron de 5 campos, hora do servidor). Em app Docker roda dentro do contêiner | `--schedule CRON` obrigatória (ex.: `'0 3 * * *'`, `@daily`), `--command COMANDO` obrigatório (`sh -c`, até 2000 caracteres), `--service SERVICO` (compose), `--timeout SEGUNDOS` (padrão 600, máximo 3600) | `brpanel apps job-add loja limpeza --schedule '0 3 * * *' --command 'node scripts/limpa.js'` |
+| `apps job-run NOME TAREFA` | Roda a tarefa agora, em segundo plano; veja o resultado com `apps jobs NOME --runs TAREFA` | | `brpanel apps job-run loja limpeza` |
+| `apps job-remove NOME TAREFA` | Remove a tarefa e o histórico dela | `--yes` obrigatório | `brpanel apps job-remove loja limpeza --yes` |
 
 **Opções de configuração** (valem em `apps create` e `apps set`): `--branch BRANCH` (padrão `main`),
 `--root PASTA` (monorepo: pasta da app no repositório, como `apps/web`), `--watch PADROES` (monorepo:

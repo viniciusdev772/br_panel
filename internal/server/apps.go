@@ -162,7 +162,7 @@ func (s *Server) appPage(a store.App) page {
 		SSL: a.Domain != "" && nginx.FromSettings(s.settings()).HasCert(a.Domain), VarGroups: s.varGroups(), Bdg: appBadge(a.Kind),
 		Mounts: s.store.ListMounts(a.Name), VolumeBackups: s.dep.VolumeBackups(a.Name),
 		VolumeSchedule: s.store.VolumeBackup(a.Name), VolumeBusy: s.dep.VolumeBusy(a.Name),
-		HookOn: s.store.HasDeployToken(a.Name)}
+		HookOn: s.store.HasDeployToken(a.Name), Jobs: s.jobViews(a)}
 }
 
 func (s *Server) handleEditForm(w http.ResponseWriter, r *http.Request) {

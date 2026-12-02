@@ -82,6 +82,10 @@ Na tela **Integrações** você cria canais para receber um aviso quando um depl
 
 Na aba **Configurações** de cada aplicação há a **URL de deploy**: um segredo que publica a aplicação quando recebe um `POST`, para usar no fim de um pipeline de CI (GitHub Actions, GitLab CI…). O segredo aparece uma única vez; dá para trocá-lo ou desativá-lo a qualquer momento.
 
+## Tarefas agendadas
+
+Na aba **Tarefas** de cada aplicação você agenda comandos que rodam sozinhos, no estilo cron: limpeza de arquivos, relatórios, migrações, envio de e-mails. A agenda tem cinco campos (`minuto hora dia mês dia-da-semana`; por exemplo `0 3 * * *` é todo dia às 3h, `*/15 * * * *` a cada 15 minutos) ou um atalho como `@daily`, sempre na hora do servidor. O comando roda na pasta do projeto, com as variáveis da aplicação (ou dentro do contêiner, nas apps Docker), tem um tempo limite (600 segundos por padrão; passado ele o processo é encerrado) e nunca roda duas vezes ao mesmo tempo. O histórico guarda as últimas execuções com o código de saída e o fim da saída; se uma execução falha, o painel avisa pelos canais de **Integrações**. Dá para rodar uma tarefa na hora, desligá-la sem apagar ou removê-la. Pela linha de comando: `brpanel apps jobs`, `job-add`, `job-run` e `job-remove`.
+
 ## Programas prontos
 
 Em Templates você instala programas conhecidos sem configurar nada:
