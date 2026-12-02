@@ -74,6 +74,9 @@ type Server struct {
 	configured atomic.Bool
 	setupToken string // one-time token required by /setup, empty once configured
 	dummyHash  string // verified against when the user does not exist (timing parity)
+
+	hookFails *auth.Auth // lockout counter of the deploy URLs, apart from the login one
+	notifyQ   chan store.Event
 }
 
 // New builds a Server on top of an open store, loading the saved settings.
@@ -89,7 +92,7 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 		return nil, fmt.Errorf("chave de criptografia: %w", err)
 	}
 	st.UseKey(box)
-	s := &Server{cfg: cfg, store: st, auth: auth.New()}
+	s := &Server{cfg: cfg, store: st, auth: auth.New(), hookFails: auth.New(), notifyQ: make(chan store.Event, notifyQueue)}
 	s.auth.Persist(st) // sessions survive a restart (every panel update restarts it)
 	s.dep = deploy.New(st, cfg.DataDir, s.settings, s.githubApp)
 	s.node = nodeenv.New(filepath.Join(cfg.DataDir, "nvm"), func() string { return s.settings().AppUser }, func() string { return s.settings().NodeVersion })
@@ -99,6 +102,8 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 	s.dbm.SaveHostSubnet = s.saveHostSubnet
 	s.dep.DBs = s.dbm
 	s.initDockerOps()
+	s.dep.Upload, s.dep.Download = s.uploadBackup, s.downloadBackup // S3 destinations of the backups
+	s.dbm.Upload, s.dbm.Download = s.uploadBackup, s.downloadBackup
 	s.dummyHash, _ = settings.HashPassword(auth.RandomToken(16))
 	if err := s.applySettings(set); err != nil {
 		return nil, err
@@ -118,7 +123,9 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.dbm.RunScheduler(ctx)
 	go s.dep.RunVolumeScheduler(ctx)
 	go s.dep.Reconcile(ctx)
+	go s.dep.RunJobScheduler(ctx)
 	go s.serveCLI(ctx)
+	s.startNotifier(ctx)
 	if s.configured.Load() {
 		if s.settings().PanelDomain != "" {
 			go s.publishPanel()
@@ -219,7 +226,7 @@ func (s *Server) loadTemplates() error {
 		"hasCap":       func(list []string, c string) bool { return slices.Contains(list, c) },
 		"publishLines": publishLines,
 	}
-	for _, page := range []string{"login", "apps", "app_form", "app", "github", "github_create", "github_done", "settings", "database", "database_new", "cli", "templates", "template", "ai", "docker"} {
+	for _, page := range []string{"login", "apps", "app_form", "app", "github", "github_create", "github_done", "settings", "database", "database_new", "cli", "templates", "template", "ai", "docker", "integrations"} {
 		t, err := template.New("").Funcs(funcs).ParseFS(web.FS, "templates/layout.html", "templates/"+page+".html")
 		if err != nil {
 			return err
@@ -253,6 +260,25 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /cache/prune", s.protected(s.handleCachePrune))
 	mux.HandleFunc("POST /cache/clear", s.protected(s.handleCacheClear))
 	mux.HandleFunc("POST /webhooks/github", s.handleGitHubWebhook)
+	mux.HandleFunc("POST /hooks/deploy/{token}", s.handleDeployHook) // the secret in the path is the credential
+	mux.HandleFunc("POST /hooks/deploy", s.handleDeployHook)         // same, with Authorization: Bearer
+	mux.HandleFunc("GET /integrations", s.protected(s.handleIntegrations))
+	mux.HandleFunc("GET /api/notify", s.protected(s.handleAPINotify))
+	mux.HandleFunc("POST /notify", s.protected(s.handleNotifyAdd))
+	mux.HandleFunc("POST /notify/{id}/{action}", s.protected(s.handleNotifyAction))
+	mux.HandleFunc("GET /api/backup-targets", s.protected(s.handleAPIBackupTargets))
+	mux.HandleFunc("GET /api/backup-targets/files", s.protected(s.handleAPIRemoteBackups))
+	mux.HandleFunc("POST /backup-targets", s.protected(s.handleTargetAdd))
+	mux.HandleFunc("POST /backup-targets/{id}/{action}", s.protected(s.handleTargetAction))
+	mux.HandleFunc("POST /apps/{name}/backup-target", s.protected(s.handleAppBackupTarget))
+	mux.HandleFunc("POST /apps/{name}/backup-fetch", s.protected(s.handleAppBackupFetch))
+	mux.HandleFunc("POST /databases/{name}/backup-target", s.protected(s.handleDBBackupTarget))
+	mux.HandleFunc("POST /databases/{name}/backup-fetch", s.protected(s.handleDBBackupFetch))
+	mux.HandleFunc("POST /apps/{name}/hook", s.protected(s.handleHookManage))
+	mux.HandleFunc("GET /api/apps/{name}/jobs", s.protected(s.handleAPIJobs))
+	mux.HandleFunc("POST /apps/{name}/jobs", s.protected(s.handleJobAdd))
+	mux.HandleFunc("POST /apps/{name}/jobs/{id}/{action}", s.protected(s.handleJobAction))
+	mux.HandleFunc("GET /apps/{name}/jobs/{id}/runs", s.protected(s.handleJobRuns))
 	mux.HandleFunc("GET /github", s.protected(s.handleGitHub))
 	mux.HandleFunc("POST /github/domain", s.protected(s.handleGitHubDomain))
 	mux.HandleFunc("POST /github/publish", s.protected(s.handleGitHubPublish))
@@ -394,7 +420,21 @@ type page struct {
 	Tokens       []store.Token
 	NewToken     string // shown once, right after creation
 	NewTokenName string
-	PanelHost    string
+	HookOn       bool   // the app has a deploy URL (app page)
+	HookBase     string // address CI calls, set only when the secret is shown
+
+	Channels    []notifyView // integrations page
+	Jobs        []jobView    // "Tarefas" tab of the app page
+	Targets     []targetView // S3 backup destinations (integrations page; app and database backup sections)
+	CurTarget   string       // destination of this app or database, "" = local only
+	TargetKind  string       // app | db
+	Remote      []remoteFile // backups found at the destination, only with ?remote=1
+	RemoteShown bool
+	RemoteErr   string
+	NotifyKinds []string
+	TopicOpts   []topicOpt
+	AppNames    []string
+	PanelHost   string
 
 	SetupCode      string // setup only: code already known from the install link
 	AppUserDefault string // setup only: system user submitted silently with the form
@@ -515,7 +555,7 @@ func (s *Server) gate(next http.Handler) http.Handler {
 				return
 			}
 		} else if p != "/setup" && !strings.HasPrefix(p, "/static/") {
-			if p == "/webhooks/github" {
+			if p == "/webhooks/github" || isHookPath(p) {
 				http.NotFound(w, r)
 				return
 			}

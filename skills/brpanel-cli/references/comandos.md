@@ -45,6 +45,11 @@ Convenção: em `NOME` você coloca o nome da app ou do banco; `--opção VALOR`
 | `apps rollback NOME [VERSAO]` | Volta um app Docker a uma versão anterior (padrão: a anterior), sem build; a atual segue no ar até a antiga ficar saudável | `--yes` obrigatório | `brpanel apps rollback loja 3 --yes` |
 | `apps exec NOME -- COMANDO` | Roda um comando dentro do contêiner de um app Docker (até 100 s e 256 KiB); sai com erro se o código não for 0 | `--instance N`, `--service NOME`, `--argv` (sem shell, para imagens sem sh) | `brpanel apps exec loja -- 'ls -la /app'` |
 | `apps delete NOME` | Exclui a app, o serviço, o site **e as pastas de armazenamento com os backups delas**. Não apaga bancos | `--yes` obrigatório | `brpanel apps delete loja --yes` |
+| `apps hook NOME` | URL de deploy para CI: ativa e mostra o segredo **uma vez** (é segredo, não repita na conversa) | `--regenerate` (troca o segredo), `--off` (desativa) | `brpanel apps hook loja` |
+| `apps jobs NOME` | Lista as tarefas agendadas (cron) do app: agenda, estado, última e próxima execução | `--runs TAREFA` (histórico e saída das últimas execuções de uma tarefa) | `brpanel apps jobs loja --runs limpeza` |
+| `apps job-add NOME TAREFA` | Cria uma tarefa agendada: comando que roda sozinho no horário (cron de 5 campos, hora do servidor). Em app Docker roda dentro do contêiner | `--schedule CRON` obrigatória (ex.: `'0 3 * * *'`, `@daily`), `--command COMANDO` obrigatório (`sh -c`, até 2000 caracteres), `--service SERVICO` (compose), `--timeout SEGUNDOS` (padrão 600, máximo 3600) | `brpanel apps job-add loja limpeza --schedule '0 3 * * *' --command 'node scripts/limpa.js'` |
+| `apps job-run NOME TAREFA` | Roda a tarefa agora, em segundo plano; veja o resultado com `apps jobs NOME --runs TAREFA` | | `brpanel apps job-run loja limpeza` |
+| `apps job-remove NOME TAREFA` | Remove a tarefa e o histórico dela | `--yes` obrigatório | `brpanel apps job-remove loja limpeza --yes` |
 
 **Opções de configuração** (valem em `apps create` e `apps set`): `--branch BRANCH` (padrão `main`),
 `--root PASTA` (monorepo: pasta da app no repositório, como `apps/web`), `--watch PADROES` (monorepo:
@@ -162,6 +167,27 @@ serviço: não há `--replicas` nem autoscale. Se a versão nova não subir, a a
 | `tokens list` | Lista os tokens (o segredo nunca volta) | | `brpanel tokens list` |
 | `tokens create` | Cria um token; o segredo aparece só desta vez | `--name NOME` obrigatória | `brpanel tokens create --name notebook` |
 | `tokens revoke ID` | Revoga um token na hora (ID vem de `tokens list`) | `--yes` obrigatório | `brpanel tokens revoke 2 --yes` |
+
+## Notificações
+
+| Comando | Para quê | Opções | Exemplo |
+|---|---|---|---|
+| `notify list` | Lista os canais de aviso (endereços e tokens nunca aparecem) | | `brpanel notify list` |
+| `notify add NOME` | Cria um canal (Discord, Slack, Telegram, ntfy ou webhook). Sem `--topics`, recebe tudo menos "backup concluído" | `--type` (`discord`, `slack`, `telegram`, `ntfy`, `webhook`) obrigatória, `--url ENDERECO` (https), `--token TOKEN`, `--chat ID`, `--topics LISTA`, `--apps LISTA`, `--private` (ntfy/webhook em rede interna) | `brpanel notify add equipe --type discord --url https://discord.com/api/webhooks/123/exemplo --topics deploy_fail,backup_fail` |
+| `notify test NOME` | Envia uma mensagem de teste e diz se chegou | | `brpanel notify test equipe` |
+| `notify remove NOME` | Remove o canal | `--yes` obrigatório | `brpanel notify remove equipe --yes` |
+
+## Backups no S3
+
+| Comando | Para quê | Opções | Exemplo |
+|---|---|---|---|
+| `backup-target list` | Lista os destinos S3 (AWS S3, MinIO, Backblaze B2, R2...); a chave secreta nunca aparece | | `brpanel backup-target list` |
+| `backup-target add NOME` | Cria um destino S3. A chave secreta vem pela entrada padrão, nunca na linha de comando | `--endpoint ENDERECO`, `--bucket BUCKET`, `--access-key CHAVE`, `--secret-stdin` (os quatro obrigatórios), `--region REGIAO`, `--prefix PASTA`, `--keep N` (1 a 365, padrão 14), `--path-style on\|off` (padrão `on`; `off` para AWS S3) | `printf '%s' 'chave-secreta-de-exemplo' \| brpanel backup-target add nuvem --endpoint https://minio.example.com --bucket backups --access-key AKEXEMPLO --secret-stdin --keep 7` |
+| `backup-target test NOME` | Confere o acesso: lista o bucket, grava e apaga um arquivo pequeno | | `brpanel backup-target test nuvem` |
+| `backup-target remove NOME` | Remove o destino; apps e bancos voltam a guardar backups só no servidor e os arquivos já enviados ficam no bucket | `--yes` obrigatório | `brpanel backup-target remove nuvem --yes` |
+| `backup-target use DESTINO\|off` | Faz os próximos backups de uma app (volumes) ou de um banco também irem para o destino; `off` volta a só no servidor | `--app NOME` ou `--db NOME` | `brpanel backup-target use nuvem --app loja` |
+| `backup-target files` | Lista os backups de uma app ou banco que estão no destino | `--app NOME` ou `--db NOME` | `brpanel backup-target files --db pg --json` |
+| `backup-target fetch ARQUIVO` | Baixa um backup do S3 para a lista local; depois restaure pelo painel | `--app NOME` ou `--db NOME` | `brpanel backup-target fetch 20240101-000000.sql.gz --db pg` |
 
 ## Cache de builds
 

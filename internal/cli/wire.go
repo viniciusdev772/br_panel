@@ -174,3 +174,66 @@ type ReleaseInfo struct {
 	CanRollback bool   `json:"can_rollback"` // finished, not in service, image kept
 	Error       string `json:"error,omitempty"`
 }
+
+// NotifyInfo is the JSON the panel serves at /api/notify: a notification channel without its
+// address or token.
+type NotifyInfo struct {
+	ID      int64    `json:"id"`
+	Name    string   `json:"name"`
+	Kind    string   `json:"kind"`
+	Target  string   `json:"target"`
+	Topics  []string `json:"topics"`
+	Apps    []string `json:"apps"`
+	Enabled bool     `json:"enabled"`
+	Broken  bool     `json:"broken,omitempty"`
+}
+
+// BackupTargetInfo is the JSON the panel serves at /api/backup-targets: an S3 destination of the
+// backups, without the secret key.
+type BackupTargetInfo struct {
+	ID        int64    `json:"id"`
+	Name      string   `json:"name"`
+	Endpoint  string   `json:"endpoint"`
+	Region    string   `json:"region"`
+	Bucket    string   `json:"bucket"`
+	Prefix    string   `json:"prefix"`
+	AccessKey string   `json:"access_key"`
+	PathStyle bool     `json:"path_style"`
+	Keep      int      `json:"keep"`
+	Apps      []string `json:"apps"`
+	DBs       []string `json:"dbs"`
+	Broken    bool     `json:"broken,omitempty"`
+}
+
+// RemoteBackupInfo is one backup found at an S3 destination (/api/backup-targets/files).
+type RemoteBackupInfo struct {
+	File  string `json:"file"`
+	Size  int64  `json:"size"`
+	Time  string `json:"time"`
+	Local bool   `json:"local"`
+}
+
+// JobInfo is a scheduled task of an app (/api/apps/{name}/jobs).
+type JobInfo struct {
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
+	Schedule string `json:"schedule"`
+	Command  string `json:"command"`
+	Service  string `json:"service,omitempty"`
+	Enabled  bool   `json:"enabled"`
+	Timeout  int    `json:"timeout"`
+	Running  bool   `json:"running"`
+	LastRun  string `json:"last_run,omitempty"` // RFC 3339; empty = never ran
+	LastOK   bool   `json:"last_ok"`
+	Next     string `json:"next,omitempty"` // RFC 3339, local time of the server
+}
+
+// JobRunInfo is one execution of a task (/apps/{name}/jobs/{id}/runs).
+type JobRunInfo struct {
+	ID      int64  `json:"id"`
+	Started string `json:"started"`
+	Ended   string `json:"ended,omitempty"`
+	Exit    int    `json:"exit"`
+	Running bool   `json:"running"`
+	Output  string `json:"output"`
+}

@@ -124,6 +124,12 @@ type Deployer struct {
 	// DBs prepares the host networks that let containers reach systemd databases
 	// (dockerDBContext); set by server.New, nil in tests that never start a container.
 	DBs *dbengine.Manager
+	// Upload copies a local backup to the S3 destination called target, under key
+	// ("apps/<app>/<file>"), and applies the destination's retention to that folder. Download is
+	// the way back. server.New sets both; nil means no destination support (deploy never imports
+	// the s3 package).
+	Upload   func(ctx context.Context, target, path, key string) error
+	Download func(ctx context.Context, target, key, dst string) error
 
 	appMu  sync.Mutex // guards appSem
 	appSem map[string]chan struct{}
@@ -142,7 +148,9 @@ type Deployer struct {
 	volMu   sync.Mutex // guards the volume backup/restore running on each app
 	volBusy map[string]string
 
-	dk dockerRuntime // container backend state: cached list, test timings
+	dk      dockerRuntime // container backend state: cached list, test timings
+	jobOnce sync.Once     // scheduled tasks (jobs.go)
+	jobSt   *jobState
 
 	probe      portProbe // what the post-deploy port check looks at (portcheck.go)
 	watchTimes portWatch

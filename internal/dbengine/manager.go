@@ -35,6 +35,11 @@ type Manager struct {
 	Store    *store.Store
 	DataDir  string
 	Settings func() settings.Settings
+	// Upload copies a finished backup to the S3 destination called target under key
+	// ("db/<name>/<file>") and applies the destination's retention; Download brings one back.
+	// server.New sets both, so dbengine never imports the s3 package; nil means local only.
+	Upload   func(ctx context.Context, target, path, key string) error
+	Download func(ctx context.Context, target, key, dst string) error
 
 	// Docker yields the Engine API client; set by server.New. Only the host networks of
 	// hostfwd.go use it so far.
@@ -84,6 +89,11 @@ func (m *Manager) unitFile(name string) string {
 }
 
 func (m *Manager) record(kind, name, msg string) { m.Store.AddEvent(kind, name, msg) }
+
+// recordT is record with the topic and level that notification channels filter on.
+func (m *Manager) recordT(topic, level, kind, name, msg string) {
+	m.Store.AddEventT(topic, level, kind, name, msg)
+}
 
 // ---- engines available on this server ----
 
@@ -674,11 +684,12 @@ func (m *Manager) Backup(name, reason string) error {
 		if err := e.backup(ctx, m.runnerFor(inst), inst, bins, dst, lf); err != nil {
 			_ = os.Remove(dst)
 			fmt.Fprintf(lf, "FALHOU: %v\n", err)
-			m.record("backup", name, "Backup falhou ("+reason+")")
+			m.recordT(store.TopicBackupFail, "error", "backup", name, "Backup falhou ("+reason+")")
 			return
 		}
 		m.prune(name)
-		m.record("backup", name, "Backup concluído ("+reason+")")
+		m.recordT(store.TopicBackupOK, "info", "backup", name, "Backup concluído ("+reason+")")
+		m.uploadBackup(lf, name, file)
 	}()
 	return nil
 }
@@ -724,7 +735,7 @@ func (m *Manager) Restore(name, file string) error {
 		}
 		if rerr != nil {
 			fmt.Fprintf(lf, "FALHOU: %v\n", rerr)
-			m.record("backup", name, "Restauração falhou")
+			m.recordT(store.TopicBackupFail, "error", "backup", name, "Restauração falhou")
 			return
 		}
 		m.record("backup", name, "Restaurado de "+file)

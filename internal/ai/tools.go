@@ -15,17 +15,19 @@ import (
 // server and wait for the user, the rest are never offered to a model (secrets, login, self-update,
 // long waits). TestEveryCommandIsClassified fails when a new command is not listed.
 var (
-	free = set("status", "events", "apps list", "apps show", "apps logs", "apps releases", "dbs list", "dbs show", "templates list", "templates show", "cache status", "docker status", "docker registry-list")
+	free = set("status", "events", "apps list", "apps show", "apps logs", "apps releases", "apps jobs", "dbs list", "dbs show", "templates list", "templates show", "cache status", "docker status", "docker registry-list", "notify list", "backup-target list", "backup-target files")
 
 	confirm = set("apps create", "apps set", "apps deploy", "apps rollback", "apps start", "apps stop", "apps restart", "apps delete",
 		"apps env-set", "apps env-unset", "apps domain-add", "apps domain-remove", "apps maintenance", "apps limits",
 		"dbs create", "dbs start", "dbs stop", "dbs restart", "dbs backup", "dbs delete",
-		"templates install", "cache prune", "cache clear", "docker install", "docker registry-remove")
+		"apps job-add", "apps job-run", "apps job-remove", "templates install", "cache prune", "cache clear", "docker install", "docker registry-remove",
+		"notify test", "notify remove", "backup-target test", "backup-target remove", "backup-target use", "backup-target fetch")
 
 	// withheld: they print or take secrets (env values, passwords, tokens, raw requests), act on the
 	// program itself, or block for minutes.
 	withheld = set("apps exec", "guide", "skills install", "version", "update", "help", "apps wait", "apps env", "apps auth-add", "apps auth-remove",
-		"dbs regenerate", "docker registry-add", "login", "logout", "whoami", "tokens list", "tokens create", "tokens revoke", "raw")
+		"dbs regenerate", "docker registry-add", "login", "logout", "whoami", "tokens list", "tokens create", "tokens revoke", "raw",
+		"notify add", "apps hook", "backup-target add") // notify add carries addresses and tokens; apps hook prints a secret; backup-target add takes a secret key
 )
 
 func set(names ...string) map[string]bool {

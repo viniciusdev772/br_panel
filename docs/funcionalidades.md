@@ -76,6 +76,16 @@ Com o aplicativo do GitHub conectado, cada vez que você envia uma mudança ao r
 
 Repositórios privados também funcionam. O painel só recebe uma permissão de leitura, que expira em uma hora.
 
+## Avisos e publicação pelo CI
+
+Na tela **Integrações** você cria canais para receber um aviso quando um deploy termina ou falha, um backup não conclui, uma aplicação cai, fica sem memória ou sem saúde: Discord, Slack, Telegram, ntfy ou qualquer sistema que aceite um webhook. Cada canal pode escolher os assuntos e as aplicações que lhe interessam, tem botão de teste e pode ser desligado sem apagar. Os endereços e tokens ficam guardados cifrados e não aparecem de novo.
+
+Na aba **Configurações** de cada aplicação há a **URL de deploy**: um segredo que publica a aplicação quando recebe um `POST`, para usar no fim de um pipeline de CI (GitHub Actions, GitLab CI…). O segredo aparece uma única vez; dá para trocá-lo ou desativá-lo a qualquer momento.
+
+## Tarefas agendadas
+
+Na aba **Tarefas** de cada aplicação você agenda comandos que rodam sozinhos, no estilo cron: limpeza de arquivos, relatórios, migrações, envio de e-mails. A agenda tem cinco campos (`minuto hora dia mês dia-da-semana`; por exemplo `0 3 * * *` é todo dia às 3h, `*/15 * * * *` a cada 15 minutos) ou um atalho como `@daily`, sempre na hora do servidor. O comando roda na pasta do projeto, com as variáveis da aplicação (ou dentro do contêiner, nas apps Docker), tem um tempo limite (600 segundos por padrão; passado ele o processo é encerrado) e nunca roda duas vezes ao mesmo tempo. O histórico guarda as últimas execuções com o código de saída e o fim da saída; se uma execução falha, o painel avisa pelos canais de **Integrações**. Dá para rodar uma tarefa na hora, desligá-la sem apagar ou removê-la. Pela linha de comando: `brpanel apps jobs`, `job-add`, `job-run` e `job-remove`.
+
 ## Programas prontos
 
 Em Templates você instala programas conhecidos sem configurar nada:
@@ -169,6 +179,10 @@ Dá para ligar o ajuste automático: você define um mínimo, um máximo e quant
 ## Arquivos que não se perdem
 
 A cada publicação, o código do projeto é trocado por inteiro. Por isso existe a aba Armazenamento, para o que precisa ficar: fotos enviadas pelos usuários, arquivos de dados, configurações. Você escolhe a pasta, e ela passa a ser a mesma em todas as publicações. Há cópias de segurança manuais ou agendadas, com até sete guardadas por pasta.
+
+### Cópia dos backups num bucket S3
+
+Na tela **Integrações** você cadastra um destino S3 (AWS S3, MinIO, Backblaze B2, Cloudflare R2, Wasabi…) com o endereço, o bucket e as chaves de acesso, e confere com **Testar**. Depois, na aba de armazenamento de cada aplicação (e na aba Backups de cada banco), escolha esse destino em **Cópia no S3**: a cada backup, manual ou agendado, o arquivo também é enviado ao bucket, que guarda só os mais recentes de cada volume ou banco (14 por padrão, configurável). O backup local não muda: se o envio falhar, ele fica no servidor e você recebe um aviso. Para recuperar, **Ver backups no S3** lista o que está no bucket e **Baixar para o servidor** traz o arquivo de volta para a lista local, de onde ele é restaurado como qualquer outro. A cópia cobre as pastas de armazenamento criadas pelo painel (e os volumes nomeados de um compose, que o painel converte em pastas), mas não os volumes anônimos que algumas imagens declaram.
 
 ## Controle por linha de comando e por inteligência artificial
 

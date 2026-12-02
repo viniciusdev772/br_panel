@@ -116,6 +116,11 @@ brpanel events --limit 5
 
 - `dbs backup` roda em segundo plano; confirme em `events`. Os backups são listados e restaurados
   no painel web (a CLI não restaura).
+- Cópia dos backups num bucket S3 (AWS, MinIO, B2, R2): `brpanel backup-target use nuvem --db pg`
+  (o destino é criado antes com `backup-target add`, que lê a chave secreta pela entrada padrão;
+  nunca peça a chave na conversa). O backup local continua; se o envio falhar, o aviso aparece em
+  `events` e nas notificações. `backup-target files --db pg` lista o que está no bucket e
+  `backup-target fetch ARQUIVO --db pg` o traz de volta para a lista local, onde o painel web restaura.
 - `dbs start`, `dbs stop` e `dbs restart` ligam, desligam e reiniciam. **Parar um banco derruba
   os apps que dependem dele**; avise a pessoa antes.
 

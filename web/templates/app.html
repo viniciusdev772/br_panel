@@ -31,6 +31,19 @@
       {{if not .App.IsDocker}}{{template "action" dict "name" .App.Name "action" "deploy-clean" "csrf" .CSRF "icon" "cleaning_services" "label" "Refazer do zero" "disabled" .App.Deploying "confirm" "Apagar o código baixado, as dependências instaladas e o cache deste app e refazer tudo? Demora mais que um deploy normal e o site pode oscilar durante o build. Os arquivos do Armazenamento não são apagados."}}{{end}}
     </div>
   </div>
+  {{if and .NewToken .HookBase}}
+  <div class="notice" role="status">
+    <p><b>URL de deploy ativa.</b> Copie agora: o segredo não será mostrado de novo.</p>
+    <p class="muted">Recomendado (o segredo vai no cabeçalho, não no endereço):</p>
+    <pre class="codeblock">curl -fsS -X POST -H "Authorization: Bearer {{.NewToken}}" {{.HookBase}}/hooks/deploy</pre>
+    <p class="muted">Se a ferramenta não deixa mudar cabeçalhos, o segredo pode ir no caminho:</p>
+    <pre class="codeblock">curl -fsS -X POST {{.HookBase}}/hooks/deploy/{{.NewToken}}</pre>
+    <div class="actions">
+      {{template "btn" dict "kind" "filled" "icon" "content_copy" "copy" .NewToken "label" "Copiar o segredo"}}
+      {{template "btn" dict "kind" "tonal" "icon" "content_copy" "copy" (printf "curl -fsS -X POST -H \"Authorization: Bearer %s\" %s/hooks/deploy" .NewToken .HookBase) "label" "Copiar o comando"}}
+    </div>
+  </div>
+  {{end}}
 
   <div class="tabs"><md-tabs data-tabs aria-label="Seções da aplicação">
     <md-primary-tab data-tab="deploy" active>Deploy</md-primary-tab>
@@ -41,6 +54,7 @@
     <md-primary-tab data-tab="logs">Logs</md-primary-tab>
     {{if .App.IsDocker}}<md-primary-tab data-tab="versoes">Versões</md-primary-tab>
     <md-primary-tab data-tab="console">Console</md-primary-tab>{{end}}
+    <md-primary-tab data-tab="tarefas">Tarefas</md-primary-tab>
     <md-primary-tab data-tab="configuracoes">Configurações</md-primary-tab>
   </md-tabs></div>
 
@@ -175,6 +189,7 @@
         <span class="spacer"></span>
         {{template "action" dict "name" .App.Name "action" "volume-backup" "csrf" .CSRF "icon" "backup" "label" "Fazer backup agora" "raised" true "disabled" (ne .VolumeBusy "")}}
       </div>
+      {{template "s3target" dict "base" (printf "/apps/%s" .App.Name) "name" .App.Name "csrf" .CSRF "targets" .Targets "cur" .CurTarget "remote" .Remote "shown" .RemoteShown "err" .RemoteErr "anchor" "armazenamento"}}
       {{range .VolumeBackups}}
       <div class="backup-row">
         <div><strong>{{.Time.Format "02/01/2006 15:04:05"}}</strong> <span class="muted">· {{bytes .Size}} · {{.File}}</span></div>
@@ -333,11 +348,72 @@
     </div></div>
   </section>
   {{end}}
+  <section class="panel" id="tab-tarefas" data-panel="tarefas" hidden>
+    <h2 class="panel-title">Tarefas agendadas</h2>
+    <p class="muted">Comandos que rodam sozinhos num horário, no estilo cron: limpeza, relatórios, migrações. {{if .App.IsDocker}}Rodam dentro do contêiner do app (precisa de <code>/bin/sh</code> na imagem).{{else}}Rodam na pasta do projeto, com as variáveis do app, como o usuário dos apps.{{end}} Horário do servidor.</p>
+    <div class="card">
+      {{range .Jobs}}
+      <div class="backup-row">
+        <div>
+          <strong>{{.Name}}</strong> <code>{{.Schedule}}</code>
+          {{if .Running}}<span class="chip chip--deploying">rodando</span>{{else if not .Enabled}}<span class="chip chip--idle">desligada</span>{{else if .LastRun.IsZero}}<span class="muted">· nunca rodou</span>{{else if .LastOK}}<span class="chip chip--deployed">ok</span>{{else}}<span class="chip chip--failed">falhou</span>{{end}}
+          <div class="muted"><code>{{.Command}}</code></div>
+          <div class="muted">{{if not .LastRun.IsZero}}Última: {{.LastRun.Format "02/01/2006 15:04:05"}}{{end}}{{if not .Next.IsZero}} · Próxima: {{.Next.Format "02/01/2006 15:04"}}{{end}} · limite {{.Timeout}} s{{if .Service}} · serviço {{.Service}}{{end}}</div>
+        </div>
+        <div class="actions">
+          {{template "action" dict "name" $.App.Name "action" (printf "jobs/%d/run" .ID) "csrf" $.CSRF "icon" "play_arrow" "label" "Rodar agora" "disabled" .Running}}
+          {{template "action" dict "name" $.App.Name "action" (printf "jobs/%d/toggle" .ID) "csrf" $.CSRF "icon" "toggle_on" "label" (or (and .Enabled "Desligar") "Ligar")}}
+          {{template "action" dict "name" $.App.Name "action" (printf "jobs/%d/delete" .ID) "csrf" $.CSRF "icon" "delete" "label" "Remover" "danger" true "confirm" "Remover a tarefa e o histórico dela?"}}
+        </div>
+      </div>
+      {{if .Runs}}
+      <details class="advanced">
+        <summary>Histórico recente</summary>
+        {{range .Runs}}
+        <div class="card-body">
+          <strong>{{.Started.Format "02/01/2006 15:04:05"}}</strong>
+          <span class="muted">· {{if .Running}}rodando{{else if eq .Exit 0}}saída 0 (ok){{else if eq .Exit 124}}tempo esgotado{{else if lt .Exit 0}}não executou{{else}}saída {{.Exit}}{{end}}{{if not .Running}} · {{.Ended.Sub .Started}}{{end}}</span>
+          {{if .Output}}<pre class="log">{{.Output}}</pre>{{end}}
+        </div>
+        {{end}}
+      </details>
+      {{end}}
+      {{else}}
+      <div class="dbempty">Nenhuma tarefa ainda. Adicione abaixo, por exemplo <code>0 3 * * *</code> para todo dia às 3h.</div>
+      {{end}}
+    </div>
+    <details class="advanced">
+      <summary>Adicionar tarefa</summary>
+      <form method="post" action="/apps/{{.App.Name}}/jobs" class="card"><div class="card-body">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        {{template "field" dict "name" "name" "label" "Nome" "required" true "autocomplete" "off" "hint" "Letras minúsculas, números, - e _. Ex.: limpeza"}}
+        {{template "field" dict "name" "schedule" "label" "Quando (cron)" "required" true "autocomplete" "off" "hint" "Cinco campos: minuto hora dia mês dia-da-semana. Ex.: */15 * * * * (a cada 15 min), 0 3 * * * (3h), @daily"}}
+        {{template "area" dict "name" "command" "label" "Comando" "rows" 3 "hint" "Roda com sh -c. Até 2000 caracteres; para algo longo, coloque um script no projeto."}}
+        {{if and .App.IsDocker (eq .App.Docker.Source "compose")}}{{template "field" dict "name" "service" "label" "Serviço do compose" "autocomplete" "off" "hint" "Vazio usa o serviço principal."}}{{end}}
+        {{template "field" dict "name" "timeout" "label" "Tempo limite (segundos)" "type" "number" "autocomplete" "off" "hint" "Vazio = 600. Passado o limite, o processo é encerrado. Máximo 3600."}}
+        <div class="actions form-end">{{template "btn" dict "kind" "filled" "type" "submit" "icon" "add" "label" "Adicionar"}}</div>
+      </div></form>
+    </details>
+  </section>
 
   <section class="panel" id="tab-configuracoes" data-panel="configuracoes" hidden>
     <div class="card"><div class="card-body row-between">
       <div><strong>Configuração da aplicação</strong><p>Repositório, branch, comandos, porta, domínio e deploy automático.</p></div>
       {{template "btn" dict "kind" "outlined" "href" (printf "/apps/%s/edit" .App.Name) "icon" "edit" "label" "Editar"}}
+    </div></div>
+    <div class="card"><div class="card-body">
+      <div class="row-between">
+        <div><strong>URL de deploy (para CI)</strong><p>Um endereço secreto que publica esta aplicação quando recebe um <code>POST</code>. Use no fim do pipeline do GitHub Actions, GitLab CI etc. {{if .HookOn}}Está <b>ativa</b>.{{else}}Está desativada.{{end}}</p></div>
+        <div class="actions">
+          {{if .HookOn}}
+          <form method="post" action="/apps/{{.App.Name}}/hook" data-confirm="Gerar um novo segredo? O atual deixa de funcionar na hora."><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="regenerate">{{template "btn" dict "kind" "outlined" "type" "submit" "icon" "autorenew" "label" "Gerar novo segredo"}}</form>
+          <form method="post" action="/apps/{{.App.Name}}/hook" data-confirm="Desativar a URL de deploy? Quem a usa passa a receber 404."><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="off">{{template "btn" dict "kind" "outlined" "danger" true "type" "submit" "icon" "link_off" "label" "Desativar"}}</form>
+          {{else}}
+          <form method="post" action="/apps/{{.App.Name}}/hook"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="create">{{template "btn" dict "kind" "filled" "type" "submit" "icon" "link" "label" "Ativar"}}</form>
+          {{end}}
+        </div>
+      </div>
+      <p class="muted">O segredo só aparece uma vez, na hora de ativar ou trocar. Use <code>?clean=1</code> para refazer do zero. Para ser avisado do resultado, crie um canal em <a href="/integrations">Integrações</a>.</p>
     </div></div>
     <div class="card danger-zone"><div class="card-body row-between">
       <div><strong>Excluir aplicação</strong><p>Remove o serviço, o domínio no Nginx, os arquivos, os volumes e os backups. Não pode ser desfeito.</p></div>

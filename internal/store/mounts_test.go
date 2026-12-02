@@ -61,7 +61,7 @@ func TestMountsMigrationOnOldDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec(`DROP TABLE api_tokens; DROP TABLE mounts; ALTER TABLE apps DROP COLUMN volume_backup; ALTER TABLE apps DROP COLUMN web; ALTER TABLE apps DROP COLUMN root_dir; ALTER TABLE apps DROP COLUMN watch_paths; DROP TABLE releases; DROP TABLE registries; ALTER TABLE apps DROP COLUMN runtime; ALTER TABLE apps DROP COLUMN docker; ALTER TABLE apps DROP COLUMN port_off; ALTER TABLE apps DROP COLUMN active_n; ALTER TABLE apps DROP COLUMN active_release; ALTER TABLE databases DROP COLUMN runtime; ALTER TABLE databases DROP COLUMN image; ALTER TABLE events DROP COLUMN topic; ALTER TABLE events DROP COLUMN level; PRAGMA user_version = 6`); err != nil {
+	if _, err := s.db.Exec(`DROP TABLE backup_targets; ALTER TABLE apps DROP COLUMN backup_target; ALTER TABLE databases DROP COLUMN backup_target; DROP TABLE job_runs; DROP TABLE jobs; DROP TABLE notify_channels; ALTER TABLE apps DROP COLUMN deploy_token; DROP TABLE api_tokens; DROP TABLE mounts; ALTER TABLE apps DROP COLUMN volume_backup; ALTER TABLE apps DROP COLUMN web; ALTER TABLE apps DROP COLUMN root_dir; ALTER TABLE apps DROP COLUMN watch_paths; DROP TABLE releases; DROP TABLE registries; ALTER TABLE apps DROP COLUMN runtime; ALTER TABLE apps DROP COLUMN docker; ALTER TABLE apps DROP COLUMN port_off; ALTER TABLE apps DROP COLUMN active_n; ALTER TABLE apps DROP COLUMN active_release; ALTER TABLE databases DROP COLUMN runtime; ALTER TABLE databases DROP COLUMN image; ALTER TABLE events DROP COLUMN topic; ALTER TABLE events DROP COLUMN level; PRAGMA user_version = 6`); err != nil {
 		t.Fatal(err)
 	}
 	s.Close()

@@ -26,6 +26,7 @@ O BR Panel é um único binário Go (`cmd/brpanel`) que gerencia aplicações co
 | `internal/auth` | Sessões, CSRF, bloqueio por IP, `ClientIP`/`IsHTTPS` |
 | `internal/validate` | Validadores de entrada (nome, repositório, branch, domínio, env…) e os do Docker (`docker.go`: imagem, nome de contêiner e rede, capabilities, montagens, comando, origem de bind, sub-rede) |
 | `internal/execx` | Execução de comandos do host com log; `RunOpts` (diretório, ambiente explícito, stdin e saída capturada) |
+| `internal/cron` | Lê agendas cron de cinco campos (e @daily…) e calcula a próxima batida em horário de parede, com salto e volta do horário de verão tratados; só biblioteca padrão |
 | `internal/secretbox` | Sela segredos guardados no banco (senha de registro, canais de notificação, chaves S3) com AES-256-GCM; chave em `<data>/secret.key` (0600); só biblioteca padrão |
 | `internal/docker` | Cliente do Docker Engine: API REST sobre o socket unix (só `net/http`; versão negociada `min(daemon, 1.44)`, recusa abaixo de 1.41), contêineres, logs (demux e remontagem de linhas), stats e leitura direta do cgroup (v1 e v2), exec (mata o processo pelo PID host ao cancelar), eventos, imagens (pull com erro em banda), redes, volumes, uso de disco; CLI só para `buildx build` e `docker compose` (sanitizador de arquivos compose por lista de permitidos em `composesan.go`; ambiente em lista branca, segredos fora do argv, `DOCKER_CONFIG` descartável com um registro). Recebe valores simples e nunca importa `store`, `settings` nem `deploy` |
 | `internal/docker/dockertest` | Só para testes: daemon falso do Engine (API em memória num socket unix) e os auxiliares dos testes com daemon real (`RequireDaemon`, `RealImage`, `Cleanup`, `FreePort`) |
@@ -37,24 +38,24 @@ O BR Panel é um único binário Go (`cmd/brpanel`) que gerencia aplicações co
 graph LR
   cmd[cmd/brpanel] --> server
   cmd --> store
-  server --> cloudflare & nodeenv & dbengine & deploy & monitor & auth & settings & store & githubapp & nginx & detect & systemd & sysinfo & validate & volume & web
-  server -.-> docker & notify & s3 & cron & secretbox
-  deploy --> cloudflare & nodeenv & detect & nginx & githubapp & settings & store & systemd & validate & execx & dbengine & volume
-  deploy -.-> docker & cron
+  server --> cron & cloudflare & nodeenv & dbengine & deploy & monitor & auth & settings & store & githubapp & nginx & detect & systemd & sysinfo & validate & volume & web
+  server --> docker & notify & s3 & secretbox
+  deploy --> cron & cloudflare & nodeenv & detect & nginx & githubapp & settings & store & systemd & validate & execx & dbengine & volume
+  deploy --> docker
   dbengine --> settings & store & systemd & validate & execx & docker
   monitor --> store & sysinfo & systemd
-  monitor -.-> docker
+  monitor --> docker
   nginx --> settings & execx
   volume --> stdlib[Biblioteca padrão]
   store --> settings
-  store -.-> secretbox
+  store --> secretbox
   settings --> cloudflare & githubapp & validate
   systemd --> sysinfo
   detect --> validate
   docker --> execx & validate
 ```
 
-Setas tracejadas: dependências permitidas pelo [ADR 0008](adr/0008-docker-e-systemd.md) cujo pacote ainda não existe ou ainda não é importado (`secretbox` e `docker` já existem; `dbengine` já importa `docker` (redes de host dos bancos), os demais ainda não; `notify`, `s3` e `cron` chegam nos pacotes seguintes). `docker` nunca importa `store`, `settings` nem `deploy`; `notify` e `s3` só são usados por `server`, e `deploy`/`dbengine` recebem o envio ao S3 como função injetada.
+`docker` e `secretbox` são importados por `server`, `deploy`, `dbengine`, `monitor` (só `docker`) e `store` (só `secretbox`); `cron` por `server` e `deploy`. `docker` nunca importa `store`, `settings` nem `deploy`; `notify` e `s3` só são usados por `server`, e `deploy`/`dbengine` recebem o envio ao S3 como função injetada ([ADR 0008](adr/0008-docker-e-systemd.md)).
 
 Pacotes de `internal/` nunca importam `server`. A regra completa está em `.claude/rules/architecture.md`.
 
@@ -189,6 +190,16 @@ O checkout `<data>/apps/<app>/src` é reaproveitado (`git fetch --depth 1` + `re
 | `GET /github/app/new` | sessão | Página que envia o manifest do App ao GitHub (CSP relaxada só aqui) |
 | `GET /github/app/callback` | `state` de uso único | Retorno do GitHub: troca o `code` pelas credenciais do App e as salva |
 | `POST /webhooks/github` | HMAC do GitHub | Eventos `ping` e `push` |
+| `POST /hooks/deploy`, `POST /hooks/deploy/{token}` | segredo da app (SHA-256) | Dispara o deploy da app dona do segredo; 404 para qualquer segredo inválido; bloqueio de falhas próprio |
+| `GET /integrations`, `GET /api/notify` | sessão | Tela e JSON dos canais de notificação (sem endereço nem token) |
+| `POST /notify`, `POST /notify/{id}/{delete\|test\|toggle}` | sessão + CSRF | Cria, remove, testa e liga/desliga um canal |
+| `GET /api/backup-targets`, `GET /api/backup-targets/files?app=\|db=` | sessão | Destinos S3 dos backups (sem a chave secreta) e os backups de uma app/banco que estão no bucket |
+| `POST /backup-targets`, `POST /backup-targets/{id}/{delete\|test}` | sessão + CSRF | Cria, remove e testa um destino S3 |
+| `POST /apps/{name}/backup-target`, `POST /databases/{name}/backup-target` | sessão + CSRF | `target=NOME\|off`: manda os backups da app (volumes) ou do banco também para o destino |
+| `POST /apps/{name}/backup-fetch`, `POST /databases/{name}/backup-fetch` | sessão + CSRF | `file=`: baixa um backup do S3 para a lista local |
+| `POST /apps/{name}/hook` | sessão + CSRF | `action=create\|regenerate\|off`: gerencia a URL de deploy; o segredo é mostrado uma vez |
+| `GET /api/apps/{name}/jobs`, `GET /apps/{name}/jobs/{id}/runs` | sessão | Tarefas agendadas do app e as últimas execuções de uma delas (código e saída) |
+| `POST /apps/{name}/jobs`, `POST /apps/{name}/jobs/{id}/{run\|toggle\|delete}` | sessão + CSRF | Cria, roda agora, liga/desliga ou remove uma tarefa agendada |
 | `GET /static/*` | — | CSS/JS embutidos |
 
 ## Diretório de dados (`-data`, padrão `/var/lib/brpanel`)

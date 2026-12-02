@@ -248,6 +248,57 @@ CREATE TABLE registries (
 	password TEXT NOT NULL,
 	created  INTEGER NOT NULL
 );
+`, `
+ALTER TABLE apps ADD COLUMN deploy_token TEXT NOT NULL DEFAULT '';
+CREATE TABLE notify_channels (
+	id      INTEGER PRIMARY KEY AUTOINCREMENT,
+	name    TEXT NOT NULL UNIQUE,
+	kind    TEXT NOT NULL,
+	config  TEXT NOT NULL,
+	topics  TEXT NOT NULL DEFAULT '',
+	apps    TEXT NOT NULL DEFAULT '',
+	enabled INTEGER NOT NULL DEFAULT 1,
+	created INTEGER NOT NULL
+);
+`, `
+CREATE TABLE jobs (
+	id       INTEGER PRIMARY KEY AUTOINCREMENT,
+	app      TEXT NOT NULL,
+	name     TEXT NOT NULL,
+	schedule TEXT NOT NULL,
+	command  TEXT NOT NULL,
+	service  TEXT NOT NULL DEFAULT '',
+	enabled  INTEGER NOT NULL DEFAULT 1,
+	timeout  INTEGER NOT NULL DEFAULT 600,
+	last_run INTEGER NOT NULL DEFAULT 0,
+	last_ok  INTEGER NOT NULL DEFAULT 0,
+	UNIQUE (app, name)
+);
+CREATE TABLE job_runs (
+	id      INTEGER PRIMARY KEY AUTOINCREMENT,
+	job     INTEGER NOT NULL,
+	started INTEGER NOT NULL,
+	ended   INTEGER NOT NULL DEFAULT 0,
+	exit    INTEGER NOT NULL DEFAULT -1,
+	output  TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX job_runs_job ON job_runs (job, id DESC);
+`, `
+CREATE TABLE backup_targets (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	name       TEXT NOT NULL UNIQUE,
+	endpoint   TEXT NOT NULL,
+	region     TEXT NOT NULL DEFAULT 'us-east-1',
+	bucket     TEXT NOT NULL,
+	prefix     TEXT NOT NULL DEFAULT '',
+	access_key TEXT NOT NULL,
+	secret_key TEXT NOT NULL,
+	path_style INTEGER NOT NULL DEFAULT 1,
+	keep       INTEGER NOT NULL DEFAULT 14,
+	created    INTEGER NOT NULL
+);
+ALTER TABLE apps ADD COLUMN backup_target TEXT NOT NULL DEFAULT '';
+ALTER TABLE databases ADD COLUMN backup_target TEXT NOT NULL DEFAULT '';
 `}
 
 // Store is the panel's SQLite database: settings and apps.
@@ -444,6 +495,12 @@ func (s *Store) Delete(name string) error {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM releases WHERE app = ?`, name); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM job_runs WHERE job IN (SELECT id FROM jobs WHERE app = ?)`, name); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM jobs WHERE app = ?`, name); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM apps WHERE name = ?`, name); err != nil {

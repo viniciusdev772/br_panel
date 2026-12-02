@@ -141,7 +141,7 @@ func (s *Server) handleDBPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	spec, _ := dbengine.SpecOf(dbengine.Kind(d.Kind))
-	s.render(w, r, "database", page{
+	p := page{
 		Title: d.Name, DB: d, DBSpec: spec, DBVersion: s.dbm.Version(dbengine.Kind(d.Kind)),
 		Info: systemd.InfoUnit(systemd.DBUnitName(d.Name)), State: systemd.StateUnit(systemd.DBUnitName(d.Name)),
 		Fwd: s.dbm.ForwardState(d), Conns: s.dbm.Connections(d), Console: s.dbm.ConsoleCommand(d), Backups: s.dbm.Backups(d.Name), Busy: s.dbm.Busy(d.Name),
@@ -152,7 +152,9 @@ func (s *Server) handleDBPage(w http.ResponseWriter, r *http.Request) {
 			}
 			return v
 		}()}},
-	})
+	}
+	s.addTargetInfo(&p, r, "db", d.Name)
+	s.render(w, r, "database", p)
 }
 
 func (s *Server) handleDBLog(w http.ResponseWriter, r *http.Request) {
