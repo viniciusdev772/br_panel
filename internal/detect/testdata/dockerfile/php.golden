@@ -1,0 +1,15 @@
+# Gerado pelo BR Panel (origem automática). Não edite: o arquivo é refeito a cada deploy.
+# Para controlar o build, adicione um Dockerfile ao repositório e use a origem "Dockerfile".
+FROM php:8.2-cli
+RUN apt-get update && apt-get install -y --no-install-recommends git unzip && rm -rf /var/lib/apt/lists/*
+COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
+ENV COMPOSER_HOME=/tmp/composer COMPOSER_CACHE_DIR=/tmp/composer-cache
+RUN install -d -o www-data -g www-data /app
+WORKDIR /app
+USER www-data
+COPY --chown=www-data:www-data composer.json composer.lock* ./
+RUN --mount=type=cache,target=/tmp/composer-cache,uid=33,gid=33 composer install --no-dev --no-scripts --no-autoloader --prefer-dist --no-interaction
+COPY --chown=www-data:www-data . /app/
+RUN composer dump-autoload --optimize --no-dev
+EXPOSE 8000
+CMD ["sh","-c","exec php -S $HOST:$PORT -t public"]

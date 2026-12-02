@@ -184,3 +184,86 @@ RUN --mount=type=secret,id=NPM_TOKEN test -s /run/secrets/NPM_TOKEN && echo hell
 		t.Errorf("a porta do EXPOSE deveria ser detectada: %d", cur.Docker.ContainerPort)
 	}
 }
+
+// realAutoDeploy deploys a repository with the auto source on the real daemon and returns the
+// published host port. The base images must already be on the daemon: a pull would hit the
+// rate limit of Docker Hub.
+func realAutoDeploy(t *testing.T, files map[string]string, bases ...string) (port int, log string) {
+	t.Helper()
+	hasGit(t)
+	dk := dockertest.RequireDaemon(t)
+	for _, b := range bases {
+		if ok, err := dk.ImageExists(context.Background(), b); err != nil || !ok {
+			t.Skipf("imagem base %s ausente no daemon", b)
+		}
+	}
+	if err := exec.Command("docker", "buildx", "version").Run(); err != nil {
+		t.Skip("sem docker buildx")
+	}
+	data := t.TempDir()
+	st := openTestStore(t)
+	box, err := secretbox.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.UseKey(box)
+	set := settings.Default()
+	set.AppUser = ""
+	set.NginxDir, set.AcmeRoot, set.UnitDir = filepath.Join(data, "nginx"), filepath.Join(data, "acme"), filepath.Join(data, "units")
+	set.DockerDrainSeconds = "0"
+	set.DockerImagePrefix = "mirror.gcr.io/library/"
+	d := New(st, data, func() settings.Settings { return set }, func() *githubapp.Client { return nil })
+	_ = os.MkdirAll(filepath.Join(data, "logs"), 0o755)
+	d.dk.stable = 200 * time.Millisecond
+	d.gitProtocols = "file:https:ssh"
+	fakeBin(t, map[string]string{"nginx": "exit 0", "systemctl": "exit 0", "certbot": "exit 0"})
+
+	name := dockertest.Unique("wp11")
+	port = freePair(t)
+	a := store.App{Name: name, Repo: gitRepo(t, files, nil), Branch: "main", Replicas: 1, Port: port, Domain: name + ".example.com",
+		Runtime: store.RuntimeDocker, Docker: store.DockerSpec{Source: "auto", Stride: 1, HealthTimeout: 60}}
+	if err := st.Create(a); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = d.Remove(name)
+		_ = exec.Command("docker", "rmi", "-f", "brpanel/"+name+":r1").Run()
+	})
+	rig := &dockerRig{d: d, st: st}
+	log, err = rig.deploy(t, name)
+	if err != nil {
+		t.Fatalf("deploy: %v\n%s", err, log)
+	}
+	if got, _ := st.Get(name); got.Docker.ContainerPort == 0 {
+		t.Errorf("a porta do contêiner devia vir da detecção: %+v", got.Docker)
+	}
+	return port, log
+}
+
+func TestRealAutoStaticSite(t *testing.T) {
+	port, log := realAutoDeploy(t, map[string]string{"index.html": "<h1>oi-wp11-estatico</h1>"}, "mirror.gcr.io/library/nginx:1.27-alpine")
+	if body := httpBody(t, port); !strings.Contains(body, "oi-wp11-estatico") {
+		t.Errorf("a porta %d não serve o site: %.200s\n%s", port, body, log)
+	}
+}
+
+func TestRealAutoGoHello(t *testing.T) {
+	port, log := realAutoDeploy(t, map[string]string{
+		"go.mod": "module example.com/oi\n\ngo 1.22\n",
+		"main.go": `package main
+
+import (
+	"fmt"
+	"net/http"
+	"os"
+)
+
+func main() {
+	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "oi-wp11-go") })
+	_ = http.ListenAndServe(os.Getenv("HOST")+":"+os.Getenv("PORT"), nil)
+}
+`}, "mirror.gcr.io/library/golang:1.22-alpine", "mirror.gcr.io/library/alpine:3.20")
+	if body := httpBody(t, port); !strings.Contains(body, "oi-wp11-go") {
+		t.Errorf("a porta %d não serve o programa: %.200s\n%s", port, body, log)
+	}
+}

@@ -77,6 +77,16 @@ ao build como segredo do BuildKit, fora da imagem; a variável precisa existir e
 `latest`). Os builds rodam um por vez. Exemplo:
 `brpanel apps create --runtime docker --dockerfile Dockerfile --repo https://github.com/exemplo/api --name api --domain api.example.com --container-port 3000 --build-arg NODE_ENV=production --env NPM_TOKEN=valor --build-secret NPM_TOKEN --wait`.
 
+**Sem Dockerfile no repositório** (no lugar de `--image` e `--dockerfile`, com `--runtime docker`):
+`--source auto` (exige `--repo`). O painel reconhece o tipo do projeto (Node.js com npm/pnpm/yarn/bun,
+Go, Python, Rust, Ruby, PHP ou site estático), gera o Dockerfile (usuário sem privilégios, cache de
+dependências, o app lê `$PORT`) e constrói a imagem. `--build COMANDO` (só Node.js), `--start COMANDO`
+(roda dentro do contêiner), `--root PASTA` (monorepo: o build usa o repositório inteiro e roda nessa
+pasta), `--container-port PORTA` e `--platform linux/amd64` continuam valendo; vazios, o painel deriva
+tudo dos arquivos do projeto a cada deploy. Se o repositório já tem um Dockerfile, prefira
+`--dockerfile`. Exemplo:
+`brpanel apps create --runtime docker --source auto --repo https://github.com/exemplo/site --name site --domain site.example.com --wait`.
+
 ## Variáveis de ambiente
 
 | Comando | Para quê | Opções | Exemplo |

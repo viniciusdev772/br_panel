@@ -132,6 +132,15 @@ Em **Docker: Dockerfile** o painel baixa o repositório, constrói a imagem do s
 - **Um build por vez** (ajuste em Docker > Configuração), com conferência de espaço em disco e aviso de pouca memória; "sem memória" e o limite de downloads do Docker Hub viram mensagens claras. Um registro privado cadastrado serve também para as imagens base.
 - **Gráficos**: CPU e memória dos contêineres aparecem como os dos apps nativos, somando as instâncias.
 
+### Detecção automática gera o Dockerfile
+
+Em **Docker: automático** o repositório não precisa ter Dockerfile: o painel reconhece o tipo do projeto, escreve o Dockerfile e constrói a imagem, com a mesma troca sem parada dos outros apps Docker. A tela mostra no log o tipo detectado e a porta no contêiner (se você deixar em branco, ela vem do tipo: 3000 para Node e Ruby, 8000 para Python e PHP, 8080 para Go, Rust e sites estáticos). O app continua lendo `$PORT` e `$HOST`. Se o projeto precisar de algo que a detecção não sabe, mude para a origem **Dockerfile** e escreva o seu.
+
+- **Node.js** (npm, pnpm, yarn, bun): o painel copia só `package.json` e o lockfile antes do código, para o cache das dependências sobreviver a mudanças no código. A versão vem de `.nvmrc`/`.node-version` ou `engines.node` (padrão 22). Em monorepo, a instalação roda na raiz do workspace. Projetos Vite ou Create React App viram um site estático.
+- **Go**, **Rust** (com workspace Cargo), **Python** (venv; instala gunicorn ou uvicorn se faltar), **Ruby** (Rails compila os assets), **PHP** (servidor embutido, Composer) e **site estático** (Nginx sem privilégios).
+- **Comandos opcionais**: "Comando para iniciar" (roda dentro do contêiner) e, só para Node.js, "Comando de build". `Procfile` e `brpanel.json` também valem. Em branco, tudo vem dos arquivos do projeto a cada deploy.
+- **Um `.dockerignore` padrão** (sem `.git`, `.env`, `node_modules`...) é usado quando o repositório não tem o seu.
+
 ## Gráficos de uso
 
 O painel mede o processador e a memória de cada projeto a cada 15 segundos e guarda 24 horas. A página do projeto mostra os gráficos de 1, 6 e 24 horas. Você vê rápido qual projeto está pesado e em que horário.

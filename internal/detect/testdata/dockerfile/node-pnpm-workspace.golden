@@ -1,0 +1,13 @@
+# Gerado pelo BR Panel (origem automática). Não edite: o arquivo é refeito a cada deploy.
+# Para controlar o build, adicione um Dockerfile ao repositório e use a origem "Dockerfile".
+FROM node:22-slim AS build
+RUN corepack enable
+ENV npm_config_store_dir=/home/node/.pnpm-store NEXT_TELEMETRY_DISABLED=1
+RUN install -d -o node -g node /app/apps/web
+WORKDIR /app/apps/web
+USER node
+COPY --chown=node:node . /app/
+RUN --mount=type=cache,target=/home/node/.pnpm-store,uid=1000,gid=1000 cd ../.. && pnpm install --frozen-lockfile && pnpm --filter '@acme/web...' run build
+ENV NODE_ENV=production
+EXPOSE 3000
+CMD ["sh","-c","exec env NODE_ENV=production pnpm start"]

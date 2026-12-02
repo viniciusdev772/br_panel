@@ -157,6 +157,9 @@ func (b dockerBackend) buildInputs(rc *runCtx) (ctxDir, dockerfile string, err e
 		}
 		return ctxDir, dockerfile, nil
 	}
+	if sp.Source == "auto" {
+		return b.autoInputs(rc)
+	}
 	file, rel := orDefault(sp.Dockerfile, "Dockerfile"), orDefault(sp.Context, ".")
 	if err := validate.RelPath("Dockerfile", file); err != nil {
 		return "", "", err

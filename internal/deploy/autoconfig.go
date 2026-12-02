@@ -114,9 +114,15 @@ func (d *Deployer) PortConflict(a store.App) string {
 // autoConfigure fills in missing commands by inspecting the checkout. An empty start
 // command means "detect"; the result is saved so it shows up (and can be edited) in the UI.
 func (d *Deployer) autoConfigure(ctx context.Context, a store.App, src string, log io.Writer) (store.App, error) {
-	if a.StartCmd != "" || a.IsDocker() {
-		// A container carries its own tools and command; detection that fills in a start command
-		// and a port belongs to the auto source, which comes with the Dockerfile packages.
+	if a.IsDocker() {
+		// A container carries its own tools and command: only the auto source detects anything,
+		// and it needs no program of this server (the image brings them).
+		if a.Docker.Source == "auto" {
+			return d.autoConfigureDocker(a, src, log)
+		}
+		return a, nil
+	}
+	if a.StartCmd != "" {
 		return a, nil
 	}
 	det := detect.DetectApp(src, a.RootDir)
@@ -229,6 +235,9 @@ type RepoDetection struct {
 	// Snapshot is a text picture of the project folder (file tree and key files) for the AI assisted
 	// detection; empty unless DetectRepoSnapshot asked for it.
 	Snapshot string
+	// Dockerfile and Compose are the files of the project folder that make Docker the natural
+	// runtime ("" when absent): the form suggests runtime=docker with source dockerfile or compose.
+	Dockerfile, Compose string
 }
 
 // DetectRepo makes a shallow, temporary clone of repo@branch and reports what detect finds in
@@ -284,6 +293,7 @@ func (d *Deployer) detectRepo(ctx context.Context, repo, branch, root string, sn
 	if res.Det = detect.DetectApp(src, root); res.Det != nil {
 		res.Missing = detect.MissingRequirements(res.Det, exec.LookPath)
 	}
+	res.Dockerfile, res.Compose = dockerFiles(filepath.Join(src, filepath.FromSlash(root)))
 	if snapshot {
 		res.Snapshot = detect.Snapshot(filepath.Join(src, filepath.FromSlash(root)))
 	}
@@ -292,4 +302,22 @@ func (d *Deployer) detectRepo(ctx context.Context, repo, branch, root string, sn
 func lastLine(s string) string {
 	lines := strings.Split(strings.TrimSpace(s), "\n")
 	return lines[len(lines)-1]
+}
+
+// dockerFiles reports the Dockerfile and the Compose file at the top of dir. Symbolic links do not
+// count: the checkout is not trusted.
+func dockerFiles(dir string) (dockerfile, compose string) {
+	regular := func(name string) bool {
+		fi, err := os.Lstat(filepath.Join(dir, name))
+		return err == nil && fi.Mode().IsRegular()
+	}
+	if regular("Dockerfile") {
+		dockerfile = "Dockerfile"
+	}
+	for _, n := range []string{"compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"} {
+		if regular(n) {
+			return dockerfile, n
+		}
+	}
+	return dockerfile, ""
 }

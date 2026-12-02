@@ -232,3 +232,27 @@ func TestAppFromFormDockerfileRejects(t *testing.T) {
 		}
 	}
 }
+
+func TestAppFromFormAutoSourceKeepsTheProjectFields(t *testing.T) {
+	a, err := parse(t, dockerfileForm(url.Values{"docker_source": {"auto"}, "root_dir": {"apps/web"}, "start_cmd": {"node dist/s.js"},
+		"build_cmd": {"pnpm i && pnpm build"}, "dockerfile": {"x/Dockerfile"}, "build_args": {"A=1"}, "docker_platform": {"linux/amd64"}}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := a.Docker
+	if d.Source != "auto" || !d.NeedsRepo() || a.RootDir != "apps/web" || a.StartCmd != "node dist/s.js" || a.BuildCmd == "" ||
+		d.Dockerfile != "" || d.BuildArgs != "" || d.Platform != "linux/amd64" {
+		t.Errorf("app = %+v", a)
+	}
+	// Without a repository it makes no sense, and the other sources still clear the native fields.
+	if _, err := parse(t, dockerfileForm(url.Values{"docker_source": {"auto"}, "repo": {""}}), nil); err == nil {
+		t.Error("auto exige repositório")
+	}
+	b, err := parse(t, dockerfileForm(url.Values{"root_dir": {"apps/web"}, "start_cmd": {"x"}}), nil)
+	if err != nil || b.RootDir != "" || b.StartCmd != "" {
+		t.Errorf("dockerfile limpa os campos nativos: %v %+v", err, b)
+	}
+	if _, err := parse(t, dockerfileForm(url.Values{"docker_source": {"auto"}, "docker_platform": {"x;rm"}}), nil); err == nil {
+		t.Error("plataforma inválida")
+	}
+}

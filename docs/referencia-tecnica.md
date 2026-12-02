@@ -483,6 +483,28 @@ Configuração. Aqui o painel **não** cria nenhum app ou banco em contêiner ai
   autoridades de certificado dele (em ambientes com proxy/espelho próprios o build falha por TLS). O padrão continua o driver
   `docker` com fila e pré-checagens (o ambiente do build é uma lista fixa: variáveis `BUILDX_*` do servidor não são repassadas).
 
+### Apps em contêiner: origem automática (`source = auto`)
+
+`detect.PlanDockerfile(dir, rootDir, DockerfileOptions{BaseImagePrefix, Port, Build, Start})` relê o checkout (não usa só as strings de `Detection`) e devolve o Dockerfile, o tipo, a porta e notas. Ordem de reconhecimento: `package.json`, `go.mod`, `Cargo.toml`, `requirements.txt`/`pyproject.toml`/`Pipfile`, `Gemfile`, `composer.json`, `index.html`. `Procfile` e `brpanel.json` valem como na detecção nativa; `Start`/`Build` do app vencem.
+
+| Tipo | Base (com o prefixo) | Execução | Observações |
+|---|---|---|---|
+| Node.js | `node:<major>-slim` (`.nvmrc`, `.node-version`, `engines.node`; padrão 22) | usuário `node`; `RUN --mount=type=cache` do npm/pnpm/yarn/bun; `package.json`+lockfile antes do código | workspace: `COPY . /app/` e o build de `detect.workspaceBuild` na raiz; pnpm e Yarn 2+ por `corepack enable`; bun por `npm i -g bun` |
+| SPA (Vite, react-scripts, sem dependência de servidor) | estágio `node` + `nginx:1.27-alpine` | Nginx sem privilégios, `try_files … /index.html`, porta 8080 | |
+| Go | `golang:<go.mod>-alpine` → `alpine:3.20` | usuário `app` (10001), `CGO_ENABLED=0`, caches de módulos e de build | alvo `.` ou o único `cmd/<x>`; sem camada de dependências com `replace` local ou `go.work` |
+| Rust | `rust:1-slim-bookworm` → `debian:bookworm-slim` | usuário `app`; `CARGO_TARGET_DIR=/target` num cache mount, `-p <pacote>` em workspace, `--locked` com `Cargo.lock` | falha com mensagem se não houver `[package]` |
+| Python | `python:<3.x>-slim` (`.python-version`, `runtime.txt`; padrão 3.12) | venv em `/opt/venv`, usuário `app`, cache do pip | início como na detecção nativa sem o `.venv/bin/` |
+| Ruby | `ruby:<x.y>-slim` (`.ruby-version`, `Gemfile`) | usuário `app`, gems em `/app/vendor/bundle` | Rails: `assets:precompile` com `SECRET_KEY_BASE_DUMMY` |
+| PHP | `php:<x.y>-cli` (`composer.json`) | usuário `www-data`, `composer install` antes do código | sem extensões extras: use um Dockerfile próprio |
+| Estático | `nginx:1.27-alpine` | `nginx.conf` próprio, usuário `nginx`, porta 8080 | `index.html` na raiz ou em `public/` |
+
+- **Comando de início**: `CMD ["sh","-c","exec <início>"]` (atribuições `VAR=x` viram `exec env VAR=x …`), para `$PORT`/`$HOST` expandirem e o app ser o PID 1. Nunca em imagens distroless.
+- **O que chega a uma linha `RUN`**: comandos fixos, o nome do pacote só se casar com `pkgNameRe` (entre aspas simples), o alvo do Go e o binário do Rust (`shellQuote`/regex) e os comandos informados pelo admin ou pelo repositório (`Start`/`Build`), recusados se tiverem quebra de linha ou NUL. `rootDir` passa por `safeRel`.
+- **Contexto**: a pasta do projeto; com `RootDir`, a raiz do repositório e `WORKDIR /app/<RootDir>`. O Dockerfile vai para `<contexto>/Dockerfile.brpanel` (recriado a cada deploy, um atalho no lugar é removido, nunca seguido) e, sem `.dockerignore` no repositório, `Dockerfile.brpanel.dockerignore` com `detect.DefaultDockerignore`. Antes de gerar, `checkAutoFiles` recusa atalhos nos arquivos que a detecção lê.
+- **`autoConfigure`** (docker, `source = auto`): grava só o tipo (`Kind`) e a porta do contêiner quando está vazia; os comandos não são salvos (viraria uma substituição permanente).
+- **Detecção do formulário** (`POST /apps/detect`): devolve `docker` (`runtime`, `source` = `dockerfile` ou `compose`, `file`, `message`) quando a pasta tem `Dockerfile` ou `compose.y(a)ml`/`docker-compose.y(a)ml` (arquivos comuns, não atalhos), e repete a frase em `notes`.
+- **Testes**: goldens em `internal/detect/testdata/dockerfile/*.golden` (`go test ./internal/detect -update` reescreve); `deploy/docker_auto_test.go` (daemon falso); no daemon real `TestRealAutoStaticSite` e `TestRealAutoGoHello` (só se as imagens base já estiverem no servidor).
+
 ### Versões, rollback e console (apps em contêiner)
 
 - **Rollback** (`POST /apps/{name}/rollback`, campo `seq`): `Deployer.Rollback` passa por `start()` com `startOpts{rollbackTo}`, então usa o mesmo `BeginDeploy` (recusado durante um deploy), log, limite de tempo e eventos. `deploy()` chama `rollback()` como primeira instrução: sem `git`, sem build, sem pull. A versão alvo precisa estar `retired` e com a imagem presente (`CheckRollback`); vira uma **nova** release (seq seguinte) que reaproveita a tag `brpanel/<app>:rN` do alvo e o retrato (`snapshot`) dela, ativada pelo mesmo `activate` do deploy (bluegreen, porta ociosa, gate de saúde, troca do Nginx). A linha do app não muda. Falha no gate = a versão atual continua e a tentativa fica `failed`. A retenção conta referências à tag, então a imagem compartilhada não some.

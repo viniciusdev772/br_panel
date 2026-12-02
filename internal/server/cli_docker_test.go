@@ -73,3 +73,31 @@ func TestCLIDockerAppCreateAndSet(t *testing.T) {
 		t.Error("nenhum segredo no JSON")
 	}
 }
+
+func TestCLIAutoSourceFlagValidation(t *testing.T) {
+	s, h := newTestServer(t)
+	setup(t, s, h, nil)
+	run := func(args ...string) string {
+		t.Helper()
+		code, out, errs := runCLI(t, s, "", args...)
+		if code != 2 {
+			t.Fatalf("%v: código %d (queria 2)\n%s%s", args, code, out, errs)
+		}
+		return errs
+	}
+	repo := "https://github.com/o/r"
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"apps", "create", "--source", "auto", "--repo", repo, "--name", "x"}, "--runtime docker"},
+		{[]string{"apps", "create", "--runtime", "docker", "--source", "dockerfile", "--repo", repo, "--name", "x"}, "--source aceita auto"},
+		{[]string{"apps", "create", "--runtime", "docker", "--source", "auto", "--image", "nginx", "--name", "x"}, "não combina"},
+		{[]string{"apps", "create", "--runtime", "docker", "--source", "auto", "--dockerfile", "Dockerfile", "--repo", repo, "--name", "x"}, "não combina"},
+		{[]string{"apps", "create", "--runtime", "docker", "--name", "x"}, "--source auto"},
+	} {
+		if errs := run(c.args...); !strings.Contains(errs, c.want) {
+			t.Errorf("%v: %s", c.args, errs)
+		}
+	}
+}

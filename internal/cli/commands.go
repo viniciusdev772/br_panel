@@ -335,6 +335,8 @@ func dockerForm(x *call, v url.Values) {
 		v.Set("build_secrets", strings.Join(x.list("build-secret"), ","))
 	}
 	switch { // the source follows the flag that names it
+	case x.set("source"):
+		v.Set("docker_source", x.s("source"))
 	case x.set("dockerfile"):
 		v.Set("docker_source", "dockerfile")
 	case x.set("image"):
@@ -350,12 +352,16 @@ func cmdAppsCreate(x *call) error {
 	switch {
 	case x.s("runtime") != "" && x.s("runtime") != "docker" && x.s("runtime") != "systemd":
 		return usageErr(x.cmd, fmt.Sprintf("--runtime aceita systemd ou docker, recebi %q", x.s("runtime")))
-	case docker && !x.set("image") && !x.set("dockerfile"):
-		return usageErr(x.cmd, "com --runtime docker faltou --image (uma imagem pronta, ex.: nginx:1.27) ou --dockerfile (construir do repositório, ex.: Dockerfile)")
+	case x.set("source") && x.s("source") != "auto":
+		return usageErr(x.cmd, fmt.Sprintf("--source aceita auto, recebi %q (para uma imagem pronta use --image, para um Dockerfile do repositório use --dockerfile)", x.s("source")))
+	case docker && !x.set("image") && !x.set("dockerfile") && !x.set("source"):
+		return usageErr(x.cmd, "com --runtime docker faltou --image (uma imagem pronta, ex.: nginx:1.27), --dockerfile (construir do repositório, ex.: Dockerfile) ou --source auto (gerar o Dockerfile pelo tipo do projeto)")
+	case docker && (x.set("image") || x.set("dockerfile")) && x.set("source"):
+		return usageErr(x.cmd, "--source auto não combina com --image nem --dockerfile: escolha um só")
 	case docker && x.set("image") && x.set("dockerfile"):
 		return usageErr(x.cmd, "use --image (imagem pronta) ou --dockerfile (construir do repositório), não os dois")
-	case !docker && (x.set("image") || x.set("dockerfile")):
-		return usageErr(x.cmd, "--image e --dockerfile só valem com --runtime docker")
+	case !docker && (x.set("image") || x.set("dockerfile") || x.set("source")):
+		return usageErr(x.cmd, "--image, --dockerfile e --source só valem com --runtime docker")
 	case !docker && !x.set("repo"):
 		return usageErr(x.cmd, "faltou --repo (o repositório Git da aplicação)")
 	}

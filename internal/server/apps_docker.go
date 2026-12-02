@@ -15,7 +15,7 @@ import (
 
 // dockerSourcesNow are the sources a docker app can use in this version of the panel; the other
 // ones named in validate.DockerSources arrive with the packages that implement them.
-var dockerSourcesNow = []string{"image", "dockerfile"}
+var dockerSourcesNow = []string{"image", "dockerfile", "auto"}
 
 // runtimeOf reads the runtime of a new app from the form: "" and "systemd" are the native one.
 func runtimeOf(r *http.Request) (string, error) {
@@ -65,7 +65,7 @@ func applyDockerForm(r *formReader, a *store.App, old *store.App) error {
 		return err
 	}
 	if !contains(dockerSourcesNow, spec.Source) {
-		return fmt.Errorf("a origem %q de apps Docker ainda não está disponível nesta versão: use image ou dockerfile", spec.Source)
+		return fmt.Errorf("a origem %q de apps Docker ainda não está disponível nesta versão: use image, dockerfile ou auto", spec.Source)
 	}
 	spec.Dockerfile = text("dockerfile", spec.Dockerfile)
 	spec.Context = text("docker_context", spec.Context)
@@ -120,6 +120,14 @@ func applyDockerForm(r *formReader, a *store.App, old *store.App) error {
 			return err
 		}
 	}
+	if spec.Source == "auto" {
+		// The generated Dockerfile has no ARG, secret mounts or stages to pick: only the platform
+		// and the pull policy apply.
+		spec.Dockerfile, spec.Context, spec.Target, spec.DockerfileInline, spec.BuildArgs, spec.BuildSecrets = "", "", "", "", "", nil
+		if err := validate.BuildPlatform(spec.Platform); err != nil {
+			return err
+		}
+	}
 	if spec.Source == "dockerfile" {
 		if err := validateBuildFields(&spec, a.Env, text("build_secrets", strings.Join(spec.BuildSecrets, ","))); err != nil {
 			return err
@@ -160,8 +168,12 @@ func applyDockerForm(r *formReader, a *store.App, old *store.App) error {
 	grown.Docker = spec
 	spec.Stride = max(spec.Stride, grown.ColorSlots())
 	a.Docker = spec
-	// Native-only fields mean nothing to a container.
-	a.BuildCmd, a.StartCmd, a.RootDir, a.WatchPaths = "", "", "", ""
+	// Native-only fields mean nothing to a container, except for the auto source: there the build
+	// and start commands (empty = derived from the project), the monorepo folder and the watched
+	// paths shape the generated Dockerfile.
+	if spec.Source != "auto" {
+		a.BuildCmd, a.StartCmd, a.RootDir, a.WatchPaths = "", "", "", ""
+	}
 	return nil
 }
 

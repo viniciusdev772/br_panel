@@ -54,6 +54,8 @@
         {{if eq .App.Docker.Source "dockerfile"}}
         <dt>Origem</dt><dd>{{if .App.Docker.DockerfileInline}}Dockerfile colado no painel{{else}}Dockerfile <code>{{or .App.Docker.Dockerfile "Dockerfile"}}</code> de {{.App.Repo}} <span class="muted">({{.App.Branch}})</span>{{end}}</dd>
         {{if .App.Docker.BuildSecrets}}<dt>Segredos de build</dt><dd>{{join .App.Docker.BuildSecrets ", "}}</dd>{{end}}
+        {{else if eq .App.Docker.Source "auto"}}
+        <dt>Origem</dt><dd>Dockerfile gerado pelo painel{{if .App.Kind}} <span class="muted">({{.App.Kind}})</span>{{end}} a partir de {{.App.Repo}} <span class="muted">({{.App.Branch}})</span></dd>
         {{else}}
         <dt>Imagem</dt><dd><code>{{.App.Docker.Image}}</code>{{if .App.Docker.Registry}} <span class="muted">(registro {{.App.Docker.Registry}})</span>{{end}}</dd>
         {{end}}

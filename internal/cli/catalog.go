@@ -93,6 +93,7 @@ var appFlags = []Flag{
 	{"build-secret", "NOME", "Docker: nome de uma variável de ambiente da app entregue ao build como segredo do BuildKit (RUN --mount=type=secret,id=NOME); repita; a lista informada substitui a anterior"},
 	{"platform", "linux/amd64", "Docker: plataforma do build (padrão a do servidor)"},
 	{"pull", "", "Docker: busca de novo as imagens base a cada build (sempre vale para latest ou sem versão); --no-pull desliga"},
+	{"source", "auto", "Docker: auto gera o Dockerfile pelo tipo do projeto (Node.js, Go, Python, Rust, Ruby, PHP ou site estático) quando o repositório não tem um; use no lugar de --image e --dockerfile; --build, --start e --root se aplicam"},
 }
 
 func with(base []Flag, extra ...Flag) []Flag { return append(append([]Flag{}, extra...), base...) }

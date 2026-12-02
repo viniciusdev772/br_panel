@@ -9,7 +9,7 @@ O BR Panel é um único binário Go (`cmd/brpanel`) que gerencia aplicações co
 | `cmd/brpanel` | Flags (`-addr`, `-data`), diretórios, abertura do banco, ciclo de vida |
 | `internal/server` | Camada HTTP: rotas, templates, setup inicial, login, apps, monitoramento, webhook |
 | `internal/deploy` | Pipeline de deploy: git → detecção → build → unit → Nginx/SSL; layout em disco; escolha de porta |
-| `internal/detect` | Detecta Node, Go, Rust, Python, Ruby, PHP e estáticos; lê `Procfile` e `brpanel.json`; `Classify` (monorepo declarado ou projeto na raiz com subprojetos) e `EnvVars` (variáveis lidas pelo código e pelo `.env.example`) |
+| `internal/detect` | Detecta Node, Go, Rust, Python, Ruby, PHP e estáticos; lê `Procfile` e `brpanel.json`; `PlanDockerfile` gera o Dockerfile da origem Docker automática; `Classify` (monorepo declarado ou projeto na raiz com subprojetos) e `EnvVars` (variáveis lidas pelo código e pelo `.env.example`) |
 | `internal/dbengine` | Bancos de dados: motores (Postgres, MySQL/MariaDB, MongoDB, Redis), provisionamento, backups, dados, referências `${{db.VAR}}` |
 | `internal/volume` | Volumes das aplicações: `tar.gz` (criar e extrair, com opção de manter uid/gid numéricos para apps Docker) e arquivos de backup, sem programa externo |
 | `internal/nginx` | Vhosts reverse-proxy, `nginx -t` com rollback, certbot (webroot) |
@@ -180,7 +180,7 @@ O checkout `<data>/apps/<app>/src` é reaproveitado (`git fetch --depth 1` + `re
 | `GET /docker`, `GET /api/docker`, `GET /docker/install/log` | sessão | Tela do Docker (Visão geral, Registros, Configuração), JSON `cli.DockerInfo` (sem senhas) e log da instalação |
 | `POST /docker/install`, `POST /docker/settings`, `POST /docker/daemon` | sessão+CSRF | Instalar/usar o Docker existente (em segundo plano), salvar os `docker_*`, e `action=preview\|apply\|restart` do `daemon.json` |
 | `POST /docker/registries`, `POST /docker/registries/{id}/delete` | sessão+CSRF | Login de registro de imagens (senha selada; recusa apagar um em uso) |
-| `POST /apps/detect` | sessão + CSRF | Clona e analisa o repositório; aceita `root_dir` e devolve também as `apps` do monorepo |
+| `POST /apps/detect` | sessão + CSRF | Clona e analisa o repositório; aceita `root_dir` e devolve também as `apps` do monorepo e, se há Dockerfile/Compose, a sugestão `docker` |
 | `GET /api/cache` | sessão | JSON do cache de builds (total e por ferramenta) |
 | `POST /cache/prune`, `POST /cache/clear` | sessão + CSRF | Limpa os itens sem uso há N dias (`days`, padrão 30) ou esvazia o cache; recusam com deploy em andamento |
 | `GET /github` | sessão | Criação guiada do GitHub App e guia manual |

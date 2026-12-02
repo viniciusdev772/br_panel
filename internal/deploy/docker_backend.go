@@ -136,15 +136,15 @@ func removeContainers(dk *docker.Client, stopSeconds int, ids ...string) {
 func (b dockerBackend) build(ctx context.Context, rc *runCtx) (artifact, error) {
 	d, a, log := b.d, rc.app, rc.log
 	sp := a.Docker
-	if sp.Source != "image" && sp.Source != "dockerfile" {
-		return artifact{}, fmt.Errorf("a origem %q de apps Docker ainda não está disponível nesta versão; use uma imagem pronta ou um Dockerfile", sp.Source)
+	if sp.Source != "image" && sp.Source != "dockerfile" && sp.Source != "auto" {
+		return artifact{}, fmt.Errorf("a origem %q de apps Docker ainda não está disponível nesta versão; use uma imagem pronta, um Dockerfile ou a origem automática", sp.Source)
 	}
 	dk, err := d.client(ctx)
 	if err != nil {
 		return artifact{}, err
 	}
 	repo, tag := releaseImage(a.Name, rc.release.Seq)
-	if sp.Source == "dockerfile" {
+	if sp.Source == "dockerfile" || sp.Source == "auto" {
 		if err := b.buildDockerfile(ctx, dk, rc, repo+":"+tag); err != nil {
 			return artifact{}, err
 		}
