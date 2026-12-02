@@ -456,12 +456,13 @@ func TestDockerCLI(t *testing.T) {
 	}
 }
 
-func TestDockerPageListsPortsExposedToTheWorld(t *testing.T) {
+func TestDockerExposureListsPublishedUDPPortOfAnApp(t *testing.T) {
 	_, h, c, fake, _ := dockerTestServer(t)
 	fake.AddImage("img:1", dockertest.ImageSpec{})
 	dk := fake.Client()
 	ctx := context.Background()
-	made, err := dk.CreateContainer(ctx, docker.ContainerSpec{Name: "brp-turn-r1-0", Image: "img:1", Labels: map[string]string{"brpanel.app": "turn"},
+	made, err := dk.CreateContainer(ctx, docker.ContainerSpec{Name: "brp-turn-r1-0", Image: "img:1",
+		Labels:  map[string]string{"brpanel.managed": "1", "brpanel.kind": "app", "brpanel.app": "turn"},
 		Publish: []docker.PortBinding{{HostIP: "0.0.0.0", Public: true, HostPort: 3478, ContainerPort: 3478, Proto: "udp"}, {HostIP: "127.0.0.1", HostPort: 3100, ContainerPort: 80}}})
 	if err != nil {
 		t.Fatal(err)
@@ -469,11 +470,11 @@ func TestDockerPageListsPortsExposedToTheWorld(t *testing.T) {
 	if err := dk.StartContainer(ctx, made.ID); err != nil {
 		t.Fatal(err)
 	}
-	body := do(h, "GET", "/docker", nil, c).Body.String()
-	if !strings.Contains(body, "Portas expostas ao mundo") || !strings.Contains(body, "3478/udp") || !strings.Contains(body, `href="/apps/turn"`) {
-		t.Errorf("lista de portas abertas ausente:\n%.2000s", body)
+	body := do(h, "GET", "/api/docker/exposure", nil, c).Body.String()
+	if !strings.Contains(body, `"host_port":3478`) || !strings.Contains(body, `"udp"`) || !strings.Contains(body, `"owner":"turn"`) {
+		t.Errorf("porta publicada ausente:\n%.2000s", body)
 	}
-	if strings.Contains(body, "3100/tcp") {
+	if strings.Contains(body, "3100") {
 		t.Error("a porta em 127.0.0.1 não é exposta ao mundo")
 	}
 }

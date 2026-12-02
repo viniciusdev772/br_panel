@@ -61,15 +61,15 @@ func (d *Deployer) diskFree(dir string) (free, total int64) {
 	if d.dk.diskFree != nil {
 		return d.dk.diskFree(dir)
 	}
-	h := sysinfo.ReadHost(dir, 1)
-	return h.DiskTotal - h.DiskUsed, h.DiskTotal
+	f, t := docker.DiskFree(dir)
+	return int64(f), int64(t)
 }
 
 // preflight refuses a build that would fill the disk of the Docker root and warns about low RAM.
 func (d *Deployer) preflight(ctx context.Context, dk *docker.Client, app string, log io.Writer) error {
 	if info, err := dk.Info(ctx); err == nil && info.DockerRootDir != "" {
 		free, total := d.diskFree(info.DockerRootDir)
-		if total > 0 && (free < minFreeBytes || free*100 < total*minFreePercent) {
+		if lowDisk(free, total) {
 			d.Store.AddEventT(store.TopicDiskLow, "error", "docker", app,
 				fmt.Sprintf("pouco espaço em disco para o Docker: %d MB livres", free>>20))
 			return fmt.Errorf("pouco espaço em disco para o build (%d MB livres em %s). Libere espaço: Docker > Limpeza remove imagens e cache sem uso", free>>20, info.DockerRootDir)
@@ -340,4 +340,10 @@ func (r redactor) Write(p []byte) (int, error) {
 		return 0, err
 	}
 	return len(p), nil
+}
+
+// lowDisk reports whether a filesystem is too full for a build or an image pull: under ~2 GB or
+// under 10% free. The janitor of the Docker screen uses the same limit to start cleaning.
+func lowDisk(free, total int64) bool {
+	return total > 0 && (free < minFreeBytes || free*100 < total*minFreePercent)
 }

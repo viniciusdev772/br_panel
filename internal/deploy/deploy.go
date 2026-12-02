@@ -151,6 +151,7 @@ type Deployer struct {
 	dk      dockerRuntime // container backend state: cached list, test timings
 	jobOnce sync.Once     // scheduled tasks (jobs.go)
 	jobSt   *jobState
+	dkw     dockerWatchState // container watcher and janitor state (dockerwatch.go, dockerjanitor.go)
 
 	probe      portProbe // what the post-deploy port check looks at (portcheck.go)
 	watchTimes portWatch

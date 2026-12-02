@@ -2,12 +2,12 @@
 <div class="sheet">
   <a class="sheet-back" href="/"><md-icon>arrow_back</md-icon>Servidor</a>
   <div class="sheet-head"><h1>Novo banco de dados</h1></div>
-  <p class="muted">Cada banco roda como um serviço systemd próprio, com porta, diretório de dados e credenciais independentes — ouvindo só em <code>127.0.0.1</code> até você liberar o acesso externo.</p>
+  <p class="muted">Cada banco tem porta, diretório de dados e credenciais próprios — ouvindo só em <code>127.0.0.1</code> até você liberar o acesso externo. Ele pode rodar como serviço systemd no servidor ou como contêiner Docker.</p>
 
   <h2 class="section-title">1. Escolha o motor</h2>
   <div class="engines">
     {{range .Kinds}}
-    <a class="engine {{if eq .Kind $.KindSel.Kind}}is-selected{{end}}" href="/databases/new?kind={{.Kind}}" {{if eq .Kind $.KindSel.Kind}}aria-current="true"{{end}}>
+    <a class="engine {{if eq .Kind $.KindSel.Kind}}is-selected{{end}}" href="/databases/new?kind={{.Kind}}{{if eq $.DBRuntimeSel "docker"}}&runtime=docker{{end}}" {{if eq .Kind $.KindSel.Kind}}aria-current="true"{{end}}>
       <span class="badge b-{{.Kind}}">{{.Badge}}</span>
       <span><strong>{{.Label}}</strong><small>{{.Description}}</small>
         <span class="chip tag {{if .Installed}}chip--active{{else}}chip--warn{{end}}">{{if .Installed}}instalado{{else}}não instalado{{end}}</span></span>
@@ -16,8 +16,34 @@
   </div>
 
   {{with .KindSel}}
-  {{if .Installed}}
-  <h2 class="section-title">2. Nome e criação</h2>
+  <h2 class="section-title">2. Como rodar</h2>
+  <div class="actions actions--start">
+    {{template "btn" dict "kind" (or (and (ne $.DBRuntimeSel "docker") "tonal") "outlined") "href" (printf "/databases/new?kind=%s" .Kind) "icon" "dns" "label" "Serviço no servidor (systemd)"}}
+    {{template "btn" dict "kind" (or (and (eq $.DBRuntimeSel "docker") "tonal") "outlined") "href" (printf "/databases/new?kind=%s&runtime=docker" .Kind) "icon" "view_in_ar" "label" "Contêiner Docker"}}
+  </div>
+
+  {{if eq $.DBRuntimeSel "docker"}}
+  <h2 class="section-title">3. Nome e criação</h2>
+  {{if not $.DockerKind}}
+  <div class="banner warn"><md-icon>info</md-icon><div>{{.Label}} não está disponível em contêiner.</div></div>
+  {{else if not $.DockerReady}}
+  <div class="banner warn"><md-icon>info</md-icon><div>O Docker não está instalado ou não está rodando neste servidor. Instale ou ligue pela tela <a href="/docker">Docker</a>.</div></div>
+  {{else}}
+  <div class="card"><form method="post" action="/databases" class="card-body">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+    <input type="hidden" name="kind" value="{{.Kind}}">
+    <input type="hidden" name="runtime" value="docker">
+    {{template "field" dict "name" "name" "label" "Nome do banco" "value" $.DefaultName "required" true "hint" "a-z, 0-9 e -. Usado nas referências: ${{nome.DATABASE_URL}}"}}
+    {{template "field" dict "name" "version" "label" "Versão da imagem" "value" $.DockerVersion "hint" (printf "Tag da imagem oficial. Em branco usa a padrão: %s" $.DockerDefault)}}
+    <p class="muted">A imagem é baixada na primeira vez. O banco ganha uma rede própria (<code>brpanel-db-NOME</code>) e também fica em <code>127.0.0.1:porta</code> para apps nativos, backups e a linha de comando. Reinicia sozinho se o servidor reiniciar.{{if eq .Kind "mysql"}} No contêiner o MySQL é o MariaDB oficial (compatível com os clientes MySQL).{{end}}</p>
+    <div class="actions">
+      {{template "btn" dict "kind" "text" "href" "/" "label" "Cancelar"}}
+      {{template "btn" dict "kind" "filled" "type" "submit" "icon" "add" "label" "Criar banco"}}
+    </div>
+  </form></div>
+  {{end}}
+  {{else if .Installed}}
+  <h2 class="section-title">3. Nome e criação</h2>
   <div class="card"><form method="post" action="/databases" class="card-body">
     <input type="hidden" name="csrf" value="{{$.CSRF}}">
     <input type="hidden" name="kind" value="{{.Kind}}">
@@ -29,7 +55,7 @@
     </div>
   </form></div>
   {{else}}
-  <h2 class="section-title">2. Instalar {{.Label}}</h2>
+  <h2 class="section-title">3. Instalar {{.Label}}</h2>
   <div class="card"><div class="card-body" id="install-box" data-kind="{{.Kind}}" data-running="{{$.InstallRunning}}">
     <div class="banner warn"><md-icon>info</md-icon><div>
       {{.Label}} ainda não está instalado neste servidor. <span>Faltam: {{.Missing}}.</span>
@@ -43,7 +69,7 @@
       <div class="actions actions--start">
         {{template "btn" dict "kind" "filled" "type" "submit" "icon" "download" "disabled" $.InstallRunning "label" (or (and $.InstallRunning "Instalando…") "Instalar com apt")}}
       </div>
-      <p class="muted">Instala {{join .Packages " "}} e desativa a instância padrão da distribuição (o painel cria instâncias dedicadas).</p>
+      <p class="muted">Instala {{join .Packages " "}} e desativa a instância padrão da distribuição (o painel cria instâncias dedicadas). Para não instalar nada no servidor, escolha "Contêiner Docker" acima.</p>
     </form>
     {{end}}
     <pre class="log" id="install-log" hidden></pre>

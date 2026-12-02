@@ -87,6 +87,8 @@ usuário (`postStart`) → `ready`. Segredos nunca vão em argv (variáveis de a
 temporários). Cada motor implementa a interface `engine` (`locate`, `init`, `configure`, `execStart`, `postStart`, `url`, `backup`,
 `restore`, `setPassword`, `tables`, `preview`).
 
+Um banco com `Runtime == docker` (os quatro motores) segue o mesmo caminho, mas `doProvision` chama `dockerProvision` (`dbengine/dockerdb.go`): imagem → uid da imagem → configuração → rede `brpanel-db-<nome>` → contêiner `brpaneldb-<nome>` → saudável → `postStart`. As operações sobre um banco no ar passam pela interface `dbOps` (`hostOps` roda os clientes do servidor, `dockerOps` os roda por `docker exec` com o `runner.ct`); `Manager.State/Status/Logs` escondem o runtime de `server`, canvas e CLI.
+
 `ResolveFor(valor, bancos, Target)` resolve `${{db.VAR}}` para o runtime de quem lê (processo do host ou contêiner; `Resolve` é o alvo zero). `hostfwd.go` cria, por banco systemd citado por um app em contêiner, a rede Docker `brpanel-hostdb-<banco>` (`/29` de um bloco privado persistido em `docker_host_subnet`) e o repasse `brpanelfwdh-<banco>` no gateway; `Deployer.dockerDBContext` (`deploy/docker_net.go`) devolve as redes a juntar e os gateways antes de montar o ambiente do contêiner. Detalhes e tabela de alcance em [referencia-tecnica.md](referencia-tecnica.md).
 
 ### Opções do Nginx por aplicação (`store.Web`, `nginx`, `deploy.ApplySite`)
@@ -182,6 +184,9 @@ O checkout `<data>/apps/<app>/src` é reaproveitado (`git fetch --depth 1` + `re
 | `POST /docker/install`, `POST /docker/settings`, `POST /docker/daemon` | sessão+CSRF | Instalar/usar o Docker existente (em segundo plano), salvar os `docker_*`, e `action=preview\|apply\|restart` do `daemon.json` |
 | `POST /docker/registries`, `POST /docker/registries/{id}/delete` | sessão+CSRF | Login de registro de imagens (senha selada; recusa apagar um em uso) |
 | `POST /apps/detect` | sessão + CSRF | Clona e analisa o repositório; aceita `root_dir` e devolve também as `apps` do monorepo e, se há Dockerfile/Compose, a sugestão `docker` |
+| `GET /api/docker/containers\|images\|volumes\|networks\|df\|exposure` | sessão | Listas do Docker em DTOs de lista branca (`cli.Docker*`, sem env/cmd/rótulos); 503 com `{error}` sem Docker; `df` guardado 1 min (`?refresh=1`) |
+| `POST /docker/prune` | sessão+CSRF | Limpeza feita pelo painel; `scope` (repetível) = `images\|all-images\|cache\|containers\|volumes\|all`, volumes exigem `confirm`; recusa durante deploy |
+| `POST /docker/{kind}/{id}/{action}` | sessão+CSRF | `kind` ∈ containers, images, volumes, networks; `action` remove (e stop/start nos contêineres); objetos do painel são recusados |
 | `GET /api/cache` | sessão | JSON do cache de builds (total e por ferramenta) |
 | `POST /cache/prune`, `POST /cache/clear` | sessão + CSRF | Limpa os itens sem uso há N dias (`days`, padrão 30) ou esvazia o cache; recusam com deploy em andamento |
 | `GET /github` | sessão | Criação guiada do GitHub App e guia manual |

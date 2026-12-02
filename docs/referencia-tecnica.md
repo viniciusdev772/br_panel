@@ -177,7 +177,56 @@ Sem Nginx na frente (aplicação sem domínio) nada disso vale; as opções fica
 
 Em **Criar → Banco de dados** o painel provisiona uma instância **dedicada** por banco, como serviço systemd
 (`brpaneldb-<nome>.service`) com diretório de dados, porta e senha próprios, rodando com um usuário sem privilégios
-(`brdb`, configurável) e ouvindo só em `127.0.0.1`. Nada de Docker: usa os binários do próprio servidor.
+(`brdb`, configurável) e ouvindo só em `127.0.0.1`. Por padrão usa os binários do próprio servidor; o runtime
+**contêiner** está descrito em [Bancos em contêiner Docker](#bancos-em-contêiner-docker).
+
+### Bancos em contêiner Docker
+
+`dbs create --runtime docker [--version TAG]` (PostgreSQL, MySQL/MariaDB, MongoDB e Redis)
+grava `databases.runtime = docker` e `databases.image` (`postgres:<v>`, `mariadb:<v>`, `mongo:<v>`, `redis:<v>-alpine`; versão validada como tag).
+Não há unit systemd: o Docker é o supervisor (`restart: unless-stopped`) e o painel reconcilia pelo nome
+`brpaneldb-<nome>` e pelos rótulos `brpanel.managed=1`, `brpanel.kind=db`, `brpanel.db=<nome>`.
+
+- **Provisionamento** (`dbengine/dockerdb.go`): pastas `<dados>/databases/<nome>/{data,backups,conf,run}` (mesma árvore dos
+  bancos do servidor) → baixa a imagem se faltar → descobre o **uid:gid da imagem** (o `Config.User` numérico, ou um
+  contêiner descartável que roda `id -u/-g` da conta do motor: postgres é 999 na imagem Debian e 70 na Alpine) e entrega
+  `data`/`conf`/`run` a ele → grava a configuração (`redis.conf` 0600 com a senha; nada de senha em argv) → rede
+  `brpanel-db-<nome>` → contêiner → espera `healthy` (até 180 s) → `postStart` (cria o banco). Estado `ready` ou `failed`
+  com o motivo no log de provisionamento.
+- **Contêiner** (`containerSpec`): porta do motor publicada em `<BindAddr>:<Porta>` com IPv4 explícito (`127.0.0.1`, ou
+  `0.0.0.0` com `Public` quando o acesso externo está ligado), rede `brpanel-db-<nome>` com apelido `<nome>`,
+  `cap_drop ALL` + `CHOWN DAC_OVERRIDE FOWNER SETGID SETUID KILL NET_BIND_SERVICE`, `no-new-privileges`, init, limite de
+  processos (`docker_pids_limit`), logs `local` rotacionados, `StopTimeout` 60 s e healthcheck. `data` vai no caminho da
+  imagem (postgres usa `PGDATA=.../data/pgdata`); `backups` e `run` são montados **no mesmo caminho absoluto** dentro do
+  contêiner, então o arquivo que o motor grava lá é o arquivo do host.
+- **Clientes por `exec`:** `psql`, `pg_dump`, `pg_restore`, `redis-cli` rodam dentro do contêiner (`runner.ct`,
+  `containerRunner`) com a mesma lógica dos motores do servidor, na porta do motor dentro da rede. Segredos vão no
+  ambiente do exec (`PGPASSWORD`, `REDISCLI_AUTH`) ou no stdin (troca de senha, valor de chave); nunca na linha de comando.
+  A restauração do Redis é offline (para o contêiner, troca `dump.rdb`, religa).
+- **MySQL (imagem `mariadb:<v>`, padrão 11.8) e MongoDB (`mongo:<v>`, padrão 8)** (`dbengine/docker.go`,
+  `dockerdump.go`): o entrypoint da imagem cria a conta e o banco a partir do ambiente (`MARIADB_ROOT_PASSWORD`/
+  `MARIADB_DATABASE`, `MONGO_INITDB_ROOT_USERNAME/PASSWORD`), então não há `postStart`; o healthcheck é
+  `healthcheck.sh --connect --innodb_initialized` (MariaDB) e um `mongosh ping` no endereço do próprio contêiner (o servidor
+  temporário da inicialização só escuta no loopback, então não conta como saudável). O MongoDB monta `conf/` em
+  `/data/configdb` (sem volume anônimo para sobrar). Dados em `/var/lib/mysql` e `/data/db`, com o uid da conta `mysql`/
+  `mongodb` da imagem.
+- **Backup e restauração em contêiner (os quatro motores):** PostgreSQL (`pg_dump -Fc`/`pg_restore`) e Redis (`--rdb`/
+  troca do `dump.rdb`) como acima. MariaDB: `mariadb-dump --single-transaction --routines --triggers` e `mariadb` rodam por
+  `exec` e o painel comprime (`.sql.gz`) e lê o arquivo do lado do host por **stdout/stdin do exec**, sem depender de
+  caminho compartilhado nem do usuário do exec; a senha vai em `MYSQL_PWD`. MongoDB: `mongodump --archive --gzip`
+  (`.archive.gz`) e `mongorestore --archive --gzip --drop` pelo mesmo caminho; a URI com a senha fica num arquivo 0600 de
+  `run/` passado em `--config` (apagado em seguida). A restauração do Mongo **não** traz de volta `admin.system.users`,
+  `roles` e `version` (`--nsExclude`): um dump antigo restauraria a senha antiga e trancaria o painel para fora. Trocar a
+  senha: `ALTER USER` em `root@'%'` e `root@localhost` pelo stdin (MariaDB) ou `changeUserPassword` num script 0600 (Mongo).
+- **Ciclo de vida:** `Control` (um contêiner que sumiu é recriado do registro), `SetPublic` (recria com o novo `HostIP`: a
+  publicação não muda em contêiner existente), `RegeneratePassword`, `Delete` (recusa e lista os apps ligados à rede
+  `brpanel-db-<nome>`; `DeleteForce` os desconecta antes). `Manager.State/Status/Logs` leem o contêiner (daemon parado =
+  `unknown`, nunca `inactive`); o painel, o canvas, a CLI e as métricas usam essas funções nos dois runtimes.
+- **Alcance:** app nativo → `127.0.0.1:<Porta>` (publicada); app em contêiner → `<nome>:<porta do motor>` pela rede
+  `brpanel-db-<nome>` (`EnsureDBNetwork` recria a rede e religa o banco a ela antes do app subir). Um banco do servidor
+  visto por contêiner continua pela rede `brpanel-hostdb-*` descrita abaixo.
+- **Limites conhecidos:** sem `ulimit nofile` próprio (herda o padrão do daemon, normalmente ≥ 65536); as métricas de
+  CPU/RAM de um banco em contêiner só existem a partir do pacote de métricas de contêineres.
 
 - **Instalação:** se o motor não está instalado, a página de criação mostra o que falta e, em Debian/Ubuntu, instala
   com `apt-get` (`postgresql`, `mariadb-server`, `redis-server`) e desativa a instância padrão da distribuição.
@@ -440,7 +489,39 @@ Configuração. Aqui o painel **não** cria nenhum app ou banco em contêiner ai
 - **Registros**: nome `[a-z][a-z0-9-]{1,31}`, servidor só host (`validate.RegistryHost`), senha selada com `secretbox`.
   Apagar é recusado enquanto um app usa o registro.
 - **CLI**: `docker status`, `docker install [--wait]`, `docker registry-list`, `docker registry-add NOME --server
-  --user --password-stdin`, `docker registry-remove NOME --yes`.
+  --user --password-stdin`, `docker registry-remove NOME --yes`, `docker ps [--all]`, `docker images`,
+  `docker df [--refresh]`, `docker prune --images|--cache|--containers|--all-images|--volumes --yes`.
+
+### Tela Docker: objetos, limpeza e eventos
+
+- **Listas** (`server/dockerobjects.go`, DTOs em `cli/wire_dockerobjects.go`): contêineres, imagens, volumes, redes, `df`
+  e `exposure`. Os DTOs são de lista branca (um teste por reflexão recusa campos de env/cmd/rótulo/montagem); os
+  rótulos só servem para o painel saber de quem é o objeto (`brpanel.managed/kind/app/db`). `df` usa o cache de 60 s
+  de `docker.Client.DiskUsage`; a lista de volumes lê só esse cache.
+- **Ações** (`POST /docker/{kind}/{id}/{action}`): o id passa por regexp e o objeto é inspecionado antes. São recusados
+  contêineres com `brpanel.managed=1`, imagens com tag `brpanel/…`, volumes com `brpanel.app`/`brpanel.managed` ou de um
+  projeto Compose `brp-<app>`, redes `brpanel.managed=1` e `bridge`/`host`/`none`.
+- **Limpeza panel-side** (`docker/prune.go`, `Client.Prune`): o `images/prune` do Engine com `dangling=false` apagaria
+  as imagens `brpanel/<app>:rN` aposentadas (uma tag sem contêiner), que são os alvos de reversão, e um filtro de
+  rótulo não protege uma imagem `image` reetiquetada (ela traz os rótulos do upstream). Por isso o painel lista e
+  apaga um a um: imagens (`dangling` por padrão; `AllImages` apaga as que ninguém usa), exceto tag `brpanel/…`, as que o
+  chamador protege (`Deployer.dockerKeep`: imagem e ID de toda release não podada e a referência `image` dos apps),
+  as que têm contêiner e as mais novas que `docker_prune_hours`; contêineres parados com `brpanel.managed=1`, nunca
+  `kind=db` nem os da release ativa; cache de build com `POST /build/prune` (`until` e `keep-storage` =
+  min(20 GB, 20% do disco)); volumes só por pedido manual confirmado, sem os do painel. Um 409 (em uso) deixa o objeto
+  em paz. `Deployer.PruneDocker` recusa com `ErrDockerBusy` enquanto há deploy.
+- **Faxineiro** (`Deployer.RunDockerJanitor`, iniciado em `Server.Run`): a cada 15 min, se `docker_prune` é `daily` ou
+  `weekly` e a última limpeza (evento `docker`/`prune`) é mais antiga que o período, roda o escopo seguro (imagens sem
+  nome, contêineres parados, cache; nunca volumes nem `AllImages`). Com menos de 10% ou 2 GiB livres no disco do Docker
+  roda na hora, sem esperar a idade mínima (no máximo uma vez por hora) e registra `disk_low` (no máximo a cada 6 h).
+  Sem Docker não faz nada.
+- **Vigia de eventos** (`docker.Watch`, `Deployer.RunDockerWatcher`): fluxo de eventos de contêineres `brpanel.managed=1`
+  com reconexão (pausa 15 s crescendo até 2 min, `since` = último evento + 1 ns, sem repetir nem perder). `oom`, `crash`
+  (`die` com código diferente de 0/137/143 sem `stop`/`kill` nos 5 min anteriores; no máximo um por 10 min por
+  contêiner) e `unhealthy`. Como o Docker emite `health_status` só na mudança e nunca reinicia, em `unhealthy` o painel
+  espera 60 s (dobra a cada reinício da última hora, até 10 min), inspeciona de novo e reinicia se continuar
+  `unhealthy` e rodando, no máximo 3 por hora por app/banco; o contador vem dos eventos do feed (persiste entre
+  reinícios do painel); o primeiro reinício da hora e a desistência notificam (`unhealthy`).
 
 ### Apps em contêiner: imagem pronta (`runtime = docker`, `source = image`)
 
@@ -583,7 +664,7 @@ Exceção explícita à regra "só `127.0.0.1`", para imagens que não falam HTT
 - **Campo**: `DockerSpec.Publish []PublishedPort{Host, Container, Proto, HostIP}`. Texto `[0.0.0.0:]SERVIDOR:CONTÊINER[/udp]` (`validate.ParsePublish`; formulário: textarea `publish`; CLI: `--publish`, repetível). `HostIP` vazio = `127.0.0.1`; `0.0.0.0` exige `publish_public=on` (CLI `--publish-public`), porta do servidor abaixo de 1024 exige `publish_low=on`; 22, 80 e 443 são sempre recusadas; até 16 entradas; a mesma porta+protocolo duas vezes é recusada. Uma entrada já salva não pede a confirmação de novo ao editar outro campo.
 - **Efeito**: o app passa à estratégia `recreate` (uma porta fixa não pode estar em dois contêineres), uma instância e sem autoscale (`validate.PublishWith`). Só a instância 0 recebe as ligações (`PortBindings` exatos, UDP incluído, com `ExposedPorts` correspondente). Em compose, uma entrada de `ports` de um serviço só sobrevive se a porta do contêiner e o protocolo casam com a lista; ela é reescrita com o endereço e a porta escolhidos, as demais continuam removidas com aviso.
 - **Conflitos** (`Deployer.PortConflict` → `publishConflict`): porta usada pelas instâncias de outro app, publicada por outro app (mesmo protocolo), de um banco ou da faixa do próprio app; e o inverso (um app novo cuja faixa cobre uma porta publicada). `Store.UsedPorts` inclui as portas publicadas, então a escolha automática de portas as evita. A porta do próprio painel e processos fora do painel não são conferidos: o Docker recusa a criação e o deploy falha com a mensagem dele.
-- **Aviso do UFW**: o Docker publica por NAT antes das regras do UFW; o log do deploy diz isso para cada porta `0.0.0.0` e a tela Docker lista **Portas expostas ao mundo** (`docker.WorldPorts`: toda porta publicada em `0.0.0.0`/`::` de contêineres em execução, inclusive os que não são do painel) com faixa vermelha se `ufw status` está ativo. Para fechar uma porta use uma regra na cadeia `DOCKER-USER` (ex.: `iptables -I DOCKER-USER -i eth0 -p udp --dport 3478 ! -s 192.0.2.0/24 -j DROP`); o painel não grava regras de firewall para isso.
+- **Aviso do UFW**: o Docker publica por NAT antes das regras do UFW; o log do deploy diz isso para cada porta `0.0.0.0` e a tela Docker lista **Portas abertas para a internet** (`GET /api/docker/exposure`: toda porta publicada em `0.0.0.0`/`::` de contêineres em execução, inclusive os que não são do painel) com o estado do UFW e um aviso de que ele não as protege. Para fechar uma porta use uma regra na cadeia `DOCKER-USER` (ex.: `iptables -I DOCKER-USER -i eth0 -p udp --dport 3478 ! -s 192.0.2.0/24 -j DROP`); o painel não grava regras de firewall para isso.
 
 ### Métricas de contêiner
 

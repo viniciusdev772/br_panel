@@ -44,6 +44,12 @@ func (d *Deployer) dockerDBContext(ctx context.Context, a store.App, log io.Writ
 			continue
 		}
 		if db.Runtime == store.RuntimeDocker {
+			// The network is the database's own: make sure it exists and the database is on it.
+			if d.DBs != nil {
+				if err := d.DBs.EnsureDBNetwork(ctx, name); err != nil {
+					return out, fmt.Errorf("banco %s não alcançável pelo contêiner: %w", name, err)
+				}
+			}
 			out.Networks = append(out.Networks, dbengine.DBNetName(name))
 			continue
 		}

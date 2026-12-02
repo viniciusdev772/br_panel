@@ -14,7 +14,6 @@ import (
 	"github.com/viniciusdev772/br_panel/internal/deploy"
 	"github.com/viniciusdev772/br_panel/internal/monitor"
 	"github.com/viniciusdev772/br_panel/internal/store"
-	"github.com/viniciusdev772/br_panel/internal/systemd"
 	"github.com/viniciusdev772/br_panel/internal/validate"
 )
 
@@ -66,17 +65,33 @@ func (s *Server) varGroups() []varGroup {
 	return out
 }
 
-func (s *Server) handleDBNew(w http.ResponseWriter, r *http.Request) {
-	kinds := s.dbm.Kinds()
-	sel := kinds[0]
+// dbFormPage fills the new-database page for the selected engine and runtime.
+func (s *Server) dbFormPage(kinds []dbengine.KindStatus, sel dbengine.KindStatus, runtime, name, version, errMsg string) page {
+	running, ierr := s.dbm.InstallState(sel.Kind)
+	def, derr := dbengine.DockerImage(sel.Kind, "")
+	p := page{Title: "Novo banco de dados", Kinds: kinds, KindSel: sel, DefaultName: name, Error: errMsg,
+		InstallRunning: running, InstallErr: ierr, DBVersion: s.dbm.Version(sel.Kind), DBRuntimeSel: "systemd",
+		DockerKind: derr == nil, DockerDefault: def, DockerVersion: version}
+	if runtime == "docker" {
+		p.DBRuntimeSel = "docker"
+		p.DockerReady = s.dbm.DockerReady()
+	}
+	return p
+}
+
+func selectedKind(kinds []dbengine.KindStatus, want string) dbengine.KindStatus {
 	for _, k := range kinds {
-		if string(k.Kind) == r.URL.Query().Get("kind") {
-			sel = k
+		if string(k.Kind) == want {
+			return k
 		}
 	}
-	running, ierr := s.dbm.InstallState(sel.Kind)
-	s.render(w, r, "database_new", page{Title: "Novo banco de dados", Kinds: kinds, KindSel: sel, DefaultName: s.freeName(string(sel.Kind)),
-		InstallRunning: running, InstallErr: ierr, DBVersion: s.dbm.Version(sel.Kind)})
+	return kinds[0]
+}
+
+func (s *Server) handleDBNew(w http.ResponseWriter, r *http.Request) {
+	kinds := s.dbm.Kinds()
+	sel := selectedKind(kinds, r.URL.Query().Get("kind"))
+	s.render(w, r, "database_new", s.dbFormPage(kinds, sel, r.URL.Query().Get("runtime"), s.freeName(string(sel.Kind)), "", ""))
 }
 
 // freeName suggests base, base-2, base-3… that no app or database uses.
@@ -98,16 +113,12 @@ func (s *Server) freeName(base string) string {
 func (s *Server) handleDBCreate(w http.ResponseWriter, r *http.Request) {
 	kind := dbengine.Kind(r.PostFormValue("kind"))
 	name := strings.TrimSpace(r.PostFormValue("name"))
-	if _, err := s.dbm.Create(name, kind); err != nil {
+	runtime := strings.TrimSpace(r.PostFormValue("runtime"))
+	version := strings.TrimSpace(r.PostFormValue("version"))
+	if _, err := s.dbm.CreateWith(name, kind, dbengine.CreateOpts{Runtime: runtime, Version: version}); err != nil {
 		kinds := s.dbm.Kinds()
-		sel := kinds[0]
-		for _, k := range kinds {
-			if k.Kind == kind {
-				sel = k
-			}
-		}
 		w.WriteHeader(http.StatusUnprocessableEntity)
-		s.render(w, r, "database_new", page{Title: "Novo banco de dados", Kinds: kinds, KindSel: sel, DefaultName: name, Error: err.Error()})
+		s.render(w, r, "database_new", s.dbFormPage(kinds, selectedKind(kinds, string(kind)), runtime, name, version, err.Error()))
 		return
 	}
 	http.Redirect(w, r, "/databases/"+name+"#conectar", http.StatusSeeOther)
@@ -141,9 +152,10 @@ func (s *Server) handleDBPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	spec, _ := dbengine.SpecOf(dbengine.Kind(d.Kind))
+	dbState, dbInfo := s.dbm.Status(d)
 	p := page{
-		Title: d.Name, DB: d, DBSpec: spec, DBVersion: s.dbm.Version(dbengine.Kind(d.Kind)),
-		Info: systemd.InfoUnit(systemd.DBUnitName(d.Name)), State: systemd.StateUnit(systemd.DBUnitName(d.Name)),
+		Title: d.Name, DB: d, DBSpec: spec, DBVersion: s.dbVersion(d),
+		State: dbState, Info: dbInfo,
 		Fwd: s.dbm.ForwardState(d), Conns: s.dbm.Connections(d), Console: s.dbm.ConsoleCommand(d), Backups: s.dbm.Backups(d.Name), Busy: s.dbm.Busy(d.Name),
 		UsedBy: s.appsUsing(d.Name), VarGroups: []varGroup{{DB: d.Name, Kind: d.Kind, Vars: func() []varRef {
 			var v []varRef
@@ -176,7 +188,7 @@ func (s *Server) handleDBLog(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Disposition", `attachment; filename="`+d.Name+"-"+kind+`.log"`)
 	}
 	if kind == "service" {
-		_, _ = w.Write([]byte(systemd.JournalUnit(systemd.DBUnitName(d.Name), lines)))
+		_, _ = w.Write([]byte(s.dbm.Logs(d, lines)))
 		return
 	}
 	_, _ = w.Write([]byte(deploy.LastLines(deploy.TailFile(s.dbm.LogPath(d.Name), 512<<10), lines)))
@@ -197,7 +209,8 @@ func (s *Server) handleDBMetrics(w http.ResponseWriter, r *http.Request) {
 	if pts == nil {
 		pts = []store.Point{}
 	}
-	writeJSON(w, metricsResponse{Info: systemd.InfoUnit(systemd.DBUnitName(d.Name)), Points: pts, Range: rg, From: now.Add(-dur).Unix(), To: now.Unix()})
+	_, info := s.dbm.Status(d)
+	writeJSON(w, metricsResponse{Info: info, Points: pts, Range: rg, From: now.Add(-dur).Unix(), To: now.Unix()})
 }
 
 // handleDBData serves the read-only "Dados" tab: the list of tables/collections/keys, or a preview of one.
@@ -334,4 +347,21 @@ func (s *Server) handleDBAction(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// dbRuntime names how a database runs, for the API and the CLI.
+func dbRuntime(d store.Database) string {
+	if d.Runtime == store.RuntimeDocker {
+		return "docker"
+	}
+	return "systemd"
+}
+
+// dbVersion is what the header shows next to the engine: the host's installed version, or the
+// image of a container database.
+func (s *Server) dbVersion(d store.Database) string {
+	if d.Runtime == store.RuntimeDocker {
+		return d.Image
+	}
+	return s.dbm.Version(dbengine.Kind(d.Kind))
 }

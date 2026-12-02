@@ -141,7 +141,7 @@ serviço: não há `--replicas` nem autoscale. Se a versão nova não subir, a a
 |---|---|---|---|
 | `dbs list` | Lista os bancos | | `brpanel dbs list` |
 | `dbs show NOME` | Estado do banco e as referências `${{...}}` para as apps | | `brpanel dbs show pg` |
-| `dbs create` | Cria um banco (o servidor do banco precisa estar instalado) | `--kind` (`postgres`, `mysql`, `mariadb`, `mongodb`, `redis`) e `--name NOME`, os dois obrigatórios | `brpanel dbs create --kind postgres --name pg` |
+| `dbs create` | Cria um banco: serviço systemd (o programa do banco precisa estar instalado) ou contêiner Docker (só precisa do Docker rodando) | `--kind` (`postgres`, `mysql`, `mariadb`, `mongodb`, `redis`) e `--name NOME`, os dois obrigatórios; `--runtime systemd` (padrão) ou `--runtime docker`; `--version TAG` escolhe a imagem do contêiner (ex. `17`; só com `--runtime docker`; `mysql` usa a imagem do MariaDB) | `brpanel dbs create --kind redis --name cache --runtime docker` |
 | `dbs start NOME` | Liga o banco | | `brpanel dbs start pg` |
 | `dbs stop NOME` | Desliga o banco | | `brpanel dbs stop pg` |
 | `dbs restart NOME` | Reinicia o banco | | `brpanel dbs restart pg` |
@@ -206,6 +206,10 @@ serviço: não há `--replicas` nem autoscale. Se a versão nova não subir, a a
 | `docker registry-list` | Registros de imagens salvos (a senha nunca aparece) | | `brpanel docker registry-list` |
 | `docker registry-add NOME` | Salva o login de um registro; senha lida da entrada padrão | `--server HOST`, `--user USUARIO`, `--password-stdin` | `printf '%s' 'token-de-exemplo' \| brpanel docker registry-add ghcr --server ghcr.io --user meu-usuario --password-stdin` |
 | `docker registry-remove NOME` | Remove um registro (recusa se um app o usa) | `--yes` obrigatório | `brpanel docker registry-remove ghcr --yes` |
+| `docker ps` | Contêineres (do painel e de fora) com estado, dono e portas; portas PÚBLICA respondem para a internet; sem variáveis nem comandos | `--all` inclui os parados | `brpanel docker ps --all` |
+| `docker images` | Imagens com tamanho e uso; `brpanel/…` são as versões dos apps (para reverter) | | `brpanel docker images` |
+| `docker df` | Disco usado pelo Docker (imagens, volumes, cache), espaço livre e última limpeza | `--refresh` mede de novo | `brpanel docker df` |
+| `docker prune` | Limpa o Docker preservando as versões dos apps; recusa durante deploy; volumes perdem dados | `--images`, `--cache`, `--containers`, `--all-images`, `--volumes`, `--yes` obrigatório | `brpanel docker prune --images --cache --yes` |
 
 ## Avançado
 

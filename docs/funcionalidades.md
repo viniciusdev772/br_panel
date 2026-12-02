@@ -106,6 +106,7 @@ O painel cria bancos PostgreSQL, MySQL (ou MariaDB), MongoDB e Redis. Cada banco
 - Você pode olhar as tabelas e os dados direto na tela.
 - Os projetos usam o banco por uma variável. Se você trocar a senha, basta publicar o projeto de novo.
 - As cópias de segurança são manuais ou agendadas, com opção de baixar e de restaurar.
+- **No servidor ou em contêiner Docker.** Ao criar o banco você escolhe como ele roda. Em contêiner (os quatro motores; o MySQL roda como MariaDB oficial) não é preciso instalar nada no servidor, só ter o Docker rodando; você pode escolher a versão da imagem. O banco reinicia sozinho com o servidor e tem rede própria: só os projetos que citam o banco enxergam o contêiner dele. O resto (senha, cópias, tabelas, acesso externo) funciona igual. Atenção: com acesso externo ligado, o firewall do servidor (UFW) não bloqueia a porta de um banco em contêiner.
 
 ![Criação de banco de dados](img/07-novo-banco-postgres.png)
 
@@ -117,7 +118,12 @@ A tela **Docker** do menu mostra se o Docker está instalado e rodando (versão,
 - **Registros**: salve o login de ghcr.io, Docker Hub ou de um registro privado. A senha fica criptografada e nunca volta para a tela nem para a CLI.
 - **Configuração**: ajustes do painel para o Docker (socket, versões guardadas, tempos, limpeza) e o `daemon.json`: o painel só acrescenta o que falta (`live-restore`, rotação de logs, limite de arquivos, uma faixa de rede privada livre, o espelho `mirror.gcr.io` se você marcar), mostra as mudanças antes, valida com `dockerd --validate` e guarda uma cópia do arquivo antigo.
 
-Pela linha de comando: `brpanel docker status`, `docker install --wait`, `docker registry-list`, `docker registry-add` e `docker registry-remove`.
+- **Contêineres, Imagens, Volumes e Redes**: tabelas do que existe no Docker, inclusive o que não é do painel. Parar, iniciar e remover vale só para o que é de fora: contêineres, volumes e redes de apps e bancos do painel e as imagens `brpanel/…` (as versões usadas para reverter) são geridos pela página do app ou do banco. A tela nunca mostra variáveis de ambiente, comandos nem rótulos dos contêineres.
+- **Portas abertas para a internet** (Visão geral): lista os contêineres, do painel ou não, que publicam porta em todas as interfaces, e o estado do UFW. O Docker publica no iptables antes do UFW, então o firewall não protege essas portas: publique só em `127.0.0.1` ou restrinja pela cadeia `DOCKER-USER`.
+- **Limpeza**: uso de disco (guardado por 1 minuto; o botão mede de novo) e "Limpar agora" por escopo: imagens sem nome, cache de build, contêineres parados do painel e, à parte, imagens que nenhum contêiner usa e volumes sem uso (com confirmação). O painel faz a limpeza objeto por objeto: **nunca** apaga uma imagem `brpanel/…` nem uma imagem que uma versão guardada usa, nem contêineres de bancos, nem volumes de apps. Recusa durante um deploy. A limpeza automática (Configuração: diária ou semanal) faz só o escopo seguro do que tem mais de N horas, nunca mexe em volumes, espera deploys e, com pouco espaço em disco (menos de 10% ou 2 GiB livres), roda na hora e avisa. Rodar `docker system prune -a` por fora do painel apaga as versões de reversão dos apps.
+- **Eventos de contêiner**: o painel acompanha o fluxo de eventos do Docker e registra `oom` (sem memória), `crash` (saiu com erro sem ter sido parado) e `unhealthy`. Como o Docker nunca reinicia sozinho um contêiner que falha no teste de saúde, o painel espera 60 s, confere de novo e, se continuar sem responder, reinicia (no máximo 3 vezes por hora, esperando o dobro a cada vez); depois disso só avisa. Só age em contêineres do painel que têm teste de saúde.
+
+Pela linha de comando: `brpanel docker status`, `docker install --wait`, `docker registry-list`, `docker registry-add`, `docker registry-remove`, `docker ps [--all]`, `docker images`, `docker df [--refresh]` e `docker prune --images --cache --containers --all-images --volumes --yes`.
 
 ### Apps em Docker: uma imagem pronta, sem parada na troca
 

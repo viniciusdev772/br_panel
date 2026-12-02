@@ -85,6 +85,8 @@ type DBInfo struct {
 	Port     int      `json:"port"`
 	Status   string   `json:"status"` // provisioning | ready | failed
 	State    string   `json:"state"`
+	Runtime  string   `json:"runtime"` // systemd | docker
+	Image    string   `json:"image,omitempty"`
 	Public   bool     `json:"public"`
 	Schedule string   `json:"backup_schedule"`
 	Created  string   `json:"created_at"`
