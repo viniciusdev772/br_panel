@@ -32,6 +32,13 @@ Abra `http://127.0.0.1:8080/setup`. Sem root, o painel funciona até o deploy ch
 ## Testes
 Não exigem root, systemd, nginx, certbot nem rede (veja `.claude/rules/testing.md`). Há testes ponta a ponta do servidor em `internal/server/server_test.go` (setup, login, CSRF, aplicações, webhook).
 
+### Docker (`internal/docker`)
+Os testes do pacote `docker` e dos que dependem dele têm duas camadas:
+- **Daemon falso** (`internal/docker/dockertest`): API do Engine em memória num socket unix de um diretório temporário. Roda em qualquer máquina, sem Docker. Cada método de `docker.Client` tem um comportamento ali.
+- **Daemon real**: os testes que chamam `dockertest.RequireDaemon(t)` pulam sem daemon (`docker info` falha; no contêiner de desenvolvimento suba com `nohup dockerd >/tmp/dockerd.log 2>&1 &`). `TestContractFake` e `TestContractReal` rodam o **mesmo cenário** (`contract_test.go`) contra o falso e o real, então qualquer desvio do falso aparece onde há Docker. Os demais (`integration_test.go`: nginx publicado numa porta de loopback, exec morto pelo PID ao cancelar, build com `--secret`, `compose config`) só existem para o real.
+- Regras: só as imagens `mirror.gcr.io/library/alpine:3.20` e `public.ecr.aws/docker/library/nginx:alpine` (o Docker Hub limita pulls: erro 429); todo nome leva sufixo aleatório (`dockertest.Unique`) e todo objeto o rótulo `brpanel.test=<teste>` (`dockertest.Labels`); portas vêm de `dockertest.FreePort` (nunca a faixa 3001-3999 dos apps); `dockertest.Cleanup` remove tudo ao fim; o daemon de desenvolvimento é cgroup v1, então nada de supor arquivos do v2; testes lentos checam `testing.Short()`.
+- Exemplos: `go test -race ./internal/docker/...`, `go test -run TestContractReal -v ./internal/docker`, `go test -short ./internal/docker` (pula o build real).
+
 ## Convenções
 - Layout, dependências entre pacotes e estilo: `.claude/rules/`.
 - Interface em português (pt-BR); código e comentários em inglês.

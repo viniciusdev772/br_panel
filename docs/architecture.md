@@ -27,6 +27,8 @@ O BR Panel é um único binário Go (`cmd/brpanel`) que gerencia aplicações co
 | `internal/validate` | Validadores de entrada (nome, repositório, branch, domínio, env…) e os do Docker (`docker.go`: imagem, nome de contêiner e rede, capabilities, montagens, comando, origem de bind, sub-rede) |
 | `internal/execx` | Execução de comandos do host com log; `RunOpts` (diretório, ambiente explícito, stdin e saída capturada) |
 | `internal/secretbox` | Sela segredos guardados no banco (senha de registro, canais de notificação, chaves S3) com AES-256-GCM; chave em `<data>/secret.key` (0600); só biblioteca padrão |
+| `internal/docker` | Cliente do Docker Engine: API REST sobre o socket unix (só `net/http`; versão negociada `min(daemon, 1.44)`, recusa abaixo de 1.41), contêineres, logs (demux e remontagem de linhas), stats e leitura direta do cgroup (v1 e v2), exec (mata o processo pelo PID host ao cancelar), eventos, imagens (pull com erro em banda), redes, volumes, uso de disco; CLI só para `buildx build` e `docker compose` (ambiente em lista branca, segredos fora do argv, `DOCKER_CONFIG` descartável com um registro). Recebe valores simples e nunca importa `store`, `settings` nem `deploy` |
+| `internal/docker/dockertest` | Só para testes: daemon falso do Engine (API em memória num socket unix) e os auxiliares dos testes com daemon real (`RequireDaemon`, `RealImage`, `Cleanup`, `FreePort`) |
 | `web` | Templates e estáticos embutidos (`go:embed`) |
 
 ### Dependências permitidas
@@ -50,10 +52,10 @@ graph LR
   settings --> cloudflare & githubapp & validate
   systemd --> sysinfo
   detect --> validate
-  docker -.-> execx & validate
+  docker --> execx & validate
 ```
 
-Setas tracejadas: dependências permitidas pelo [ADR 0008](adr/0008-docker-e-systemd.md) cujo pacote ainda não existe ou ainda não é importado (`secretbox` já existe; `docker`, `notify`, `s3` e `cron` chegam nos pacotes seguintes). `docker` nunca importa `store`, `settings` nem `deploy`; `notify` e `s3` só são usados por `server`, e `deploy`/`dbengine` recebem o envio ao S3 como função injetada.
+Setas tracejadas: dependências permitidas pelo [ADR 0008](adr/0008-docker-e-systemd.md) cujo pacote ainda não existe ou ainda não é importado (`secretbox` e `docker` já existem, mas ainda não são importados por `server`, `deploy`, `dbengine` nem `monitor`; `notify`, `s3` e `cron` chegam nos pacotes seguintes). `docker` nunca importa `store`, `settings` nem `deploy`; `notify` e `s3` só são usados por `server`, e `deploy`/`dbengine` recebem o envio ao S3 como função injetada.
 
 Pacotes de `internal/` nunca importam `server`. A regra completa está em `.claude/rules/architecture.md`.
 
