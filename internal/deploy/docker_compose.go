@@ -21,7 +21,8 @@ import (
 
 // Compose apps run `docker compose` on a sanitized copy of the user's file (internal/docker
 // composesan.go): the model written to disk is what runs, so validation and execution see the
-// same bytes. One release = one model-<seq>.json; a rollback runs the target's model again.
+// same bytes. One release = one model-<seq>.json plus the project files it reads, copied to
+// files-<seq> (docker_composefiles.go); a rollback runs the target's model, and folder, again.
 
 const (
 	composeMinVersion = "2.24" // oldest Compose the panel runs
@@ -330,12 +331,21 @@ func (b dockerBackend) buildCompose(ctx context.Context, dk *docker.Client, rc *
 	for _, w := range res.Warnings {
 		fmt.Fprintf(log, "AVISO: %s\n", w)
 	}
-	raw, err := json.Marshal(res.Model)
-	if err != nil {
-		return artifact{}, err
-	}
 	cdir := d.composeDir(a.Name)
 	if err := os.MkdirAll(cdir, 0o700); err != nil {
+		return artifact{}, err
+	}
+	// The release must not read the checkout again (docker_composefiles.go).
+	snap, err := snapshotComposeFiles(res.Model, d.Paths.SrcDir(a.Name), d.composeFiles(a.Name, rc.release.Seq),
+		snapLimits{bytes: composeFilesMaxBytes, entries: composeFilesMaxEntries})
+	if err != nil {
+		return artifact{}, fmt.Errorf("arquivos do projeto usados pelo compose: %w", err)
+	}
+	if snap.entries > 0 {
+		fmt.Fprintf(log, "arquivos do projeto copiados para a versão: %d itens, %d KiB\n", snap.entries, (snap.bytes+1023)>>10)
+	}
+	raw, err := json.Marshal(res.Model)
+	if err != nil {
 		return artifact{}, err
 	}
 	d.syncComposeMounts(a.Name, res, log)
@@ -693,19 +703,23 @@ func (d *Deployer) retainCompose(ctx context.Context, dk *docker.Client, a store
 	d.sweepCompose(ctx, dk, a, d.Store.PruneReleases(a.Name, d.keepReleases(a)), log)
 }
 
-// sweepCompose deletes the model files of finished-with releases and the images no remaining
-// model uses.
+// sweepCompose deletes the model files and the project-file folders of finished-with releases,
+// and the images no remaining model uses. A folder stays while a remaining model reads it (a
+// rollback release runs its target's model).
 func (d *Deployer) sweepCompose(ctx context.Context, dk *docker.Client, a store.App, pruned []store.Release, log io.Writer) {
 	if len(pruned) == 0 {
 		return
 	}
-	inUse := map[string]bool{}
+	inUse, filesInUse := map[string]bool{}, map[string]bool{}
 	for _, r := range d.Store.ListReleases(a.Name, 500) {
 		if r.Status == store.ReleasePruned {
 			continue
 		}
 		for _, img := range d.composeModelImages(a.Name, r.Seq) {
 			inUse[img] = true
+		}
+		for _, f := range d.composeFilesUsed(a.Name, r.Seq) {
+			filesInUse[f] = true
 		}
 	}
 	for _, r := range pruned {
@@ -714,6 +728,11 @@ func (d *Deployer) sweepCompose(ctx context.Context, dk *docker.Client, a store.
 				if _, err := dk.RemoveImage(ctx, img, false); err != nil && !docker.IsNotFound(err) && !docker.IsConflict(err) {
 					fmt.Fprintf(log, "AVISO: não consegui remover a imagem %s: %v\n", img, err)
 				}
+			}
+		}
+		for _, f := range append(d.composeFilesUsed(a.Name, r.Seq), d.composeFiles(a.Name, r.Seq)) {
+			if !filesInUse[f] {
+				_ = os.RemoveAll(f)
 			}
 		}
 		_ = os.Remove(d.composeModel(a.Name, r.Seq))
@@ -735,7 +754,8 @@ func (d *Deployer) composeModelImages(app string, seq int) []string {
 }
 
 // composeRollbackArt rebuilds the artifact of an earlier release from its model and metadata,
-// copying both to the new release.
+// copying both to the new release. The copy still reads the target's files-<seq>, which
+// sweepCompose keeps while any remaining model does.
 func (d *Deployer) composeRollbackArt(a store.App, target, rel store.Release) (artifact, error) {
 	raw, err := os.ReadFile(d.composeModel(a.Name, target.Seq))
 	if err != nil {

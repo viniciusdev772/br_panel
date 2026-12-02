@@ -48,21 +48,7 @@ func TestRealComposeDeployRedeployRollbackRemove(t *testing.T) {
 	dk := dockertest.RequireDaemon(t)
 	dockertest.RealImage(t, dk, realNginx)
 	dockertest.RealImage(t, dk, realAlpine)
-	data := t.TempDir()
-	st := openTestStore(t)
-	box, err := secretbox.Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	st.UseKey(box)
-	set := settings.Default()
-	set.AppUser = ""
-	set.NginxDir, set.AcmeRoot, set.UnitDir = filepath.Join(data, "nginx"), filepath.Join(data, "acme"), filepath.Join(data, "units")
-	d := New(st, data, func() settings.Settings { return set }, func() *githubapp.Client { return nil })
-	d.Docker = func() *docker.Client { return dk }
-	_ = os.MkdirAll(filepath.Join(data, "logs"), 0o755)
-	d.dk.stable = 200 * time.Millisecond
-	fakeBin(t, map[string]string{"nginx": "exit 0", "systemctl": "exit 0", "certbot": "exit 0"})
+	d, st := realComposeDeployer(t, dk)
 
 	name := dockertest.Unique("wp12")
 	project := composeProject(name)
@@ -146,4 +132,26 @@ func TestRealComposeDeployRedeployRollbackRemove(t *testing.T) {
 	if len(nets) != 0 {
 		t.Fatalf("sobrou a rede do projeto: %v", nets)
 	}
+}
+
+// realComposeDeployer is a Deployer on the real daemon, with Nginx, systemctl and certbot faked.
+func realComposeDeployer(t *testing.T, dk *docker.Client) (*Deployer, *store.Store) {
+	t.Helper()
+	data := t.TempDir()
+	st := openTestStore(t)
+	box, err := secretbox.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.UseKey(box)
+	set := settings.Default()
+	set.AppUser = ""
+	set.NginxDir, set.AcmeRoot, set.UnitDir = filepath.Join(data, "nginx"), filepath.Join(data, "acme"), filepath.Join(data, "units")
+	d := New(st, data, func() settings.Settings { return set }, func() *githubapp.Client { return nil })
+	d.Docker = func() *docker.Client { return dk }
+	_ = os.MkdirAll(filepath.Join(data, "logs"), 0o755)
+	d.dk.stable = 200 * time.Millisecond
+	d.gitProtocols = "file:https:ssh" // the repository of a test is a local folder
+	fakeBin(t, map[string]string{"nginx": "exit 0", "systemctl": "exit 0", "certbot": "exit 0"})
+	return d, st
 }

@@ -31,7 +31,9 @@ type Policy struct {
 	Release int    // release sequence, part of the tag of the images built for it (brpanel/<app>/<service>:r<seq>)
 	// Dir is the project directory (the checkout, or the folder of an inline file): build contexts,
 	// env files, secrets and read-only binds must lie under it. FilesDir is the panel's file mounts
-	// of the app (read-only binds); VolumesDir is where named volumes become folders.
+	// of the app (read-only binds); VolumesDir is where named volumes become folders. The deploy
+	// then copies what the model reads from the checkout into a folder of the release
+	// (RewriteHostPaths), so later checkouts never reach a release that is already running.
 	Dir, FilesDir, VolumesDir string
 
 	IngressService  string // "" = the only service with exactly one port
@@ -1253,6 +1255,61 @@ func ModelImages(model map[string]any) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// RewriteHostPaths calls fn with every host path of a sanitized model that is read again after the
+// deploy, each time compose loads the model or Docker starts a container: bind sources (named
+// volumes included, they are binds by now), env_file paths and the file of secrets and configs.
+// What fn returns replaces the path. Build contexts are left out on purpose: `up` always runs with
+// --no-build, so only the build of the release itself reads them.
+func RewriteHostPaths(model map[string]any, fn func(string) (string, error)) error {
+	svcs := asMap(model["services"])
+	for _, name := range sortedKeys(svcs) {
+		svc := asMap(svcs[name])
+		for _, e := range asList(svc["volumes"]) {
+			m := asMap(e)
+			if m == nil || str(m["type"]) != "bind" {
+				continue
+			}
+			p, err := fn(str(m["source"]))
+			if err != nil {
+				return err
+			}
+			m["source"] = p
+		}
+		envs := asList(svc["env_file"])
+		for i, e := range envs {
+			if m := asMap(e); m != nil {
+				p, err := fn(str(m["path"]))
+				if err != nil {
+					return err
+				}
+				m["path"] = p
+			} else if s, ok := e.(string); ok {
+				p, err := fn(s)
+				if err != nil {
+					return err
+				}
+				envs[i] = p
+			}
+		}
+	}
+	for _, top := range []string{"secrets", "configs"} {
+		objs := asMap(model[top])
+		for _, k := range sortedKeys(objs) {
+			o := asMap(objs[k])
+			f := str(o["file"])
+			if f == "" {
+				continue
+			}
+			p, err := fn(f)
+			if err != nil {
+				return err
+			}
+			o["file"] = p
+		}
+	}
+	return nil
 }
 
 // volumeFolder turns a volume key of the file into the name of its folder, which is also its name
