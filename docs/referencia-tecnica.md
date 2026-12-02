@@ -15,12 +15,21 @@ automático e faz deploy a cada push via GitHub App. UI em Material 3 (Material 
 curl -fsSL https://raw.githubusercontent.com/viniciusdev772/br_panel/main/scripts/install.sh | sudo sh
 ```
 
-O script baixa o binário da última [release](https://github.com/viniciusdev772/br_panel/releases) (amd64 ou arm64),
-confere a soma SHA-256, instala em `/usr/local/bin/brpanel`, cria a unit systemd, inicia o serviço e imprime o link
-de configuração. Instala o `git` se faltar. Opções: `sh -s -- --with-nginx` (instala também nginx e certbot, para
-domínios e SSL) e `sh -s -- --version v0.1.0` (uma versão específica). Rodar de novo **atualiza** o binário (o
-anterior fica em `brpanel.bak`) e preserva a unit e os dados. Prefere ler antes de executar? O script é
-[`scripts/install.sh`](scripts/install.sh).
+O script **compila o painel no próprio servidor**, sem depender de binário publicado:
+
+1. clona o repositório inteiro (com histórico e tags) em `/opt/brpanel/src`; numa atualização, só busca as mudanças;
+2. instala o Go oficial mais recente em `/opt/brpanel/go`, só para o painel, conferindo o SHA-256 do arquivo
+   (baixado de `dl.google.com`) com a lista publicada em `go.dev`. Um Go já instalado ali é reaproveitado se atender
+   ao `go.mod`; outro Go do servidor não é tocado;
+3. se houver menos de 1,5 GB livres (RAM + swap), cria 2 GB de swap temporário para compilar e apaga no fim;
+4. compila (`CGO_ENABLED=0`, `-trimpath`, versão de `git describe`), com cache em `/opt/brpanel/cache`, e instala em
+   `/usr/local/bin/brpanel`;
+5. cria a unit systemd (só na primeira vez), inicia o serviço e imprime o link de configuração.
+
+Instala `git` e `curl` se faltarem (amd64 ou arm64). Opções: `sh -s -- --with-nginx` (instala também nginx e
+certbot, para domínios e SSL) e `sh -s -- --ref v0.13.0` (uma tag, branch ou commit em vez da `main`; `--version`
+continua aceito). Rodar de novo **atualiza** o código e recompila (o binário anterior fica em `brpanel.bak`) e
+preserva a unit e os dados. Prefere ler antes de executar? O script é [`scripts/install.sh`](scripts/install.sh).
 
 ### Compilar do código-fonte
 

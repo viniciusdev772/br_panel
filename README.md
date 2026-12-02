@@ -46,7 +46,7 @@ Você precisa de um servidor com Ubuntu ou Debian e acesso de administrador. Col
 curl -fsSL https://raw.githubusercontent.com/viniciusdev772/br_panel/main/scripts/install.sh | sudo sh
 ```
 
-No final, ele mostra um link. Abra esse link no navegador, crie o seu usuário e pronto. Para atualizar o painel mais tarde, rode o mesmo comando de novo. Os seus projetos e dados ficam como estão.
+O comando baixa o código do painel e o compila no próprio servidor (leva de 1 a 5 minutos na primeira vez). No final, ele mostra um link. Abra esse link no navegador, crie o seu usuário e pronto. Para atualizar o painel mais tarde, rode o mesmo comando de novo: ele baixa só as mudanças e recompila. Os seus projetos e dados ficam como estão.
 
 Quer ler o comando antes de executar? Ele está em [`scripts/install.sh`](scripts/install.sh).
 
