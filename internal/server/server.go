@@ -45,13 +45,13 @@ type Config struct {
 
 // Server wires the HTTP handlers to the store, the deployer and the live settings.
 type Server struct {
-	cfg   Config
-	dep   *deploy.Deployer
-	dbm   *dbengine.Manager
-	node  *nodeenv.Installer
-	store *store.Store
-	auth  *auth.Auth
-	tmpl  map[string]*template.Template
+	cfg    Config
+	dep    *deploy.Deployer
+	dbm    *dbengine.Manager
+	node   *nodeenv.Installer
+	store  *store.Store
+	auth   *auth.Auth
+	tmpl   map[string]*template.Template
 	assets assets // embedded static files, hashed and pre-compressed at start
 
 	setMu sync.RWMutex
@@ -360,7 +360,7 @@ type page struct {
 	HasCF          bool
 	HasAI          bool // an API key for the assistant is saved
 	AIReady        bool // the assistant has a model and can be used
-	Checks        []settings.Check
+	Checks         []settings.Check
 	Form           map[string]string // submitted values to refill on errors
 }
 
