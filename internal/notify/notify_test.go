@@ -89,6 +89,15 @@ func TestSlackPayload(t *testing.T) {
 	if len(m) != 1 || m["text"] != "*Deploy falhou* — loja\nDeploy falhou" {
 		t.Fatalf("payload do Slack: %s", c.body)
 	}
+	// A message must never mention anyone: Slack reads <!channel> unless < > & are escaped.
+	bad := ev
+	bad.Message = "erro <!channel> & <@U123>"
+	if err := Send(context.Background(), Channel{Kind: Slack, URL: c.srv.URL + "/services/T/B/x", Private: true}, bad); err != nil {
+		t.Fatal(err)
+	}
+	if m := decode(t, c.body); m["text"] != "*Deploy falhou* — loja\nerro &lt;!channel&gt; &amp; &lt;@U123&gt;" {
+		t.Fatalf("payload do Slack sem escape: %s", c.body)
+	}
 }
 
 func TestTelegramPayload(t *testing.T) {

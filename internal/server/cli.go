@@ -87,7 +87,11 @@ func (s *Server) appInfo(a store.App) cli.AppInfo {
 		if rel, ok := s.store.ActiveRelease(a.Name); ok {
 			info.ActiveRelease = rel.Seq
 		}
-		info.ReleasesKept = len(s.store.ListReleases(a.Name, 0))
+		for _, r := range s.store.ListReleases(a.Name, 0) { // kept = still has its image (or model); pruned rows are history
+			if r.Status != store.ReleasePruned && r.Status != store.ReleaseFailed {
+				info.ReleasesKept++
+			}
+		}
 	}
 	scan := s.dep.RepoScan(a.Name)
 	info.Monorepo = scan.Monorepo

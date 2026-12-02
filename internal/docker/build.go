@@ -112,6 +112,23 @@ func (s BuildSpec) validate() error {
 	return nil
 }
 
+// ErrNoBuildx is returned by Build when the buildx plugin is missing and the CLI is 23.0 or newer:
+// from that release on `DOCKER_BUILDKIT=1 docker build` stops at once without the plugin ("BuildKit
+// is enabled but the buildx component is missing"), and the legacy builder cannot run the
+// panel's Dockerfiles (secret and cache mounts).
+var ErrNoBuildx = errors.New("o plugin buildx do Docker não está instalado e, a partir do Docker 23, os builds de imagem precisam dele: instale o pacote docker-buildx-plugin (ou docker-buildx, no Docker da distribuição) e faça o deploy de novo")
+
+// builtinBuildKit reports whether `docker build` can still run BuildKit without the buildx plugin,
+// as the CLI did up to 20.10 and 22.06. An unknown version gets the benefit of the doubt: the
+// build itself then says what is wrong.
+func (c *Client) builtinBuildKit(ctx context.Context) bool {
+	v, err := c.cliOutput(ctx, "version", "--format", "{{.Client.Version}}")
+	if err != nil || len(versionParts(v)) == 0 {
+		return true
+	}
+	return !VersionAtLeast(v, "23")
+}
+
 // hasBuildx reports whether `docker buildx` works. A positive answer is remembered; a negative one
 // is asked again next time (the installer may add the plugin while the panel runs).
 func (c *Client) hasBuildx(ctx context.Context) bool {
@@ -165,8 +182,9 @@ func buildArgs(spec BuildSpec, buildx bool) []string {
 }
 
 // Build builds an image with `docker buildx build` (falling back to `docker build` with BuildKit
-// when buildx is missing) and loads it into the daemon. Output goes to log. The build runs under
-// the default `docker` driver, so concurrent builds are the caller's to serialise.
+// when buildx is missing and the CLI still has BuildKit built in, before 23.0; ErrNoBuildx
+// otherwise) and loads it into the daemon. Output goes to log. The build runs under the default
+// `docker` driver, so concurrent builds are the caller's to serialise.
 func (c *Client) Build(ctx context.Context, log io.Writer, spec BuildSpec) error {
 	if err := spec.validate(); err != nil {
 		return err
@@ -180,6 +198,9 @@ func (c *Client) Build(ctx context.Context, log io.Writer, spec BuildSpec) error
 	}
 	spec.Dockerfile = dfile
 	buildx := c.hasBuildx(ctx)
+	if !buildx && !c.builtinBuildKit(ctx) {
+		return ErrNoBuildx
+	}
 	cfgDir, cleanup, err := c.tempConfig(spec.Auth)
 	if err != nil {
 		return err

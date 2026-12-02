@@ -144,6 +144,10 @@ func TestPanelVhostHasQuietDeployLocation(t *testing.T) {
 	if i < 0 || !strings.Contains(panel[i:], "proxy_pass http://127.0.0.1:8080;") {
 		t.Fatalf("faltou o bloco sem log para /hooks/deploy/:\n%s", panel)
 	}
+	// An upstream failure logs the request line (with the secret) in the error log.
+	if !strings.Contains(panel[i:], "error_log /dev/null crit;") {
+		t.Fatalf("o bloco de deploy ainda grava o caminho no error_log:\n%s", panel)
+	}
 	app := renderVhost(Site{Key: "web", Domain: "app.exemplo.com", Upstream: "127.0.0.1:3000"}, testEnv("/var/www/acme", true))
 	if strings.Contains(app, "/hooks/deploy/") || strings.Contains(app, "access_log off") {
 		t.Error("só o vhost do painel tem o bloco de deploy")

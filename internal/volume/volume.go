@@ -281,25 +281,49 @@ func ChownTree(dir, username string) error {
 	}
 	uid, _ := strconv.Atoi(u.Uid)
 	gid, _ := strconv.Atoi(u.Gid)
-	return filepath.WalkDir(dir, func(p string, _ fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		return os.Lchown(p, uid, gid)
-	})
+	// The app may be running and swap a directory for a link during the walk: go through the same
+	// os.Root walk as ChownTreeIDs so no path outside dir is ever chowned.
+	return ChownTreeIDs(dir, uid, gid)
 }
 
 // ChownTreeIDs is ChownTree for a numeric uid:gid (the owner of a Docker image's user, which has
 // no name on the host).
+//
+// The folder may be in use by a running container, whose root can swap a directory for a link
+// between the walk and the chown: every lookup goes through an os.Root, which refuses a path that
+// leaves dir, so a swapped link can never hand a file of the host to the container's user.
 func ChownTreeIDs(dir string, uid, gid int) error {
+	return chownIDs(dir, uid, gid, func(fs.FileInfo) bool { return true })
+}
+
+// ChownRootOwnedIDs gives uid:gid only the entries of dir that belong to root (0:0): what a restore
+// extracted with the owners its archive recorded keeps them, and what an archive made without
+// them (every entry 0:0) goes to the image user.
+func ChownRootOwnedIDs(dir string, uid, gid int) error {
+	return chownIDs(dir, uid, gid, rootOwned)
+}
+
+func chownIDs(dir string, uid, gid int, want func(fs.FileInfo) bool) error {
 	if uid < 0 || gid < 0 {
 		return errors.New("uid/gid inválido")
 	}
-	return filepath.WalkDir(dir, func(p string, _ fs.DirEntry, err error) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return fs.WalkDir(root.FS(), ".", func(p string, _ fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		return os.Lchown(p, uid, gid)
+		fi, err := root.Lstat(p)
+		if err != nil {
+			return err
+		}
+		if !want(fi) {
+			return nil
+		}
+		return root.Lchown(p, uid, gid)
 	})
 }
 

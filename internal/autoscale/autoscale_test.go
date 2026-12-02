@@ -227,3 +227,22 @@ func TestFailedScaleStartsTheCooldownAndLeavesAnEvent(t *testing.T) {
 		t.Errorf("eventos: %+v", ev)
 	}
 }
+
+func TestScalableGoesByActiveReleaseForDocker(t *testing.T) {
+	cases := []struct {
+		name string
+		app  store.App
+		want bool
+	}{
+		{"systemd deployed", store.App{Status: store.StatusDeployed}, true},
+		{"systemd failed", store.App{Status: store.StatusFailed}, false},
+		{"docker failed but serving", store.App{Runtime: store.RuntimeDocker, Status: store.StatusFailed, ActiveRelease: 3}, true},
+		{"docker never live", store.App{Runtime: store.RuntimeDocker, Status: store.StatusFailed}, false},
+		{"docker deploying", store.App{Runtime: store.RuntimeDocker, Status: store.StatusDeploying, ActiveRelease: 3}, false},
+	}
+	for _, c := range cases {
+		if got := scalable(c.app); got != c.want {
+			t.Errorf("%s: scalable = %v, want %v", c.name, got, c.want)
+		}
+	}
+}

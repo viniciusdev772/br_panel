@@ -28,6 +28,10 @@ var (
 	withheld = set("apps exec", "guide", "skills install", "version", "update", "help", "apps wait", "apps env", "apps auth-add", "apps auth-remove",
 		"dbs regenerate", "docker registry-add", "login", "logout", "whoami", "tokens list", "tokens create", "tokens revoke", "raw",
 		"notify add", "apps hook", "backup-target add") // notify add carries addresses and tokens; apps hook prints a secret; backup-target add takes a secret key
+
+	// localFileFlags read a file of the computer the CLI runs on. The assistant runs the CLI inside
+	// the panel, as root, so such a flag would read any file of the server: it is never offered.
+	localFileFlags = set("compose-inline-file")
 )
 
 func set(names ...string) map[string]bool {
@@ -59,6 +63,8 @@ func Tools() []Tool {
 		}
 		for _, f := range c.Flags {
 			switch {
+			case localFileFlags[f.Name]:
+				continue
 			case f.Value == "":
 				props[f.Name] = obj{"type": "boolean", "description": f.Desc}
 			case repeats(f):
@@ -100,7 +106,9 @@ func Argv(tool string, args json.RawMessage, yes bool) ([]string, error) {
 	}
 	flags := map[string]cli.Flag{}
 	for _, f := range c.Flags {
-		flags[f.Name] = f
+		if !localFileFlags[f.Name] {
+			flags[f.Name] = f
+		}
 	}
 	keys := make([]string, 0, len(in))
 	for k := range in {

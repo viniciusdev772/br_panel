@@ -127,15 +127,23 @@ func (d *Deployer) Control(a store.App, action string) (string, error) {
 	default:
 		return "", fmt.Errorf("ação desconhecida: %q", action)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	unlock, err := d.lockApp(ctx, a.Name)
+	// The wait for the lock stays under the HTTP server's 30 s write timeout (a deploy can hold it
+	// for minutes), and says why instead of failing with nothing to show.
+	lctx, lcancel := context.WithTimeout(context.Background(), controlLockWait)
+	unlock, err := d.lockApp(lctx, a.Name)
+	lcancel()
 	if err != nil {
-		return "", err
+		msg := "outra operação deste app (deploy, escala ou reinício) está em andamento; tente de novo quando ela terminar"
+		return msg, errors.New(msg)
 	}
 	defer unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
 	return d.backendFor(a).control(ctx, a, action)
 }
+
+// controlLockWait is how long Control waits for another operation on the same app.
+const controlLockWait = 20 * time.Second
 
 // StopForMaintenance stops every instance so that the files under them can be replaced (a volume
 // restore). Pair it with StartAfter.

@@ -386,6 +386,36 @@ func TestReleaseLifecycle(t *testing.T) {
 	}
 }
 
+// A first release whose activation failed after ActivateRelease must not stay "in service".
+func TestRetractRelease(t *testing.T) {
+	s, _ := newTestStore(t)
+	s.UseKey(testBox(t))
+	if err := s.Create(App{Name: "site", Repo: "-", Branch: "main", Port: 3100, Runtime: RuntimeDocker}); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := s.BeginRelease("site", "manual", "", "", ReleaseSnapshot{})
+	if err := s.FinishRelease(r.ID, ReleaseRetired, "brpanel/site:r1", "sha256:x", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ActivateRelease("site", r.ID, 0, 1, 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RetractRelease("site", r.ID, "nginx falhou"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.ActiveRelease("site"); ok {
+		t.Error("a release continua no ar")
+	}
+	a, _ := s.Get("site")
+	if a.ActiveRelease != 0 || a.ActiveN != 0 || a.PortOff != 0 {
+		t.Errorf("estado vivo não foi limpo: %+v", a)
+	}
+	got, _ := s.GetRelease("site", r.Seq)
+	if got.Status != ReleaseFailed || got.Error != "nginx falhou" {
+		t.Errorf("release = %+v", got)
+	}
+}
+
 func TestPruneReleasesAndImageRefs(t *testing.T) {
 	s, _ := newTestStore(t)
 	s.UseKey(testBox(t))
@@ -442,6 +472,42 @@ func TestPruneReleasesAndImageRefs(t *testing.T) {
 	}
 	if s.ImageReferenced("") || s.ImageReferenced("brpanel/site:r2") {
 		t.Error("r2 está podada; vazio nunca é referência")
+	}
+}
+
+// Failed deploys do not take places of the rollback window: after a run of failures and one
+// success, the previous good version is still there to go back to.
+func TestPruneReleasesFailuresDoNotPushOutGoodVersions(t *testing.T) {
+	s, _ := newTestStore(t)
+	s.UseKey(testBox(t))
+	if err := s.Create(App{Name: "site", Repo: "-", Branch: "main", Port: 3100, Runtime: RuntimeDocker}); err != nil {
+		t.Fatal(err)
+	}
+	status := []string{ReleaseRetired, ReleaseRetired, ReleaseRetired, ReleaseFailed, ReleaseFailed, ReleaseFailed, ReleaseRetired}
+	var ids []int64
+	for i, st := range status {
+		r, err := s.BeginRelease("site", "t", "", "", ReleaseSnapshot{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.FinishRelease(r.ID, st, fmt.Sprintf("brpanel/site:r%d", i+1), "", ""); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, r.ID)
+	}
+	if err := s.ActivateRelease("site", ids[6], 0, 1, 1); err != nil { // v7 is the new one in service
+		t.Fatal(err)
+	}
+	var seqs []int
+	for _, p := range s.PruneReleases("site", 3) {
+		seqs = append(seqs, p.Seq)
+	}
+	// window: v7 (active), v3, v2; v6 and v5 are recent failures (history); v4 and v1 go.
+	if !reflect.DeepEqual(seqs, []int{4, 1}) {
+		t.Fatalf("podadas = %v, quero [4 1]", seqs)
+	}
+	if got, _ := s.GetRelease("site", 3); got.Status != ReleaseRetired {
+		t.Errorf("a última versão boa antes das falhas foi podada: %s", got.Status)
 	}
 }
 

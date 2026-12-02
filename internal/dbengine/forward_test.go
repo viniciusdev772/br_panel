@@ -179,7 +179,8 @@ func TestForwardStateNotPossibleOnStandardPort(t *testing.T) {
 
 func TestRenderForwardSpecHostNetwork(t *testing.T) {
 	sock, svc := renderForwardSpec(fwdSpec{DB: "pg", ListenHost: "10.250.0.1", Listen: 5433, Target: 5433, Proxyd: "/p", Allow: "10.250.0.0/29"})
-	for _, want := range []string{"ListenStream=10.250.0.1:5433\n", "FreeBind=true", "After=docker.service"} {
+	// The socket unit filters who connects: the service's list does not cover a passed socket.
+	for _, want := range []string{"ListenStream=10.250.0.1:5433\n", "FreeBind=true", "After=docker.service", "IPAddressDeny=any\nIPAddressAllow=10.250.0.0/29\n"} {
 		if !strings.Contains(sock, want) {
 			t.Errorf("socket sem %q:\n%s", want, sock)
 		}

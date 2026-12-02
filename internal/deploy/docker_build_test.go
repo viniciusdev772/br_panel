@@ -354,14 +354,44 @@ func TestBuildsRunOneAtATime(t *testing.T) {
 	rel2()
 }
 
+// The registry credential reaches a private base image in a later stage, and never another host.
+func TestBuildAuthLooksAtEveryStage(t *testing.T) {
+	r := newDockerRig(t)
+	if err := r.st.AddRegistry(store.Registry{Name: "ghcr", Server: "ghcr.io", Username: "eu", Password: "senha-de-exemplo"}); err != nil {
+		t.Fatal(err)
+	}
+	df := filepath.Join(t.TempDir(), "Dockerfile")
+	if err := os.WriteFile(df, []byte("FROM node:20 AS build\nRUN true\nFROM ghcr.io/dono/runtime:1\nCOPY --from=build /x /x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if au := r.d.buildAuth("ghcr", df); au == nil || au.Username != "eu" {
+		t.Fatalf("auth = %+v, want the ghcr credential", au)
+	}
+	public := filepath.Join(t.TempDir(), "Dockerfile")
+	_ = os.WriteFile(public, []byte("FROM node:20\n"), 0o600)
+	if au := r.d.buildAuth("ghcr", public); au != nil {
+		t.Fatalf("credential sent for another host: %+v", au)
+	}
+}
+
 func TestRedactAndTail(t *testing.T) {
 	var out bytes.Buffer
-	w := redact(&out, []string{"abc12345", "ab"})
+	w, flush := redact(&out, []string{"abc12345", "ab"})
 	if n, err := w.Write([]byte("x abc12345 y ab z\n")); n != 18 || err != nil {
 		t.Fatalf("%d %v", n, err)
 	}
 	if out.String() != "x *** y ab z\n" {
 		t.Errorf("out = %q (segredos curtos demais ficam como estão)", out.String())
+	}
+	// A secret cut in two by the chunks of the output is still hidden, and the end of a line
+	// without a newline comes out on flush.
+	out.Reset()
+	for _, p := range []string{"token=abc1", "2345 ok\nfim abc", "12345"} {
+		_, _ = w.Write([]byte(p))
+	}
+	flush()
+	if out.String() != "token=*** ok\nfim ***" {
+		t.Errorf("out = %q", out.String())
 	}
 	tl := &tailBuffer{max: 4}
 	_, _ = tl.Write([]byte("abcdefgh"))

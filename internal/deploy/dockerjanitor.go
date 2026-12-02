@@ -32,13 +32,26 @@ const (
 func (d *Deployer) dockerKeep(spec docker.PruneSpec) docker.PruneSpec {
 	tags, ids := map[string]bool{}, map[string]bool{}
 	active := map[string]int{}
+	compose := map[string]bool{} // compose apps in service: their containers carry no release label
 	for _, a := range d.Store.List() {
+		if a.IsDocker() && a.Docker.Source == "compose" {
+			if _, ok := d.Store.ActiveRelease(a.Name); ok {
+				compose[a.Name] = true
+			}
+		}
 		for _, r := range d.Store.ListReleases(a.Name, 0) {
 			if r.Status == store.ReleasePruned || r.Status == store.ReleaseFailed {
 				continue
 			}
 			if r.Image != "" {
-				tags[r.Image] = true
+				tags[imageKey(r.Image)] = true
+			}
+			// A compose release has no image of its own: its model names the images (pulled ones
+			// included) that a rollback to it starts again without a pull.
+			if a.IsDocker() && a.Docker.Source == "compose" {
+				for _, img := range d.composeModelImages(a.Name, r.Seq) {
+					tags[imageKey(img)] = true
+				}
 			}
 			if r.ImageID != "" {
 				ids[r.ImageID] = true
@@ -49,7 +62,7 @@ func (d *Deployer) dockerKeep(spec docker.PruneSpec) docker.PruneSpec {
 		}
 		// An `image` app keeps its upstream reference too: it is what a re-pull would use.
 		if ref := a.Docker.Image; ref != "" {
-			tags[ref] = true
+			tags[imageKey(ref)] = true
 		}
 	}
 	spec.KeepImage = func(i docker.ImageSummary) bool {
@@ -57,7 +70,7 @@ func (d *Deployer) dockerKeep(spec docker.PruneSpec) docker.PruneSpec {
 			return true
 		}
 		for _, t := range i.RepoTags {
-			if tags[t] {
+			if tags[imageKey(t)] {
 				return true
 			}
 		}
@@ -68,10 +81,33 @@ func (d *Deployer) dockerKeep(spec docker.PruneSpec) docker.PruneSpec {
 		if app == "" {
 			return false
 		}
+		// A stopped compose project (the owner's "stop", or a one-shot service that finished) is
+		// started again by `compose start`, which needs its containers.
+		if compose[app] && c.Labels[composeLabelProj] == composeProject(app) {
+			return true
+		}
 		seq, ok := active[app]
 		return ok && c.Labels["brpanel.release"] == fmt.Sprint(seq)
 	}
 	return spec
+}
+
+// ImageKeeper returns the test the prune uses to spare an image (brpanel/ tags, the images of
+// every kept release, compose models included, and the upstream reference of image apps). The
+// Docker page applies it too: removing such an image by hand would break a rollback that is
+// supposed to start again without a pull.
+func (d *Deployer) ImageKeeper() func(docker.ImageSummary) bool {
+	keep := d.dockerKeep(docker.PruneSpec{}).KeepImage
+	return func(i docker.ImageSummary) bool { return docker.IsReleaseImage(i) || keep(i) }
+}
+
+// imageKey is the canonical spelling of an image reference: "redis:7" in a model and
+// "docker.io/library/redis:7" in an app (or the other way round) are the same tag.
+func imageKey(ref string) string {
+	if r, err := docker.ParseRef(ref); err == nil {
+		return r.String()
+	}
+	return ref
 }
 
 // PruneDocker runs a prune with the store's protections. It refuses while a deploy runs.
@@ -139,6 +175,7 @@ func (d *Deployer) janitorTick(ctx context.Context, now time.Time) {
 	if _, err := dk.Ping(ctx); err != nil {
 		return // no Docker: nothing to clean, and never an error
 	}
+	d.sweepOrphans(ctx, dk)
 	if d.diskLowNow(ctx, dk) {
 		if last, ok := d.Store.LastEvent("docker", pruneResource); !ok || now.Sub(last.TS) >= time.Hour {
 			res, err := d.PruneSafe(ctx, "pouco espaço em disco", true)
@@ -165,6 +202,26 @@ func (d *Deployer) janitorTick(ctx context.Context, now time.Time) {
 		return
 	}
 	_, _ = d.PruneSafe(ctx, "agendada", false)
+}
+
+// sweepOrphans removes the app containers whose app no longer exists (or no longer runs in
+// Docker). An app deleted while the daemon did not answer keeps its containers, restarted by their
+// unless-stopped policy and holding their ports, and Reconcile only runs when the panel starts.
+func (d *Deployer) sweepOrphans(ctx context.Context, dk *docker.Client) {
+	list, err := dk.ListContainers(ctx, docker.ListOpts{All: true, Filters: map[string][]string{"label": {labelManaged + "=1", labelKind + "=app"}}})
+	if err != nil {
+		return
+	}
+	var gone []string
+	for _, c := range list {
+		if a, ok := d.Store.Get(c.Labels[labelApp]); !ok || !a.IsDocker() {
+			gone = append(gone, c.ID)
+		}
+	}
+	if len(gone) > 0 {
+		removeContainers(dk, 5, gone...)
+		d.invalidateList()
+	}
 }
 
 // diskLowNow looks at the filesystem that holds Docker's data.

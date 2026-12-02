@@ -219,12 +219,19 @@ func (d *Deployer) execJobDocker(ctx context.Context, a store.App, j store.Job, 
 		Env: []string{"BRPANEL_APP=" + a.Name, "BRPANEL_JOB=" + j.Name},
 	}, w, w)
 	if err != nil {
-		if strings.Contains(err.Error(), "executable file not found") || strings.Contains(err.Error(), "no such file") {
-			return -1, errors.New("a imagem não tem /bin/sh; tarefas precisam de um shell no contêiner")
-		}
 		return -1, err
 	}
+	if execNotFound(res.ExitCode, w.String()) {
+		return -1, errors.New("a imagem não tem /bin/sh; tarefas precisam de um shell no contêiner")
+	}
 	return res.ExitCode, nil
+}
+
+// execNotFound reports a command the container could not even start. The daemon does not answer
+// that with an API error: the exec "succeeds", the runtime's message ("OCI runtime exec failed:
+// ... executable file not found") goes into the output stream and the exit code is 126 or 127.
+func execNotFound(code int, output string) bool {
+	return (code == 126 || code == 127) && strings.Contains(output, "OCI runtime exec failed")
 }
 
 // jobContainer finds the running container a task of a docker app executes in, through the docker

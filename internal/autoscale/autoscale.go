@@ -178,7 +178,9 @@ func Run(ctx context.Context, st *store.Store, sc Scaler) {
 func tick(ctx context.Context, st *store.Store, sc Scaler, now time.Time) {
 	for _, a := range st.List() {
 		// A deploy rewrites the instances itself; and an app that never deployed has nothing to scale.
-		if !a.AutoScale.Enabled || a.Status != store.StatusDeployed {
+		// A docker app whose last deploy failed still serves its previous release (blue/green keeps
+		// it live), so it goes by the active release, not by the status.
+		if !a.AutoScale.Enabled || !scalable(a) {
 			continue
 		}
 		d := Decide(a, st.Metrics(a.Name, now.Add(-(InPeriods+3)*time.Minute), Bucket), now)
@@ -186,6 +188,17 @@ func tick(ctx context.Context, st *store.Store, sc Scaler, now time.Time) {
 			scale(ctx, st, sc, a, cur, d, now)
 		}
 	}
+}
+
+// scalable reports whether a has live instances that the autoscaler may resize.
+func scalable(a store.App) bool {
+	if a.Deploying() {
+		return false
+	}
+	if a.Runtime == store.RuntimeDocker {
+		return a.ActiveRelease != 0
+	}
+	return a.Status == store.StatusDeployed
 }
 
 func scale(ctx context.Context, st *store.Store, sc Scaler, a store.App, cur int, d Decision, now time.Time) {

@@ -15,12 +15,21 @@ automático e faz deploy a cada push via GitHub App. UI em Material 3 (Material 
 curl -fsSL https://raw.githubusercontent.com/viniciusdev772/br_panel/main/scripts/install.sh | sudo sh
 ```
 
-O script baixa o binário da última [release](https://github.com/viniciusdev772/br_panel/releases) (amd64 ou arm64),
-confere a soma SHA-256, instala em `/usr/local/bin/brpanel`, cria a unit systemd, inicia o serviço e imprime o link
-de configuração. Instala o `git` se faltar. Opções: `sh -s -- --with-nginx` (instala também nginx e certbot, para
-domínios e SSL) e `sh -s -- --version v0.1.0` (uma versão específica). Rodar de novo **atualiza** o binário (o
-anterior fica em `brpanel.bak`) e preserva a unit e os dados. Prefere ler antes de executar? O script é
-[`scripts/install.sh`](scripts/install.sh).
+O script **compila o painel no próprio servidor**, sem depender de binário publicado:
+
+1. clona o repositório inteiro (com histórico e tags) em `/opt/brpanel/src`; numa atualização, só busca as mudanças;
+2. instala o Go oficial mais recente em `/opt/brpanel/go`, só para o painel, conferindo o SHA-256 do arquivo
+   (baixado de `dl.google.com`) com a lista publicada em `go.dev`. Um Go já instalado ali é reaproveitado se atender
+   ao `go.mod`; outro Go do servidor não é tocado;
+3. se houver menos de 1,5 GB livres (RAM + swap), cria 2 GB de swap temporário para compilar e apaga no fim;
+4. compila (`CGO_ENABLED=0`, `-trimpath`, versão de `git describe`), com cache em `/opt/brpanel/cache`, e instala em
+   `/usr/local/bin/brpanel`;
+5. cria a unit systemd (só na primeira vez), inicia o serviço e imprime o link de configuração.
+
+Instala `git` e `curl` se faltarem (amd64 ou arm64). Opções: `sh -s -- --with-nginx` (instala também nginx e
+certbot, para domínios e SSL) e `sh -s -- --ref v0.13.0` (uma tag, branch ou commit em vez da `main`; `--version`
+continua aceito). Rodar de novo **atualiza** o código e recompila (o binário anterior fica em `brpanel.bak`) e
+preserva a unit e os dados. Prefere ler antes de executar? O script é [`scripts/install.sh`](scripts/install.sh).
 
 ### Compilar do código-fonte
 
@@ -446,8 +455,11 @@ nomes de contêiner e rede, capabilities permitidas, porta do contêiner, caminh
 nomes de segredo, comando em forma exec, destino de montagem, caminho relativo, origem de bind com resolução de
 atalhos, servidor de registro, sub-rede privada e as listas de origem/estratégia/endurecimento),
 `execx.RunOpts` (diretório, ambiente explícito, stdin e saída capturada) e, em `internal/volume`,
-`ArchiveNumeric`/`ExtractNumeric`/`ChownTreeIDs`, que mantêm o uid/gid numérico dos arquivos de um volume (apps
-Docker pertencem ao usuário da imagem, não a um usuário do servidor).
+`ArchiveNumeric`/`ExtractNumeric`/`ChownTreeIDs`/`ChownRootOwnedIDs`, que mantêm o uid/gid numérico dos arquivos de
+um volume (apps Docker pertencem ao usuário da imagem, não a um usuário do servidor). O backup de volume de um app
+Docker guarda os donos numéricos; a restauração os devolve e só entrega ao usuário da imagem o que veio como root
+(backups antigos). `ChownTreeIDs` passa por um `os.Root`: um atalho trocado pelo contêiner durante a varredura nunca
+leva o `chown` para fora da pasta.
 
 ### Contêineres alcançando bancos do servidor (`${{db.VAR}}`)
 
@@ -467,8 +479,11 @@ Para um banco **systemd** citado por um app em contêiner, o painel cria uma red
 `10.250.0.0/20`, `10.251.0.0/20`… o primeiro que não encontra rota, interface nem rede Docker, e gravado em
 `docker_host_subnet`) e um repasse `brpanelfwdh-<banco>.socket`/`.service` que escuta no **gateway** dessa rede
 (`FreeBind=true`, `After=docker.service`) e encaminha para o banco em `127.0.0.1` via `systemd-socket-proxyd`
-(o mesmo mecanismo do repasse de porta padrão). O serviço do repasse só fala com a `/29` e com loopback
-(`IPAddressDeny=any`, `IPAddressAllow=<sub-rede> 127.0.0.0/8`). O app entra **só** nas redes dos bancos que cita.
+(o mesmo mecanismo do repasse de porta padrão). O socket só aceita conexões vindas da `/29`
+(`IPAddressDeny=any`, `IPAddressAllow=<sub-rede>` no `.socket`: o gateway é um endereço do próprio servidor, que
+um contêiner de qualquer outra rede também alcança, e a lista do serviço não vale para o socket recebido por
+ativação) e o serviço do repasse só fala com a `/29` e com loopback (`IPAddressDeny=any`,
+`IPAddressAllow=<sub-rede> 127.0.0.0/8` no `.service`). O app entra **só** nas redes dos bancos que cita.
 Se o `ufw` estiver ativo, o painel acrescenta `ufw allow from <sub-rede> to <gateway> port <porta> proto tcp
 comment brpanel` (melhor esforço; falha vira linha no histórico). Recriar a rede (limpeza do Docker) devolve o
 mesmo endereço, lido da unit do repasse. Excluir o banco remove repasse, regra do ufw e rede. As units são
@@ -597,7 +612,8 @@ Configuração. Aqui o painel **não** cria nenhum app ou banco em contêiner ai
   `<Dockerfile>.dockerignore` (um atalho para `brpanel.db` seria lido como root), e `docker.Build` ainda confere por
   `EvalSymlinks` que o Dockerfile está dentro do contexto. Dockerfile fora do contexto é recusado.
 - **Build**: `docker buildx build --progress=plain --load --provenance=false --sbom=false` (ou `docker build` com BuildKit se
-  não houver buildx), com `-t brpanel/<app>:r<seq>`, rótulos `brpanel.app` e `brpanel.release`. `--pull` só quando
+  não houver buildx e a CLI for anterior ao Docker 23; da 23 em diante, sem o plugin buildx, o build para com a instrução de
+  instalar `docker-buildx-plugin`), com `-t brpanel/<app>:r<seq>`, rótulos `brpanel.app` e `brpanel.release`. `--pull` só quando
   `Pull` está marcado ou algum `FROM` é `latest`/sem versão (o Docker Hub limita downloads); `deploy --clean` usa `--no-cache`.
   O ambiente do processo é uma lista fixa (`PATH`, `HOME`, `DOCKER_HOST`, `DOCKER_CONFIG` temporário só com o registro
   escolhido) mais os valores dos segredos, que o CLI lê com `--secret id=NOME,env=NOME`: nunca vão para o argv. A saída do
@@ -643,11 +659,11 @@ Fluxo (`deploy/docker_compose.go`):
 1. Localiza o arquivo (`validate.RelPath` + `noSymlinks`) ou grava o texto colado em `<app>/compose/inline.yaml` (0600). **Antes** de o Compose rodar, uma leitura linha a linha do YAML recusa `include:`/`extends:` remotos (`oci://`, `git@`, `http`, `github.com`), com `..` ou absolutos, e confere os arquivos locais incluídos.
 2. Grava `<dados>/env/<app>.compose.env` (0600): `BRPANEL_PORT` e as variáveis do app com `${{db.VAR}}` resolvido; valores entre aspas simples (`\'` para a aspa), então um `$` literal sobrevive; `COMPOSE_*`, `DOCKER_*` e `BUILDX_*` não entram. Valor com `\` antes de aspa ou no fim é recusado. O arquivo alimenta só a interpolação (`--env-file`): nunca vai no argv.
 3. `docker compose -p brp-<app> --project-directory <dir> --env-file … -f <arquivo> config --format json --no-env-resolution`. O ambiente do filho é uma lista fixa (`PATH`, `HOME`, `DOCKER_HOST`, `DOCKER_CONFIG` temporário) e o `.env` do repositório é ignorado.
-4. `docker.SanitizeCompose` (lista de permitidos, `internal/docker/composesan.go`) devolve o modelo conferido, avisos, o serviço de entrada, os serviços com `build`, as imagens e os volumes; ou **todos** os problemas de uma vez. O modelo vai para `<app>/compose/model-<versão>.json` (0600) com um `model-<versão>.meta.json`.
+4. `docker.SanitizeCompose` (lista de permitidos, `internal/docker/composesan.go`) devolve o modelo conferido, avisos, o serviço de entrada, os serviços com `build`, as imagens e os volumes; ou **todos** os problemas de uma vez. Os caminhos do modelo que caem no checkout (origens de bind, `env_file`, `file:` de `secrets`/`configs`; não o contexto do build, que só o build desta versão lê, porque o `up` roda com `--no-build`) são copiados para `<app>/compose/files-<versão>/` (mesma estrutura relativa a `src`, permissões e dono numérico preservados, sem setuid), por um `os.Root` e com `Lstat` em cada item: atalho, FIFO ou dispositivo é erro, e acima de 256 MiB ou 20 000 itens também. O modelo passa a apontar para a cópia (um caminho ausente também, para nunca ser criado no checkout), então o checkout, reescrito por todo deploy seguinte, nunca mais é lido pela versão. Pastas de volumes e montagens de arquivo do painel e o texto colado ficam onde estão. O modelo vai para `<app>/compose/model-<versão>.json` (0600) com um `model-<versão>.meta.json`.
 5. `compose pull --ignore-buildable` (credencial só do registro escolhido) e `compose build` (fila `docker_max_builds`, checagem de disco). Serviços com `build` ganham a imagem `brpanel/<app>/<serviço>:r<versão>`.
 6. Pastas dos volumes nomeados (`<dados>/volumes/<app>/<nome>`, nome em `a-z0-9-`) são criadas e entregues ao usuário numérico do serviço (`user:` do arquivo, senão o da imagem); entram em Armazenamento.
 7. `compose up -d --remove-orphans --no-build --pull never --wait --wait-timeout <tempo de saúde>`; depois o portão do serviço de entrada (responde no endereço do contêiner e na porta publicada), a janela de estabilidade (nenhum serviço reiniciando em loop nem saindo com erro; saída 0 vale) e a publicação no Nginx. Falhou: últimas 80 linhas de cada serviço no log e `up` com o modelo anterior (ou `down`, se não havia anterior).
-8. Rollback: o modelo da versão escolhida é copiado para a nova versão e roda de novo (as imagens ficam retidas enquanto algum modelo as usar). Iniciar, parar e reiniciar são `compose start|stop|restart` do projeto; estado, logs e métricas vêm da API do Docker pelo rótulo `com.docker.compose.project=brp-<app>` (as métricas somam os serviços pelo rótulo `brpanel.app`). Remover faz `compose down --volumes` e varre por rótulo o que sobrar.
+8. Rollback: o modelo da versão escolhida é copiado para a nova versão e roda de novo, lendo o `files-<versão>` da versão escolhida (as imagens e essas pastas ficam retidas enquanto algum modelo as usar; a poda apaga `model-`, `.meta.json` e `files-` juntos). Iniciar, parar e reiniciar são `compose start|stop|restart` do projeto; estado, logs e métricas vêm da API do Docker pelo rótulo `com.docker.compose.project=brp-<app>` (as métricas somam os serviços pelo rótulo `brpanel.app`). Remover faz `compose down --volumes` e varre por rótulo o que sobrar.
 
 **O que o sanitizador aceita** (qualquer outra chave é erro; a lista fica em `serviceKeys` e um teste compara com o que o Compose instalado emite): `image build command entrypoint environment env_file working_dir user hostname domainname labels ports expose volumes depends_on healthcheck restart init stop_signal stop_grace_period read_only tmpfs networks links extra_hosts dns dns_search dns_opt cap_add cap_drop security_opt sysctls ulimits logging mem_limit memswap_limit mem_reservation cpus cpu_shares cpu_quota cpu_period pids_limit shm_size tty stdin_open group_add platform pull_policy profiles scale deploy configs secrets container_name annotations volumes_from network_mode ipc oom_score_adj`.
 
@@ -657,7 +673,7 @@ Fluxo (`deploy/docker_compose.go`):
 | `cap_add` fora de `validate.AllowedCaps`; `security_opt` além de `no-new-privileges`; `network_mode` `host`/`container:*`/outro além de `none`/`service:*`; `ipc` além de `private`/`shareable`; `volumes_from container:`; `sysctls` fora de `net.core.somaxconn`, `net.ipv4.ip_local_port_range`, `net.ipv4.tcp_*`; `extra_hosts` com `host-gateway`; `shm_size` > 1 GiB; `scale`/`deploy.replicas` ≠ 1; `deploy` além de `resources.limits` | recusado |
 | `image` | `validate.ImageRef` (o prefixo `brpanel/` só vale para o próprio app) |
 | `build` | só `context dockerfile dockerfile_inline args target labels cache_from (type=local) platforms (do servidor) secrets pull no_cache`; contexto dentro da pasta do projeto, sem atalhos e sem URL; `ssh network privileged entitlements cache_to tags additional_contexts extra_hosts isolation` recusados |
-| volumes | tipo `volume` vira bind em `<dados>/volumes/<app>/<nome>`; `bind` só de pasta do projeto **somente leitura** (sem atalhos no caminho) ou de uma raiz de volume do app; nenhuma origem dentro de uma origem gravável (troca por atalho); `image`, `npipe`, `cluster`, `subpath` e `bind.propagation` ≠ `rprivate` recusados; até 64 montagens |
+| volumes | tipo `volume` vira bind em `<dados>/volumes/<app>/<nome>`; `bind` só de pasta do projeto **somente leitura** (sem atalhos no caminho) ou de uma raiz de volume do app (as de pasta do projeto passam a apontar para a cópia em `files-<versão>`, as de volume ficam em `<dados>/volumes/<app>`); nenhuma origem dentro de uma origem gravável (troca por atalho); `image`, `npipe`, `cluster`, `subpath` e `bind.propagation` ≠ `rprivate` recusados; até 64 montagens |
 | `volumes:` do topo | `external`, `driver_opts`, `driver` ≠ `local` e `name:` próprio recusados |
 | `networks:` do topo | `external` só para as redes de bancos que o painel injeta; `name:` próprio, `driver` ≠ `bridge`, `driver_opts` e `ipam` com conteúdo recusados |
 | `secrets:`/`configs:` | `external` e `file:` fora da pasta do projeto recusados |

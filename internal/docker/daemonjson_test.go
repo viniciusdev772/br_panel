@@ -206,3 +206,20 @@ func TestDaemonApplyBackupAndValidate(t *testing.T) {
 		t.Errorf("calls = %s", c)
 	}
 }
+
+// dockerd --validate only exists since Docker 23.0: an older daemon is told apart from a refusal.
+func TestDaemonApplyOldDockerdWithoutValidate(t *testing.T) {
+	dir := t.TempDir()
+	dockerd := filepath.Join(dir, "dockerd")
+	if err := os.WriteFile(dockerd, []byte("#!/bin/sh\necho 'unknown flag: --validate' >&2\nexit 125\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "daemon.json")
+	_, err := DaemonApply{Path: path, Dockerd: dockerd}.Write(context.Background(), []byte(`{"a":1}`))
+	if err == nil || !strings.Contains(err.Error(), "anterior ao 23") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Error("o arquivo foi gravado sem validação")
+	}
+}

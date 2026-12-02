@@ -24,7 +24,7 @@ paths:
   - `brpanel-linux-<arch>`: binário estático do servidor, `CGO_ENABLED=0 GOOS=linux GOARCH=<arch> go build -trimpath -ldflags "-s -w" -o dist/brpanel-linux-<arch> ./cmd/brpanel`
   - `brpanel-cli-<os>-<arch>` (`os` = `linux`, `darwin`, `windows`; `.exe` no Windows): só a CLI, para o computador de quem usa, de `./cmd/brpanel-cli`. Mais `brpanel-cli-android-arm64` (Termux; `GOOS=android`, PIE — o build `linux` estático dá `unexpected e_type: 2` lá).
   - um `.sha256` para cada um, saída de `sha256sum` rodada dentro de `dist/` (nome de arquivo sem caminho). Total: 18 arquivos (9 binários + 9 somas).
-- `scripts/install.sh` (servidor) e `scripts/install-cli.sh` / `scripts/install-cli.ps1` (CLI) baixam `releases/latest/download/<nome>` e conferem o `.sha256`. **Renomear ou trocar o formato de um asset exige mudar o instalador correspondente no mesmo commit**, e uma release com assets faltando quebra a instalação de todo mundo.
+- `scripts/install-cli.sh` / `scripts/install-cli.ps1` (CLI) baixam `releases/latest/download/<nome>` e conferem o `.sha256`. O `scripts/install.sh` (servidor) **não** usa assets: compila do código-fonte (veja abaixo); o `brpanel-linux-<arch>` continua na release para quem prefere instalar à mão. **Renomear ou trocar o formato de um asset exige mudar o instalador correspondente no mesmo commit**, e uma release com assets faltando quebra a instalação de todo mundo.
 - `dist/` e binários nunca entram no Git (veja `git-workflow.md`); eles vivem só na release.
 - Nada de segredo, banco de dados, chave ou dado de servidor nos assets ou nas notas da release: as releases são públicas.
 
@@ -37,6 +37,7 @@ paths:
 
 ## `scripts/install.sh`
 
-- POSIX `sh` (roda em dash via `curl | sh`), fim de linha LF (`.gitattributes`) e `sh -n scripts/install.sh` limpo antes de commitar. Sem dependências além de `curl`/`wget` e `git`.
-- Confere o SHA-256 **antes** de instalar. Só cria a unit systemd na primeira vez: quem editou o `-addr` depois do SSL não pode perder a mudança. Guarda o binário anterior em `brpanel.bak` ao atualizar.
+- POSIX `sh` (roda em dash via `curl | sh`), fim de linha LF (`.gitattributes`) e `sh -n scripts/install.sh` limpo antes de commitar. Sem dependências além de `curl` e `git` (instala os dois se faltarem).
+- **Compila do código-fonte**, não usa os assets da release: clona o repositório inteiro em `/opt/brpanel/src`, instala o Go oficial em `/opt/brpanel/go` (SHA-256 do tarball de `dl.google.com` conferido com a lista de `go.dev`, **antes** de extrair) e compila com `GOTOOLCHAIN=local`. A referência (`--ref`) só aceita nomes de branch/tag/commit (nada que comece com `-`). Swap temporário quando falta memória, apagado no fim.
+- Só cria a unit systemd na primeira vez: quem editou o `-addr` depois do SSL não pode perder a mudança. Guarda o binário anterior em `brpanel.bak` ao atualizar.
 - Qualquer mudança no `-addr`/`-data` padrão ou na unit em `deployments/systemd/` também vai para o heredoc da unit dentro do script (é uma cópia).

@@ -180,6 +180,25 @@ func (s *Store) ActivateRelease(app string, id int64, off, stride, instances int
 	return tx.Commit()
 }
 
+// RetractRelease undoes ActivateRelease for an app that had no release in service before: the
+// release becomes failed with errMsg and the app's live-state columns are cleared, so nothing
+// counts as running when the activation failed after the database said it was.
+func (s *Store) RetractRelease(app string, id int64, errMsg string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE releases SET status = ?, error = ?, finished = ? WHERE id = ? AND app = ?`,
+		ReleaseFailed, errMsg, time.Now().Unix(), id, app); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE apps SET active_release = 0, port_off = 0, active_n = 0 WHERE name = ? AND active_release = ?`, app, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // ListReleases returns the newest releases of an app first (limit <= 0 means all).
 func (s *Store) ListReleases(app string, limit int) []Release {
 	if limit <= 0 {
@@ -211,18 +230,36 @@ func (s *Store) ActiveRelease(app string) (Release, bool) {
 	return r, err == nil
 }
 
-// PruneReleases applies the retention window: the newest `keep` releases and the active one stay;
-// older retired or failed rows become ReleasePruned (the row remains as history, its image is
-// cleared) and are returned as they were before, so the caller can remove their image tags. A tag
-// can be shared (a rollback release reuses its target's), so delete one only when ImageReferenced
-// says no row uses it any more. Rows beyond the newest 200 that are finished are deleted.
+// PruneReleases applies the retention window: counting from the newest, the active and retired
+// releases take up to `keep` places and stay (they are what a rollback can go back to), and the
+// active one stays wherever it is; a failed row stays only while
+// it is among the newest `keep` rows, as recent history. Failed rows never take a place of the
+// window: a run of failed deploys must not push the last good version out. Everything else
+// becomes ReleasePruned (the row remains as history, its image is cleared) and is returned as it
+// was before, so the caller can remove its image tags. A tag can be shared (a rollback release
+// reuses its target's), so delete one only when ImageReferenced says no row uses it any more.
+// Rows beyond the newest 200 that are finished are deleted.
 func (s *Store) PruneReleases(app string, keep int) []Release {
 	keep = max(keep, 1)
 	all := s.ListReleases(app, 0) // newest first
 	var pruned []Release
+	slots := 0 // places of the window taken, newest first, by the active and retired releases
 	for i, r := range all {
-		if i < keep || r.Status == ReleaseActive || r.Status == ReleaseBuilding || r.Status == ReleasePruned {
+		switch r.Status {
+		case ReleaseActive:
+			slots++
 			continue
+		case ReleaseBuilding, ReleasePruned:
+			continue
+		case ReleaseFailed:
+			if i < keep {
+				continue
+			}
+		default: // retired: a rollback target
+			if slots < keep {
+				slots++
+				continue
+			}
 		}
 		if _, err := s.db.Exec(`UPDATE releases SET status = ?, image = '', image_id = '' WHERE id = ?`, ReleasePruned, r.ID); err == nil {
 			pruned = append(pruned, r)

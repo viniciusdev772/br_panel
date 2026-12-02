@@ -15,6 +15,7 @@ func TestImageRef(t *testing.T) {
 		"public.ecr.aws/docker/library/nginx:alpine", "ghcr.io/dono/app:v1.2.3-rc.1", "localhost:5000/img:tag",
 		"registro.exemplo.com:5000/time/app", "postgres:17" + digest, "postgres" + digest, "a_b/c__d/e-f.g",
 		"192.0.2.10:5000/app:1", "brpanel", "docker.io/library/nginx", "Registro.Exemplo.com/app",
+		"cafe:1", "dono/cafe", // hexadecimal names are fine with a tag or a namespace
 	}
 	for _, ref := range ok {
 		if err := ImageRef(ref, ""); err != nil {
@@ -30,6 +31,8 @@ func TestImageRef(t *testing.T) {
 		"longo": strings.Repeat("a", 256), "unicode": "imagem-é", "nul": "nginx\x00", "injeção shell": "nginx;id", "crase": "nginx`id`",
 		"cifrão": "nginx$IP", "host inválido": "-bad.example.com/app", "porta inválida": "host.example.com:99999/app",
 		"porta zero": "host.example.com:0/app",
+		// The daemon resolves these to a local image by ID: another app's release, for instance.
+		"id completo": "sha256:" + strings.Repeat("a", 64), "prefixo de id": "3f2a", "id de um dígito": "0",
 	}
 	for name, ref := range bad {
 		if ImageRef(ref, "") == nil {

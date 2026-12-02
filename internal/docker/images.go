@@ -196,13 +196,15 @@ func (c *Client) ImageExists(ctx context.Context, name string) (bool, error) {
 
 // ImageSummary is one row of GET /images/json.
 type ImageSummary struct {
-	ID          string            `json:"Id"`
-	RepoTags    []string          `json:"RepoTags"`
-	RepoDigests []string          `json:"RepoDigests"`
-	Created     int64             `json:"Created"`
-	Size        int64             `json:"Size"`
-	Containers  int               `json:"Containers"`
-	Labels      map[string]string `json:"Labels"`
+	ID          string   `json:"Id"`
+	RepoTags    []string `json:"RepoTags"`
+	RepoDigests []string `json:"RepoDigests"`
+	Created     int64    `json:"Created"`
+	Size        int64    `json:"Size"`
+	// Containers is -1 in this listing (the daemon only counts them for /system/df): use
+	// Client.ImagesInUse.
+	Containers int               `json:"Containers"`
+	Labels     map[string]string `json:"Labels"`
 }
 
 // ListImages lists images; filters as the daemon's ({"reference": {"brpanel/*"}, "dangling": {"true"}}).

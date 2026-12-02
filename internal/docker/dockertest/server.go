@@ -313,6 +313,16 @@ func (s *Server) SetHealth(container, status string) {
 	}
 }
 
+// SetRestarts sets the RestartCount the container's inspect reports (restarts done by the
+// daemon's restart policy before the test looks at it).
+func (s *Server) SetRestarts(container string, n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c := s.find(container); c != nil {
+		c.restarts = n
+	}
+}
+
 // DropEventStreams ends every open /events stream (a daemon restart or a network drop).
 func (s *Server) DropEventStreams() {
 	s.mu.Lock()
@@ -1487,14 +1497,9 @@ func (s *Server) listImages(w http.ResponseWriter, r *http.Request) {
 		if !labelsMatch(i.spec.Labels, f["label"]) {
 			continue
 		}
-		n := 0
-		for _, c := range s.ctrs {
-			if c.imageID == i.id {
-				n++
-			}
-		}
+		// Like the real daemon: the listing does not count containers (-1 = not calculated).
 		out = append(out, map[string]any{"Id": i.id, "RepoTags": i.tags, "RepoDigests": []string{}, "Created": i.built.Unix(),
-			"Size": i.size, "Containers": n, "Labels": i.spec.Labels})
+			"Size": i.size, "Containers": -1, "Labels": i.spec.Labels})
 	}
 	s.writeJSON(w, 200, out)
 }

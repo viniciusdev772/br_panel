@@ -107,7 +107,9 @@ func (b dockerBackend) buildDockerfile(ctx context.Context, dk *docker.Client, r
 	// Everything the build prints passes through the redactor: a Dockerfile that echoes a secret
 	// must not copy it into the deploy log. The tail feeds the error translation below.
 	tail := &tailBuffer{max: 16 << 10}
-	out := io.MultiWriter(redact(log, plain), tail)
+	clean, flush := redact(log, plain)
+	defer flush()
+	out := io.MultiWriter(clean, tail)
 
 	if err := d.preflight(ctx, dk, a.Name, log); err != nil {
 		return err
@@ -126,7 +128,7 @@ func (b dockerBackend) buildDockerfile(ctx context.Context, dk *docker.Client, r
 		Dir: ctxDir, Dockerfile: dockerfile, Tag: tag, Target: sp.Target, Platform: sp.Platform,
 		Args: args, SecretEnv: secrets, Pull: pull, NoCache: rc.clean,
 		Labels: map[string]string{"brpanel.app": a.Name, "brpanel.release": fmt.Sprint(rc.release.Seq)},
-		Auth:   d.authFor(sp.Registry, firstFrom(dockerfile)),
+		Auth:   d.buildAuth(sp.Registry, dockerfile),
 	}
 	fmt.Fprintf(log, "construindo a imagem a partir de %s (contexto %s)\n", filepath.Base(dockerfile), filepath.Base(ctxDir))
 	if len(secrets) > 0 {
@@ -232,14 +234,22 @@ func fromNeedsPull(dockerfile string) bool {
 	return false
 }
 
-// firstFrom is the first external base image of the Dockerfile, to pick the registry credential.
-func firstFrom(dockerfile string) string {
+// buildAuth is the credential of the app's registry for the build: the first base image of the
+// Dockerfile that lives on that registry decides, so a private image in a later stage (after a
+// public builder stage) still gets it. Images of other hosts never receive it (authFor).
+func (d *Deployer) buildAuth(registry, dockerfile string) *docker.Auth {
+	if registry == "" {
+		return nil
+	}
 	for _, img := range fromImages(dockerfile) {
-		if !strings.Contains(img, "$") {
-			return img
+		if strings.Contains(img, "$") {
+			continue
+		}
+		if au := d.authFor(registry, img); au != nil {
+			return au
 		}
 	}
-	return ""
+	return nil
 }
 
 // fromImages lists the images named by FROM instructions, without stage aliases and `scratch`.
@@ -311,9 +321,14 @@ func (t *tailBuffer) String() string {
 	return string(t.buf)
 }
 
+// redactHold is how much of an unfinished line the redactor holds back waiting for its end.
+const redactHold = 64 << 10
+
 // redact wraps w so that every occurrence of a secret value becomes ***. Values shorter than
-// 4 bytes are left alone (they would blank out ordinary words).
-func redact(w io.Writer, secrets []string) io.Writer {
+// 4 bytes are left alone (they would blank out ordinary words). Output is held back until the end
+// of its line: the build's output arrives in chunks that may cut a secret in two, and each half
+// alone would go through. flush writes what is still held (call it when the build ends).
+func redact(w io.Writer, secrets []string) (out io.Writer, flush func()) {
 	var olds []string
 	for _, s := range secrets {
 		if len(s) >= 4 {
@@ -321,25 +336,54 @@ func redact(w io.Writer, secrets []string) io.Writer {
 		}
 	}
 	if len(olds) == 0 {
-		return w
+		return w, func() {}
 	}
-	return redactor{w: w, secrets: olds}
+	r := &redactor{w: w, secrets: olds}
+	return r, func() { _ = r.flush() }
 }
 
 type redactor struct {
+	mu      sync.Mutex
 	w       io.Writer
 	secrets []string
+	pending []byte
 }
 
-func (r redactor) Write(p []byte) (int, error) {
-	q := p
+func (r *redactor) Write(p []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.pending = append(r.pending, p...)
+	cut := bytes.LastIndexByte(r.pending, '\n') + 1
+	if cut == 0 {
+		if len(r.pending) < redactHold {
+			return len(p), nil
+		}
+		cut = len(r.pending) // a huge line without an end: give up waiting
+	}
+	if err := r.emit(r.pending[:cut]); err != nil {
+		return 0, err
+	}
+	r.pending = append(r.pending[:0], r.pending[cut:]...)
+	return len(p), nil
+}
+
+func (r *redactor) flush() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	err := r.emit(r.pending)
+	r.pending = r.pending[:0]
+	return err
+}
+
+func (r *redactor) emit(q []byte) error {
+	if len(q) == 0 {
+		return nil
+	}
 	for _, s := range r.secrets {
 		q = bytes.ReplaceAll(q, []byte(s), []byte("***"))
 	}
-	if _, err := r.w.Write(q); err != nil {
-		return 0, err
-	}
-	return len(p), nil
+	_, err := r.w.Write(q)
+	return err
 }
 
 // lowDisk reports whether a filesystem is too full for a build or an image pull: under ~2 GB or

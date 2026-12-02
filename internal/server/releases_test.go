@@ -17,6 +17,18 @@ import (
 	"github.com/viniciusdev772/br_panel/internal/store"
 )
 
+// A retired compose release has no image of its own and can still be reverted to (the CLI's
+// "apps rollback APP" picks the newest one that can).
+func TestReleaseInfoComposeCanRollback(t *testing.T) {
+	r := store.Release{Seq: 3, Status: store.ReleaseRetired}
+	if !releaseInfo(r, true).CanRollback {
+		t.Error("compose release without image should be revertible")
+	}
+	if releaseInfo(r, false).CanRollback {
+		t.Error("image release without image cannot be reverted")
+	}
+}
+
 // releasesRig is a panel with a Docker app "web" that has two finished versions: v1 retired (its
 // image kept) and v2 in service with a running container on the fake daemon.
 func releasesRig(t *testing.T) (*Server, http.Handler, *http.Cookie, *dockertest.Server) {
@@ -105,10 +117,14 @@ func TestReleasesAPIAndTab(t *testing.T) {
 		t.Error("o snapshot do env nunca sai na API")
 	}
 	body := do(h, "GET", "/apps/web", nil, c).Body.String()
-	for _, want := range []string{`data-tab="versoes"`, `data-tab="console"`, "Reverter", "console-form"} {
+	for _, want := range []string{`data-tab="versoes"`, `data-tab="console"`, "Reverter", "console-form", "as imagens e as versões anteriores?"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("a página do app sem %q", want)
 		}
+	}
+	// A template action written inside a quoted argument is not evaluated: it would reach the page.
+	if strings.Contains(body, "{{if") || strings.Contains(body, "{{end") {
+		t.Error("a página do app mostra uma ação de template sem avaliar ({{…}})")
 	}
 }
 

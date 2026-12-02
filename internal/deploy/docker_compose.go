@@ -21,7 +21,8 @@ import (
 
 // Compose apps run `docker compose` on a sanitized copy of the user's file (internal/docker
 // composesan.go): the model written to disk is what runs, so validation and execution see the
-// same bytes. One release = one model-<seq>.json; a rollback runs the target's model again.
+// same bytes. One release = one model-<seq>.json plus the project files it reads, copied to
+// files-<seq> (docker_composefiles.go); a rollback runs the target's model, and folder, again.
 
 const (
 	composeMinVersion = "2.24" // oldest Compose the panel runs
@@ -112,11 +113,28 @@ func (d *Deployer) composeSource(a store.App, proj string) (file, projDir, root 
 var (
 	composeRemoteRe = regexp.MustCompile(`(://|git@|oci:|github\.com|\.\.)`)
 	composeAbsRe    = regexp.MustCompile(`(^|[\s"'\[,])/[^\s]`)
-	composeYAMLRe   = regexp.MustCompile(`[A-Za-z0-9_./-]+\.ya?ml`)
+	// composeTokenRe finds the path-like words of an include/extends line. Any word counts, not
+	// only *.yaml: compose reads a .json file (another app's model) or a file without extension
+	// just the same.
+	composeTokenRe = regexp.MustCompile(`[A-Za-z0-9_.][A-Za-z0-9_./-]*`)
+	composeKeyRe   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
 
+// composeRefWords returns the values of one include/extends line: "- path: a.json" gives
+// "a.json", "include: [a, b]" gives "a" and "b". A leading YAML key is dropped so it is not taken
+// for a file name.
+func composeRefWords(line string) []string {
+	v := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "- "))
+	if k, rest, ok := strings.Cut(v, ":"); ok && composeKeyRe.MatchString(strings.TrimSpace(k)) {
+		v = rest
+	}
+	return composeTokenRe.FindAllString(v, -1)
+}
+
 // scanComposeRefs reads the raw YAML before `compose config` (which would fetch a remote include
-// or extend) and refuses `include:` and `extends:` entries that are remote or leave root. Local
+// or extend) and refuses `include:` and `extends:` entries that are remote or leave root. Every
+// word of those entries that names something in the checkout must not pass through a symbolic
+// link, and the `.env` compose reads beside an included file must not be one either. Local
 // included files are scanned the same way. It is a line scan, not a YAML parser: when in doubt
 // it refuses.
 func scanComposeRefs(file, root string, depth int, seen map[string]bool) error {
@@ -133,6 +151,7 @@ func scanComposeRefs(file, root string, depth int, seen map[string]bool) error {
 	}
 	var block []string
 	blockIndent := -1
+	include := false
 	lines := strings.Split(string(data), "\n")
 	for _, ln := range lines {
 		if i := strings.Index(ln, " #"); i >= 0 {
@@ -149,6 +168,7 @@ func scanComposeRefs(file, root string, depth int, seen map[string]bool) error {
 		case starts:
 			blockIndent = indent
 			block = append(block, key)
+			include = include || strings.HasPrefix(key, "include:")
 		case blockIndent >= 0 && (indent > blockIndent || strings.HasPrefix(trim, "-") && indent == blockIndent):
 			block = append(block, trim)
 		default:
@@ -156,14 +176,43 @@ func scanComposeRefs(file, root string, depth int, seen map[string]bool) error {
 		}
 	}
 	dir := filepath.Dir(file)
+	// An included file is interpolated with the .env of its own folder, read by compose (root)
+	// even though the panel replaces the main file's .env.
+	envOf := func(d string) error {
+		if !include {
+			return nil
+		}
+		if err := noSymlinks(root, filepath.Join(d, ".env")); err != nil {
+			return fmt.Errorf("`include`: o .env de %q: %w", d, err)
+		}
+		return nil
+	}
 	for _, b := range block {
 		if composeRemoteRe.MatchString(b) || composeAbsRe.MatchString(b) {
 			return fmt.Errorf("`include`/`extends` apontando para fora do projeto ou para um endereço remoto não é aceito (%q): copie o arquivo para o repositório", strings.TrimSpace(b))
 		}
-		for _, ref := range composeYAMLRe.FindAllString(b, -1) {
+		// An include can name an env_file or a project_directory, which compose reads (as root)
+		// for interpolation without the file ever appearing in the model the sanitizer sees. The
+		// flow style ("- {path: a.yaml, env_file: x}") carries them inside the line.
+		if strings.Contains(b, "env_file") || strings.Contains(b, "project_directory") {
+			return fmt.Errorf("`include` com env_file ou project_directory não é aceito (%q): use as variáveis do app", strings.TrimSpace(b))
+		}
+		for _, ref := range composeRefWords(b) {
 			sub := filepath.Join(dir, ref)
 			if !under(root, sub) {
 				return fmt.Errorf("`include`/`extends` de %q sai da pasta do projeto", ref)
+			}
+			// The check above is lexical: a link in the checkout would still point compose (root)
+			// at any file of the server, another app's resolved model with its secrets included.
+			if err := noSymlinks(root, sub); err != nil {
+				return fmt.Errorf("`include`/`extends` de %q: %w", ref, err)
+			}
+			fi, err := os.Stat(sub)
+			if err != nil || !fi.Mode().IsRegular() {
+				continue // a service name, or a file compose will report as missing
+			}
+			if err := envOf(filepath.Dir(sub)); err != nil {
+				return err
 			}
 			if err := scanComposeRefs(sub, root, depth+1, seen); err != nil {
 				return err
@@ -282,12 +331,21 @@ func (b dockerBackend) buildCompose(ctx context.Context, dk *docker.Client, rc *
 	for _, w := range res.Warnings {
 		fmt.Fprintf(log, "AVISO: %s\n", w)
 	}
-	raw, err := json.Marshal(res.Model)
-	if err != nil {
-		return artifact{}, err
-	}
 	cdir := d.composeDir(a.Name)
 	if err := os.MkdirAll(cdir, 0o700); err != nil {
+		return artifact{}, err
+	}
+	// The release must not read the checkout again (docker_composefiles.go).
+	snap, err := snapshotComposeFiles(res.Model, d.Paths.SrcDir(a.Name), d.composeFiles(a.Name, rc.release.Seq),
+		snapLimits{bytes: composeFilesMaxBytes, entries: composeFilesMaxEntries})
+	if err != nil {
+		return artifact{}, fmt.Errorf("arquivos do projeto usados pelo compose: %w", err)
+	}
+	if snap.entries > 0 {
+		fmt.Fprintf(log, "arquivos do projeto copiados para a versão: %d itens, %d KiB\n", snap.entries, (snap.bytes+1023)>>10)
+	}
+	raw, err := json.Marshal(res.Model)
+	if err != nil {
 		return artifact{}, err
 	}
 	d.syncComposeMounts(a.Name, res, log)
@@ -455,16 +513,18 @@ func (b dockerBackend) activateCompose(ctx context.Context, rc *runCtx, art arti
 	if wait <= 0 {
 		wait = d.Settings().DockerHealthTimeoutN()
 	}
+	// compose keeps the containers of unchanged services: their earlier restarts are not this deploy's.
+	base := d.composeRestarts(ctx, dk, a.Name)
 	fmt.Fprintln(log, "iniciando os serviços (docker compose up)")
 	if err := dk.ComposeUp(ctx, log, ca.spec(), wait); err != nil {
 		return fmt.Errorf("%w; %s", err, b.composeBack(dk, a, ca, prev, hasPrev, log))
 	}
 	if ca.Result.IngressPort > 0 {
-		if err := b.composeGate(ctx, dk, a, ca, log); err != nil {
+		if err := b.composeGate(ctx, dk, a, ca, base, log); err != nil {
 			return fmt.Errorf("%w; %s", err, b.composeBack(dk, a, ca, prev, hasPrev, log))
 		}
 	}
-	if err := b.composeStable(ctx, dk, a.Name, log); err != nil {
+	if err := b.composeStable(ctx, dk, a.Name, base, log); err != nil {
 		return fmt.Errorf("%w; %s", err, b.composeBack(dk, a, ca, prev, hasPrev, log))
 	}
 	if err := d.Store.FinishRelease(rel.ID, store.ReleaseRetired, "", "", ""); err != nil {
@@ -479,6 +539,8 @@ func (b dockerBackend) activateCompose(ctx context.Context, rc *runCtx, art arti
 		if perr := rc.publish(ctx); perr != nil {
 			if hasPrev {
 				_ = d.Store.ActivateRelease(a.Name, prev.ID, 0, prev.Stride, 1)
+			} else {
+				_ = d.Store.RetractRelease(a.Name, rel.ID, perr.Error()) // composeBack takes the project down
 			}
 			return fmt.Errorf("%w; %s", perr, b.composeBack(dk, a, ca, prev, hasPrev, log))
 		}
@@ -516,7 +578,7 @@ func (b dockerBackend) composeBack(dk *docker.Client, a store.App, ca *composeAr
 
 // composeGate is the panel-side check of the ingress service: it must answer on its own address
 // and through the published loopback port, like a single container does.
-func (b dockerBackend) composeGate(ctx context.Context, dk *docker.Client, a store.App, ca *composeArt, log io.Writer) error {
+func (b dockerBackend) composeGate(ctx context.Context, dk *docker.Client, a store.App, ca *composeArt, base map[string]int, log io.Writer) error {
 	d := b.d
 	list, err := dk.ListContainers(ctx, docker.ListOpts{All: true, Filters: map[string][]string{"label": {
 		composeLabelProj + "=" + ca.Project, composeLabelSvc + "=" + ca.Result.Ingress}}})
@@ -538,7 +600,22 @@ func (b dockerBackend) composeGate(ctx context.Context, dk *docker.Client, a sto
 			g.network = name
 		}
 	}
-	return d.waitReady(ctx, dk, []target{{id: c.ID, name: c.Name(), hostPort: a.Port}}, g, log)
+	return d.waitReady(ctx, dk, []target{{id: c.ID, name: c.Name(), hostPort: a.Port, restarts: base[c.ID]}}, g, log)
+}
+
+// composeRestarts records the RestartCount of every container the project has now, by ID.
+func (d *Deployer) composeRestarts(ctx context.Context, dk *docker.Client, app string) map[string]int {
+	out := map[string]int{}
+	list, err := d.composeContainers(ctx, dk, app)
+	if err != nil {
+		return out
+	}
+	for _, c := range list {
+		if info, err := dk.InspectContainer(ctx, c.ID); err == nil {
+			out[c.ID] = info.RestartCount
+		}
+	}
+	return out
 }
 
 // ---- lifecycle ----
@@ -626,19 +703,23 @@ func (d *Deployer) retainCompose(ctx context.Context, dk *docker.Client, a store
 	d.sweepCompose(ctx, dk, a, d.Store.PruneReleases(a.Name, d.keepReleases(a)), log)
 }
 
-// sweepCompose deletes the model files of finished-with releases and the images no remaining
-// model uses.
+// sweepCompose deletes the model files and the project-file folders of finished-with releases,
+// and the images no remaining model uses. A folder stays while a remaining model reads it (a
+// rollback release runs its target's model).
 func (d *Deployer) sweepCompose(ctx context.Context, dk *docker.Client, a store.App, pruned []store.Release, log io.Writer) {
 	if len(pruned) == 0 {
 		return
 	}
-	inUse := map[string]bool{}
+	inUse, filesInUse := map[string]bool{}, map[string]bool{}
 	for _, r := range d.Store.ListReleases(a.Name, 500) {
 		if r.Status == store.ReleasePruned {
 			continue
 		}
 		for _, img := range d.composeModelImages(a.Name, r.Seq) {
 			inUse[img] = true
+		}
+		for _, f := range d.composeFilesUsed(a.Name, r.Seq) {
+			filesInUse[f] = true
 		}
 	}
 	for _, r := range pruned {
@@ -647,6 +728,11 @@ func (d *Deployer) sweepCompose(ctx context.Context, dk *docker.Client, a store.
 				if _, err := dk.RemoveImage(ctx, img, false); err != nil && !docker.IsNotFound(err) && !docker.IsConflict(err) {
 					fmt.Fprintf(log, "AVISO: não consegui remover a imagem %s: %v\n", img, err)
 				}
+			}
+		}
+		for _, f := range append(d.composeFilesUsed(a.Name, r.Seq), d.composeFiles(a.Name, r.Seq)) {
+			if !filesInUse[f] {
+				_ = os.RemoveAll(f)
 			}
 		}
 		_ = os.Remove(d.composeModel(a.Name, r.Seq))
@@ -668,7 +754,8 @@ func (d *Deployer) composeModelImages(app string, seq int) []string {
 }
 
 // composeRollbackArt rebuilds the artifact of an earlier release from its model and metadata,
-// copying both to the new release.
+// copying both to the new release. The copy still reads the target's files-<seq>, which
+// sweepCompose keeps while any remaining model does.
 func (d *Deployer) composeRollbackArt(a store.App, target, rel store.Release) (artifact, error) {
 	raw, err := os.ReadFile(d.composeModel(a.Name, target.Seq))
 	if err != nil {
@@ -761,7 +848,7 @@ func (d *Deployer) reconcileCompose(ctx context.Context, dk *docker.Client, a st
 // composeStable watches every container of the project for the stable window: `up --wait` only
 // sees "running" and a service that exits at once under restart: unless-stopped looks running
 // between restarts. A service may finish by itself (exit 0, a migration), but not crash or restart.
-func (b dockerBackend) composeStable(ctx context.Context, dk *docker.Client, app string, log io.Writer) error {
+func (b dockerBackend) composeStable(ctx context.Context, dk *docker.Client, app string, base map[string]int, log io.Writer) error {
 	d := b.d
 	deadline := time.Now().Add(d.stableFor())
 	for {
@@ -776,8 +863,8 @@ func (b dockerBackend) composeStable(ctx context.Context, dk *docker.Client, app
 			}
 			svc := c.Labels[composeLabelSvc]
 			switch {
-			case info.State.Restarting || info.RestartCount > 0:
-				return fmt.Errorf("o serviço %s ficou reiniciando em loop (%d reinícios): veja os logs abaixo", svc, info.RestartCount)
+			case info.State.Restarting || info.RestartCount > base[c.ID]:
+				return fmt.Errorf("o serviço %s ficou reiniciando em loop (%d reinícios): veja os logs abaixo", svc, info.RestartCount-base[c.ID])
 			case !info.State.Running && info.State.ExitCode != 0:
 				return fmt.Errorf("o serviço %s parou (código de saída %d%s)", svc, info.State.ExitCode, oomNote(info))
 			}

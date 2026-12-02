@@ -106,7 +106,9 @@ func (d *Deployer) ReconcileOnce(ctx context.Context) {
 	removeContainers(dk, 5, gone...)
 
 	for _, a := range apps {
-		if !a.IsDocker() || a.Status != store.StatusDeployed {
+		// Not only "deployed": after a failed blue/green deploy the status says failed while the
+		// previous release is still the one in service. reconcileApp goes by the active release.
+		if !a.IsDocker() {
 			continue
 		}
 		if cur, ok := d.Store.Get(a.Name); ok && cur.Deploying() {
@@ -125,7 +127,8 @@ func (d *Deployer) ReconcileOnce(ctx context.Context) {
 			}
 		}
 	}
-	if imgs, err := dk.ListImages(ctx, map[string][]string{"reference": {"brpanel/*"}}); err == nil {
+	// "*" does not cross a "/": compose images (brpanel/<app>/<service>) need their own pattern.
+	if imgs, err := dk.ListImages(ctx, map[string][]string{"reference": {"brpanel/*", "brpanel/*/*"}}); err == nil {
 		for _, im := range imgs {
 			for _, t := range im.RepoTags {
 				name, _, _ := strings.Cut(strings.TrimPrefix(t, "brpanel/"), ":")

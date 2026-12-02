@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 	"time"
 
 	"github.com/viniciusdev772/br_panel/internal/docker"
@@ -240,12 +239,16 @@ func (d *Deployer) Exec(ctx context.Context, a store.App, instance int, service 
 			return -1, fmt.Errorf("a instância %d não está rodando; veja o estado do app e faça um deploy se preciso", instance)
 		}
 	}
-	res, err := dk.Exec(ctx, id, docker.ExecSpec{Cmd: cmd}, out, out)
+	// The runtime's "executable file not found" arrives in the output, not as an error: keep its
+	// tail to recognise it.
+	tail := &tailBuffer{max: 4 << 10}
+	w := io.MultiWriter(out, tail)
+	res, err := dk.Exec(ctx, id, docker.ExecSpec{Cmd: cmd}, w, w)
 	if err != nil {
-		if strings.Contains(err.Error(), "executable file not found") || strings.Contains(err.Error(), "no such file or directory") {
-			return -1, fmt.Errorf("o programa não existe na imagem: %w (imagens enxutas não têm shell; use a opção \"sem shell\" com o caminho completo do programa)", err)
-		}
 		return -1, err
+	}
+	if execNotFound(res.ExitCode, tail.String()) {
+		return -1, errors.New("o programa não existe na imagem (imagens enxutas não têm shell; use a opção \"sem shell\" com o caminho completo do programa)")
 	}
 	return res.ExitCode, nil
 }

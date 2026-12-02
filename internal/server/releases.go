@@ -26,10 +26,12 @@ const (
 // execTimeout is how long one console command may run; a variable so tests do not wait.
 var execTimeout = 100 * time.Second
 
-func releaseInfo(r store.Release) cli.ReleaseInfo {
+// releaseInfo describes a release for the API. A compose release has no image of its own (its
+// model is the artifact), so it can be reverted to without one, like the page offers.
+func releaseInfo(r store.Release, compose bool) cli.ReleaseInfo {
 	info := cli.ReleaseInfo{Seq: r.Seq, Created: r.Created.Format(time.RFC3339), Reason: r.Reason, CommitMsg: r.CommitMsg,
 		Status: r.Status, Image: r.Image, Active: r.Status == store.ReleaseActive, Error: r.Error,
-		CanRollback: r.Status == store.ReleaseRetired && r.Image != ""}
+		CanRollback: r.Status == store.ReleaseRetired && (r.Image != "" || compose)}
 	if len(r.Commit) >= 7 {
 		info.Commit = r.Commit[:7]
 	}
@@ -45,7 +47,7 @@ func (s *Server) handleAPIReleases(w http.ResponseWriter, r *http.Request) {
 	out := []cli.ReleaseInfo{}
 	if a.IsDocker() {
 		for _, rel := range s.store.ListReleases(a.Name, 0) {
-			out = append(out, releaseInfo(rel))
+			out = append(out, releaseInfo(rel, a.Docker.Source == "compose"))
 		}
 	}
 	writeJSON(w, out)

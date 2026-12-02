@@ -268,7 +268,7 @@ func build(ctx context.Context, c Channel, ev Event) (*http.Request, error) {
 	case Discord:
 		target, body, err = c.URL, discordBody(ev), nil
 	case Slack:
-		target, body, err = c.URL, mustJSON(map[string]any{"text": "*" + Title(ev.Topic) + "*" + slackApp(ev) + "\n" + ev.Message}), nil
+		target, body, err = c.URL, mustJSON(map[string]any{"text": "*" + slackEscape(Title(ev.Topic)) + "*" + slackEscape(slackApp(ev)) + "\n" + slackEscape(ev.Message)}), nil
 	case Telegram:
 		target = telegramBase + "/bot" + c.Token + "/sendMessage"
 		body = mustJSON(map[string]any{"chat_id": c.Chat, "text": text(ev), "disable_web_page_preview": true})
@@ -311,6 +311,12 @@ func build(ctx context.Context, c Channel, ev Event) (*http.Request, error) {
 	}
 	req.Header.Set("User-Agent", "brpanel-notify")
 	return req, nil
+}
+
+// slackEscape applies the three escapes Slack requires in message text: an unescaped "<!channel>"
+// or "<@U123>" in an event would mention people (Discord's payload turns mentions off instead).
+func slackEscape(s string) string {
+	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(s)
 }
 
 func slackApp(ev Event) string {
