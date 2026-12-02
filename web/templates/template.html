@@ -15,6 +15,7 @@
 </div></div>
 <div class="card"><form method="post" class="card-body" action="/templates/{{.Tpl.ID}}">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <input type="hidden" name="fields_form" value="1">
 
   <h2 class="step-title"><span class="n">1</span>Nome</h2>
   {{template "field" dict "name" "name" "label" "Nome da aplicação" "value" (index .Form "name") "required" true "autocomplete" "off" "hint" "Letras minúsculas, números e hífen. É o nome do serviço no servidor."}}
@@ -27,13 +28,33 @@
     {{range .Tpl.Endpoints}}<div><md-icon>hub</md-icon><span><strong>{{.Label}}</strong> · porta {{.Port}} do contêiner{{if .Use}}<br><span class="muted">{{.Use}}</span>{{end}}</span></div>{{end}}
   </div>
   {{end}}
-  {{template "field" dict "name" "domain" "label" (or .Tpl.DomainLabel "Domínio (opcional)") "value" (index .Form "domain") "autocomplete" "off" "hint" (or .Tpl.DomainHint "Por exemplo app.exemplo.com.br, com o DNS apontando para este servidor: o painel configura o Nginx e o SSL. Sem domínio, a aplicação abre pela porta do servidor.")}}
+  {{template "field" dict "name" "domain" "label" (or .Tpl.DomainLabel (and .Tpl.NeedsDomain "Domínio") "Domínio (opcional)") "required" .Tpl.NeedsDomain "value" (index .Form "domain") "autocomplete" "off" "hint" (or .Tpl.DomainHint "Por exemplo app.exemplo.com.br, com o DNS apontando para este servidor: o painel configura o Nginx e o SSL. Sem domínio, a aplicação abre pela porta do servidor.")}}
   {{range .Tpl.Endpoints}}
   {{template "field" dict "name" (printf "domain_%s" .ID) "label" (printf "Domínio: %s (opcional)" .Label) "value" (index $.Form (printf "domain_%s" .ID)) "autocomplete" "off" "hint" .Hint}}
   {{end}}
   {{if .Tpl.Endpoints}}<p class="muted">Dá para adicionar ou trocar esses domínios depois, na aba <strong>Site</strong> da aplicação.</p>{{end}}
 
-  <h2 class="step-title"><span class="n">3</span>Como rodar</h2>
+  {{if .TplFields}}
+  <h2 class="step-title"><span class="n">3</span>Configuração</h2>
+  <p class="muted">Cada resposta vira uma variável da aplicação (aba Variáveis), que você pode mudar depois.</p>
+  {{range .TplFields}}
+  {{if eq .KindOf "bool"}}
+  {{template "check" dict "name" .Name "label" .Label "checked" .Checked}}
+  {{if .Hint}}<p class="muted field-hint">{{.Hint}}</p>{{end}}
+  {{else if eq .KindOf "database"}}
+  {{if .Options}}
+  <md-outlined-select class="full" name="{{.Name}}" label="{{.Label}}" {{if .Hint}}supporting-text="{{.Hint}}"{{end}}>
+    <md-select-option value="" {{if not .Value}}selected{{end}}><div slot="headline">Nenhum</div></md-select-option>
+    {{$cur := .Value}}{{range .Options}}<md-select-option value="{{.}}" {{if eq . $cur}}selected{{end}}><div slot="headline">{{.}}</div></md-select-option>{{end}}
+  </md-outlined-select>
+  {{else}}<p class="muted"><strong>{{.Label}}:</strong> nenhum banco {{join .DBKinds " ou "}} criado ainda. <a href="/databases/new?kind={{index .DBKinds 0}}">Criar um banco</a> ou instale sem e escolha depois nas variáveis.</p>{{end}}
+  {{else}}
+  {{template "field" dict "name" .Name "label" .Label "value" .Value "type" (and (eq .KindOf "password") "password") "autocomplete" (or (and (eq .KindOf "password") "new-password") "off") "hint" .Hint}}
+  {{end}}
+  {{end}}
+  {{end}}
+
+  <h2 class="step-title"><span class="n">{{if .TplFields}}4{{else}}3{{end}}</span>Como rodar</h2>
   {{if and .Tpl.HasSystemd .Tpl.HasDocker}}
   <md-outlined-select class="full" name="runtime" label="Como rodar">
     <md-select-option value="systemd" {{if ne (index .Form "runtime") "docker"}}selected{{end}}><div slot="headline">Serviço do sistema (systemd)</div></md-select-option>

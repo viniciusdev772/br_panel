@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -101,7 +102,17 @@ type Template struct {
 	// would be ambiguous (MinIO: the console, beside the API endpoint). Empty = the generic text.
 	DomainLabel, DomainHint string
 	// MainLabel names the main domain on the app page ("Console web"); empty = "Endereço principal".
-	MainLabel string
+	// MainUse says what to do with it; {{url}} becomes the address ("Painel: {{url}}/wp-admin").
+	MainLabel, MainUse string
+	// NeedsDomain refuses an install without a domain: the app does not work by IP (HTTPS only
+	// clients, absolute links).
+	NeedsDomain bool
+	// Fields are the questions of the install form beyond name, domain and version (EasyPanel
+	// style); each answer becomes a variable of the app, for both runtimes.
+	Fields []Field
+	// Credentials are the logins shown under "Como acessar" (Coolify shows its generated
+	// SERVICE_PASSWORD_* the same way), read from the app's variables after the install.
+	Credentials []Credential
 
 	// Source: Repo+version-as-branch when Repo is set, otherwise Files written on every deploy.
 	// A template without Start has no systemd form (it only exists as a Docker preset).
@@ -222,6 +233,8 @@ type Input struct {
 	Runtime string // "" = the template's default runtime
 	// Domains are the optional domains of the endpoints, by Endpoint.ID (validated by the caller).
 	Domains map[string]string
+	// Fields are the answers to the template's Fields, by variable name (absent = the default).
+	Fields map[string]string
 }
 
 // PlanEndpoint is an endpoint of the install: the container port and the domain chosen for it.
@@ -291,6 +304,9 @@ func (t Template) Instantiate(in Input) (Plan, error) {
 	if version != "" && !ValidVersion(version) {
 		return Plan{}, fmt.Errorf("versão inválida: use letras, números, ponto, hífen e sublinhado (até 40 caracteres)")
 	}
+	if t.NeedsDomain && in.Domain == "" {
+		return Plan{}, fmt.Errorf("%s precisa de um domínio com SSL para funcionar: informe o domínio", t.Name)
+	}
 	if rt == RuntimeDocker {
 		return t.instantiateDocker(in, version)
 	}
@@ -302,7 +318,7 @@ func (t Template) Instantiate(in Input) (Plan, error) {
 	if version != "" {
 		env = append(env, VersionVar+"="+version)
 	}
-	lines, err := envLines(t.Env, in.Domain, nil)
+	lines, err := t.envWithFields(t.Env, in, nil)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -316,7 +332,7 @@ func (t Template) instantiateDocker(in Input, version string) (Plan, error) {
 	plan := &DockerPlan{Image: sub(d.Image), Port: d.Port, Cmd: d.Cmd, User: d.User, HealthPath: d.HealthPath,
 		Caps: append([]string(nil), d.Caps...), Compose: sub(d.Compose), ComposeService: d.ComposeService,
 		Mounts: append([]DockerMount(nil), d.Mounts...)}
-	lines, err := envLines(d.Env, in.Domain, in.Domains)
+	lines, err := t.envWithFields(d.Env, in, in.Domains)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -329,6 +345,20 @@ func (t Template) instantiateDocker(in Input, version string) (Plan, error) {
 		plan.Endpoints = append(plan.Endpoints, PlanEndpoint{Label: e.Label, Domain: in.Domains[e.ID], Port: e.Port})
 	}
 	return Plan{Runtime: RuntimeDocker, Env: strings.Join(lines, "\n"), Docker: plan}, nil
+}
+
+// envWithFields is envLines followed by the answers of the install form, which win over a
+// preset variable of the same name.
+func (t Template) envWithFields(vars []EnvVar, in Input, extra map[string]string) ([]string, error) {
+	lines, err := envLines(vars, in.Domain, extra)
+	if err != nil {
+		return nil, err
+	}
+	answers, err := fieldLines(t.Fields, in.Fields)
+	if err != nil {
+		return nil, err
+	}
+	return append(withoutKeys(lines, t.Fields), answers...), nil
 }
 
 // envLines renders the variables that apply to this install. extra holds the endpoint domains:
@@ -382,6 +412,9 @@ func Validate(t Template) error {
 		if name == "" || strings.HasPrefix(name, "/") || strings.Contains(name, "..") {
 			return fmt.Errorf("%s: nome de arquivo inválido: %q", t.ID, name)
 		}
+	}
+	if err := validateFields(t.ID, t); err != nil {
+		return err
 	}
 	if d := t.Docker; d != nil {
 		return validateDocker(t.ID, *d)
@@ -457,4 +490,15 @@ func (t Template) DockerImage() string {
 		return ""
 	}
 	return strings.ReplaceAll(t.Docker.Image, "{{version}}", t.DefaultVersion(RuntimeDocker))
+}
+
+// Categories lists the categories of the catalog, in catalog order, without repeats.
+func Categories() []string {
+	var out []string
+	for _, t := range catalog {
+		if !slices.Contains(out, t.Category) {
+			out = append(out, t.Category)
+		}
+	}
+	return out
 }

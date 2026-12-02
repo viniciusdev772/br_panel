@@ -8,6 +8,7 @@ import (
 	"github.com/viniciusdev772/br_panel/internal/nginx"
 	"github.com/viniciusdev772/br_panel/internal/store"
 	"github.com/viniciusdev772/br_panel/internal/templates"
+	"github.com/viniciusdev772/br_panel/internal/validate"
 )
 
 // accessLink is one way into an app, as the "Como acessar" card shows it.
@@ -48,6 +49,9 @@ func (s *Server) accessLinks(a store.App) []accessLink {
 		l := accessLink{Label: "Endereço principal", URL: scheme(a.Domain) + a.Domain}
 		if fromTpl && tpl.MainLabel != "" {
 			l.Label = tpl.MainLabel
+		}
+		if fromTpl {
+			l.Note = strings.ReplaceAll(tpl.MainUse, "{{url}}", l.URL)
 		}
 		out = append(out, l)
 	}
@@ -109,4 +113,36 @@ func checkPortDomains(web store.Web, publish []store.PublishedPort) error {
 		}
 	}
 	return nil
+}
+
+// credView is a login shown under "Como acessar"; secrets stay masked until asked for.
+type credView struct {
+	Label, Value string
+	Secret       bool
+}
+
+// appCredentials reads the logins of the template an app came from out of the app's variables
+// (which the Variáveis tab already shows in full), so the person does not have to dig for them.
+// A variable the person removed is skipped.
+func appCredentials(a store.App) []credView {
+	t, ok := appTemplate(a)
+	if !ok || len(t.Credentials) == 0 {
+		return nil
+	}
+	env := map[string]string{}
+	pairs, _ := validate.ParseEnv(a.Env) // validated on every save; nothing to show otherwise
+	for _, p := range pairs {
+		env[p[0]] = p[1]
+	}
+	var out []credView
+	for _, c := range t.Credentials {
+		v := c.Value
+		if c.Key != "" {
+			v = env[c.Key]
+		}
+		if v != "" {
+			out = append(out, credView{Label: c.Label, Value: v, Secret: c.Secret})
+		}
+	}
+	return out
 }

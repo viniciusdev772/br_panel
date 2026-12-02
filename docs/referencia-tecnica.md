@@ -177,9 +177,10 @@ n8n, Uptime Kuma e Gitea têm as duas formas; os demais só existem como contêi
 |---|---|---|
 | n8n / Uptime Kuma / Gitea | `n8nio/n8n`, `louislam/uptime-kuma`, `gitea/gitea:…-rootless` | as duas formas, mesmos segredos e variáveis |
 | Vaultwarden | `vaultwarden/server` | HTTPS obrigatório para os apps Bitwarden |
-| Grafana | `grafana/grafana` | senha de admin gerada em `GF_SECURITY_ADMIN_PASSWORD` |
+| Grafana | `grafana/grafana` | usuário e senha de admin perguntados na instalação (`GF_SECURITY_ADMIN_USER`/`_PASSWORD`; só valem no primeiro início) |
 | File Browser, IT Tools | `filebrowser/filebrowser`, `corentinth/it-tools` | |
-| Adminer, pgweb | `adminer`, `sosedoff/pgweb` | sem login próprio: proteger com senha no Nginx |
+| Adminer | `adminer` | sem login próprio: proteger com senha no Nginx. Pergunta opcional de banco preenche `ADMINER_DEFAULT_SERVER` com `${{banco.HOST}}:${{banco.PORT}}` |
+| pgweb | `sosedoff/pgweb` | login próprio (`PGWEB_AUTH_USER`/`PGWEB_AUTH_PASS`); pergunta opcional de banco grava `PGWEB_DATABASE_URL=${{banco.URL}}?sslmode=disable` (os bancos do painel não têm TLS). Com banco escolhido, o pgweb só inicia se ele responder |
 | MinIO | `pgsty/minio` (fork da comunidade) | dois domínios: o do console (porta 9001, domínio principal) e, opcional, o da **API S3** (porta 9000, campo `domain_api` / `--api-domain`), que os SDKs usam como endpoint. A porta 9000 é sempre publicada só em `127.0.0.1` logo depois da faixa do app; sem domínio da API, ela só é acessível dentro do servidor. Estratégia `recreate` (dois MinIO na mesma pasta de dados não podem rodar juntos). `MINIO_SERVER_URL` não é definido de propósito: o console passaria a falar com a API pelo domínio público e o login quebraria enquanto o DNS ou o certificado não estão prontos. A MinIO retirou as imagens da edição comunitária (`quay.io/minio/minio` responde 401) e arquivou o projeto; o fork mantém o mesmo servidor e comando |
 | Umami | `ghcr.io/umami-software/umami:postgresql-v…` | cria um PostgreSQL em contêiner `<app>-pg` e põe `DATABASE_URL=${{<app>-pg.URL}}`; o primeiro deploy espera o banco ficar pronto |
 | WordPress | compose (`wordpress:…-apache` + `mariadb`) | senhas em `DB_PASSWORD` / `DB_ROOT_PASSWORD`, interpoladas no compose |
@@ -187,7 +188,19 @@ n8n, Uptime Kuma e Gitea têm as duas formas; os demais só existem como contêi
 
 n8n, Adminer e Ghost escutam em `::` por padrão e param em servidores com IPv6 desligado no kernel; por isso as receitas fixam `0.0.0.0` (`N8N_LISTEN_ADDRESS`, comando `php -S 0.0.0.0:8080` e `server__host`). Todas as receitas foram rodadas num daemon real com o endurecimento do painel (capabilities do preset `standard`, `no-new-privileges`, `init`, usuário e pastas montadas com o dono da imagem). As tags foram conferidas nos registros no dia da escrita; o resumo da imagem (digest) não é fixado porque nem todo projeto o publica. Se a criação do banco ou do armazenamento falhar, o app e os bancos já criados são removidos.
 
-**Criar um template novo** é uma entrada em `internal/templates/catalog.go`: um repositório Git (versão = tag) ou arquivos próprios, o comando de build e o de início (uma linha cada; scripts maiores vão em `Files`), variáveis (`Secret` gera um valor aleatório), e a pasta de armazenamento. Um teste valida o catálogo, e o template só deve ser listado depois de instalado num servidor de verdade. Binários baixados precisam de soma SHA-256 publicada pelo projeto.
+### Perguntas, login e endereços (todos os templates)
+
+Inspirado nos formulários por template do EasyPanel e nas variáveis mágicas do Coolify, cada template descreve o que a pessoa precisa decidir e o que ela vai precisar depois:
+
+- **Perguntas** (`Template.Fields`, `internal/templates/fields.go`): cada uma vira uma variável da app, editável depois na aba Variáveis. Tipos: `text` (com padrão e tamanho mínimo), `password` (em branco o painel gera 48 caracteres hexadecimais), `bool` (caixa; grava `true`/`false`) e `database` (escolhe um banco do painel dos tipos aceitos e grava uma referência como `${{banco.URL}}`, resolvida no deploy para o runtime da app). Os valores são recusados com aspas, crase, `$`, barra invertida, quebras de linha ou espaços nas pontas, e com mais de 200 caracteres. No formulário, o campo oculto `fields_form` indica que uma caixa ausente é "desmarcada"; pela CLI (`--field CHAVE=VALOR`, repetível) vale o padrão do que não foi informado. O servidor confere que o banco escolhido existe e é de um tipo aceito.
+- **Login** (`Template.Credentials`): o quadro **Como acessar** da app mostra usuário e senha lidos das variáveis da app (senha oculta, com botões mostrar e copiar), ou um valor fixo quando o próprio programa define o login inicial (Umami `admin`/`umami`).
+- **Uso de cada endereço** (`MainLabel`, `MainUse` com `{{url}}`): por exemplo a URL de webhooks do n8n, o `<script>` do Umami ou o `/wp-admin` do WordPress.
+- **Domínio obrigatório** (`NeedsDomain`): Vaultwarden (os apps Bitwarden exigem HTTPS) e Ghost (grava o endereço nos links) recusam a instalação sem domínio.
+- **Catálogo** (`/templates`): busca por nome (ignora acentos) e filtro por categoria, e etiquetas em cada cartão (Docker, systemd, mostra o login, domínio da API, pede domínio, banco criado junto). `brpanel templates show ID` lista as perguntas com o padrão de cada uma.
+
+Testado com contêineres reais: pgweb recusa sem login (401) e abre conectado ao PostgreSQL com a URL gerada; Grafana aceita o usuário escolhido e recusa `admin`/`admin`; Adminer mostra o servidor escolhido já preenchido.
+
+**Criar um template novo** é uma entrada em `internal/templates/catalog.go`: um repositório Git (versão = tag) ou arquivos próprios, o comando de build e o de início (uma linha cada; scripts maiores vão em `Files`), variáveis (`Secret` gera um valor aleatório), perguntas (`Fields`), login (`Credentials`) e a pasta de armazenamento. Um teste valida o catálogo, e o template só deve ser listado depois de instalado num servidor de verdade. Binários baixados precisam de soma SHA-256 publicada pelo projeto.
 
 ## Site: outros endereços, senha, manutenção e limites
 

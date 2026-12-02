@@ -709,6 +709,31 @@
     syncMount();
   }
 
+  // ---- templates: search by text and filter by category ----
+  var tplGrid = $('#tpl-grid');
+  if (tplGrid) {
+    var tplSearch = $('#tpl-search'), tplCat = '';
+    var fold = function (s) { return s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, ''); };
+    var syncTpl = function () {
+      var q = fold(tplSearch.value || ''), shown = 0;
+      $$('.tpl-card', tplGrid).forEach(function (c) {
+        var ok = (!tplCat || c.dataset.cat === tplCat) && (!q || fold(c.dataset.text).indexOf(q) >= 0);
+        c.hidden = !ok;
+        if (ok) { shown++; }
+      });
+      $('#tpl-none').hidden = shown > 0;
+    };
+    tplSearch.addEventListener('input', syncTpl);
+    $$('#tpl-cats md-filter-chip').forEach(function (chip) {
+      chip.addEventListener('click', function () {
+        tplCat = chip.dataset.cat;
+        // single choice: the chip just clicked stays on, the others go off
+        $$('#tpl-cats md-filter-chip').forEach(function (o) { o.selected = o === chip; });
+        syncTpl();
+      });
+    });
+  }
+
   // ---- site tab: a redirect needs a destination, another port needs the container port ----
   var domainKind = $('#domain-kind');
   if (domainKind) {

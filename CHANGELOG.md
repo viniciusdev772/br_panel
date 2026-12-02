@@ -5,11 +5,15 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 ## [Não lançado]
 
 ### Adicionado
+- **Perguntas próprias em cada template** (no estilo do EasyPanel): a instalação pergunta só o que aquele programa precisa, como usuário e senha do Grafana, do pgweb e do MinIO, se o cadastro do Vaultwarden e do Gitea fica aberto, o fuso horário do n8n e qual banco do painel o pgweb e o Adminer abrem. Senha em branco é gerada pelo painel. Cada resposta vira uma variável da app, editável depois. CLI: `brpanel templates install grafana --field GF_SECURITY_ADMIN_USER=ana`; `brpanel templates show ID` lista as perguntas.
+- **Login na página da app** (no estilo do Coolify): o quadro **Como acessar** mostra o usuário e a senha do programa instalado (senha escondida, com mostrar e copiar), lidos das variáveis da app, e para que serve cada endereço (URL dos webhooks do n8n, o `<script>` do Umami, o `/wp-admin` do WordPress, o `/ghost` do Ghost).
+- **Busca e categorias na lista de templates**, com etiquetas em cada cartão (Docker, mostra o login, domínio da API, pede domínio, banco criado junto).
 - **MinIO com domínio do console e domínio da API**: a instalação do MinIO pede dois domínios, o do **console web** (onde se criam buckets e chaves) e o da **API S3** (o endpoint que SDKs, aws-cli e rclone usam), cada um com o próprio SSL. A API passa a ser publicada só em `127.0.0.1` e o Nginx a entrega pelo domínio dela, sem senha do site, sem limite de upload e sem guardar o arquivo em disco no meio do caminho. CLI: `brpanel templates install minio --domain minio.example.com --api-domain s3.example.com`.
 - **Domínio para outra porta do contêiner**: na aba **Site**, "Adicionar endereço" ganhou a opção **Abre outra porta do contêiner** (apps Docker), para qualquer app com API ou painel extra numa segunda porta. Serve também para o MinIO que já está instalado: `brpanel apps domain-add arquivos s3.example.com --port 9000 --label "API S3"` e depois um deploy.
 - **Quadro "Como acessar"** na aba Deploy de cada aplicação: mostra cada endereço (console, API, portas só do servidor), para que serve, botão de copiar e o que fazer depois de instalar um template.
 
 ### Mudado
+- **Vaultwarden e Ghost exigem domínio** na instalação: sem HTTPS os apps Bitwarden não conectam e o Ghost grava o endereço errado nos links. O pgweb passa a ter usuário e senha próprios (antes abria sem login).
 - **Tela de instalação de templates em passos** (Nome, Endereços, Como rodar): mostra quais portas o app tem e para que serve cada uma, rótulos próprios por template ("Domínio do console") e o "depois de instalar" antes de clicar em Instalar. A imagem aparece com a versão padrão em vez de `{{version}}`.
 
 ### Corrigido
