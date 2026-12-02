@@ -1,7 +1,7 @@
 # BR Panel: referência técnica
 
 Painel web leve (Go) para VPS Linux — uma alternativa ao EasyPanel focada em **serviços nativos do
-Linux (systemd)** em vez de Docker.
+Linux (systemd)**, com Docker como runtime opcional por app.
 
 Informe um repositório Git, branch, comando de build e de início: o painel clona, compila, cria uma
 unit `brpanel-<app>.service` e sobe a aplicação. Opcionalmente publica um domínio com Nginx + SSL
@@ -317,6 +317,40 @@ Na página **GitHub** do painel:
 
 O webhook valida `X-Hub-Signature-256` (HMAC-SHA256, tempo constante). Pushes durante um deploy geram uma
 nova execução ao final.
+
+## Docker (runtime opcional): base em implementação
+
+O painel está ganhando um segundo runtime por app e por banco, o **Docker**, ao lado do systemd (decisões em
+[ADR 0008](adr/0008-docker-e-systemd.md)). Os pacotes de trabalho chegam em ordem; esta seção descreve só o que
+já existe. **Nada disso muda o comportamento de apps e bancos atuais** e ainda não há tela nem comando novo.
+
+**Configurações `docker_*`** (ficam na tabela `settings`; a tela `/docker`, que as edita, vem em um pacote seguinte).
+Valor vazio vale o padrão; um valor presente fora da faixa é recusado.
+
+| Chave | Padrão | Faixa / significado |
+|---|---|---|
+| `docker_socket` | `/var/run/docker.sock` | caminho absoluto simples; se existir e não for socket (fora do padrão), é recusado |
+| `docker_keep_releases` | `5` | 1 a 20 versões (imagens) guardadas por app para reverter |
+| `docker_image_prefix` | vazio | prefixo terminado em `/` (ex.: `mirror.gcr.io/library/`) aplicado só às imagens base de Dockerfiles gerados |
+| `docker_health_timeout` | `120` | 10 a 900 s para o contêiner novo ficar saudável |
+| `docker_drain_seconds` | `30` | 0 a 600 s que o bloco antigo continua de pé depois da troca no Nginx |
+| `docker_pids_limit` | `512` | 32 a 32768 processos por contêiner |
+| `docker_max_builds` | `1` | 1 a 8 builds de imagem ao mesmo tempo |
+| `docker_prune` | `weekly` | `off`, `daily` ou `weekly` |
+| `docker_prune_hours` | `168` | 1 a 8760: idade mínima do que a limpeza remove |
+| `docker_host_subnet` | vazio | bloco privado (RFC 1918) de `/16` a `/24` para as redes dos bancos do servidor vistos por contêineres; vazio = escolhido na primeira vez |
+| `docker_block_metadata` | `1` | `1` liga a regra que bloqueia o endereço de metadados da nuvem; vazio desliga |
+
+`docker` aparece como item opcional na verificação do servidor (`/setup` e `/settings`).
+
+**Blocos de construção** (todos testados, nenhum ligado a uma tela ainda): `internal/secretbox` (selo AES-256-GCM
+e `<dados>/secret.key`), `internal/validate/docker.go` (referência de imagem com o prefixo `brpanel/` reservado,
+nomes de contêiner e rede, capabilities permitidas, porta do contêiner, caminho de saúde, argumentos de build sem
+nomes de segredo, comando em forma exec, destino de montagem, caminho relativo, origem de bind com resolução de
+atalhos, servidor de registro, sub-rede privada e as listas de origem/estratégia/endurecimento),
+`execx.RunOpts` (diretório, ambiente explícito, stdin e saída capturada) e, em `internal/volume`,
+`ArchiveNumeric`/`ExtractNumeric`/`ChownTreeIDs`, que mantêm o uid/gid numérico dos arquivos de um volume (apps
+Docker pertencem ao usuário da imagem, não a um usuário do servidor).
 
 ## Segurança
 

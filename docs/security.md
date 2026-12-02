@@ -26,11 +26,15 @@
 | IP forjado | `X-Real-IP`/`X-Forwarded-Proto` só de loopback | `auth` |
 | Dados em repouso | Banco e env files 0600, diretório 0750 | `store`, `deploy` |
 | XSS | CSP restritiva (sem inline), templates com escape automático | `server.securityHeaders` |
+| Segredos novos no banco copiados junto com o SQLite (senha de registro Docker, canais de notificação, chaves S3, variáveis dos retratos de versão) | Selados com AES-256-GCM (nonce aleatório de 12 bytes, prefixo `v1:`), chave de 256 bits em `<dados>/secret.key` (0600, criada na primeira abertura, nunca substituída se estiver corrompida). Protege uma **cópia** do banco; quem controla o servidor lê a chave. A chave não entra em exportações do painel e, se for perdida, as credenciais seladas precisam ser digitadas de novo | `secretbox` |
+| Imagem, contêiner, rede, montagem ou comando inválido chegando ao Docker | Validadores estritos antes de qualquer chamada: referência de imagem (o prefixo `brpanel/` é reservado às versões do próprio painel, e `docker.io/brpanel/x` conta como o mesmo), nomes sem `host`/`none`/`bridge`, capabilities só de uma lista permitida (nunca `SYS_ADMIN`, `NET_ADMIN`, `ALL`…), caminho de montagem sem `..`, espaço ou dois-pontos e nunca um socket de runtime, comando em forma exec sem expansão de shell, caminho relativo (Dockerfile, contexto) sem `..` nem `-` inicial | `validate/docker.go` |
+| Pasta do servidor montada em um contêiner dando acesso de root ao host | `DockerBindSource` resolve os atalhos (o trecho existente do caminho) antes de comparar: recusa `/`, o diretório de dados, `/etc`, `/proc`, `/sys`, `/dev`, `/boot`, `/root`, `/run`, `/var/run`, `/var/lib/docker`, `/home`, `/usr`, `/bin`, `/sbin`, `/lib*`, os **pais** desses diretórios (montar `/var` exporia `/var/run/docker.sock`), atalhos quebrados e qualquer `docker.sock`/`containerd.sock`/`podman.sock`/`crio.sock`; um atalho dentro de uma pasta permitida que aponta para `/` vale como `/` | `validate.DockerBindSource` |
+| Processo filho do painel herdando segredos do ambiente | `execx.RunOpts` aceita um ambiente explícito (lista de permissão, nunca o do painel), entrada pelo stdin e saída capturada fora do log; segredos não vão em argumentos | `execx` |
 
 ## Limitações conhecidas
 - Todos os bancos rodam com o mesmo usuário de sistema (`brdb`): isolamento por porta/credencial, não por usuário do SO.
 - Senhas dos bancos ficam em texto no SQLite (necessárias para as referências `${{db.VAR}}`).
-- Segredos (chave `.pem`, segredo do webhook) ficam **em texto** no SQLite; proteja o disco e os backups.
+- Segredos (chave `.pem`, segredo do webhook, chave da Cloudflare e da IA) ficam **em texto** no SQLite; proteja o disco e os backups. Só os segredos novos do Docker (registros, notificações, S3, retratos de versão) são selados com `secretbox`, e a chave fica na mesma pasta de dados: o selo protege uma cópia do banco, não um servidor comprometido.
 - O deploy não é atômico nem sem queda de serviço: o build roda no diretório do serviço em execução.
 - Não há proteção contra repetição de webhooks assinados (apenas dispara outro deploy).
 - Repositórios privados via SSH exigem uma chave de deploy gerenciada manualmente.

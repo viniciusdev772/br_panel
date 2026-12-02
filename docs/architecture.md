@@ -1,6 +1,6 @@
 # Arquitetura
 
-O BR Panel é um único binário Go (`cmd/brpanel`) que gerencia aplicações como **serviços systemd** (sem Docker). O estado fica em um banco SQLite; a interface é HTML renderizado no servidor com Material 3 (Material Web 2.x), servido do próprio binário: JS, fontes e ícones ficam em `web/static/` e a CSP só aceita a própria origem.
+O BR Panel é um único binário Go (`cmd/brpanel`) que gerencia aplicações como **serviços systemd** (o padrão) e, opcionalmente por app, como **contêineres Docker** ([ADR 0008](adr/0008-docker-e-systemd.md), em implementação por pacotes). O estado fica em um banco SQLite; a interface é HTML renderizado no servidor com Material 3 (Material Web 2.x), servido do próprio binário: JS, fontes e ícones ficam em `web/static/` e a CSP só aceita a própria origem.
 
 ## Pacotes
 
@@ -11,7 +11,7 @@ O BR Panel é um único binário Go (`cmd/brpanel`) que gerencia aplicações co
 | `internal/deploy` | Pipeline de deploy: git → detecção → build → unit → Nginx/SSL; layout em disco; escolha de porta |
 | `internal/detect` | Detecta Node, Go, Rust, Python, Ruby, PHP e estáticos; lê `Procfile` e `brpanel.json`; `Classify` (monorepo declarado ou projeto na raiz com subprojetos) e `EnvVars` (variáveis lidas pelo código e pelo `.env.example`) |
 | `internal/dbengine` | Bancos de dados: motores (Postgres, MySQL/MariaDB, MongoDB, Redis), provisionamento, backups, dados, referências `${{db.VAR}}` |
-| `internal/volume` | Volumes das aplicações: `tar.gz` (criar e extrair) e arquivos de backup, sem programa externo |
+| `internal/volume` | Volumes das aplicações: `tar.gz` (criar e extrair, com opção de manter uid/gid numéricos para apps Docker) e arquivos de backup, sem programa externo |
 | `internal/nginx` | Vhosts reverse-proxy, `nginx -t` com rollback, certbot (webroot) |
 | `internal/systemd` | Renderiza units; `systemctl`, `journalctl`; status do serviço |
 | `internal/monitor` | Amostrador de CPU/RAM por cgroup v2 → SQLite |
@@ -21,11 +21,12 @@ O BR Panel é um único binário Go (`cmd/brpanel`) que gerencia aplicações co
 | `internal/buildcache` | Cache de pacotes dos builds em `<data>/cache` (npm, pnpm, Yarn, Bun, pip, Go, Cargo, Composer): variáveis de ambiente, tamanhos, limpeza por idade e total (só biblioteca padrão) |
 | `internal/nodeenv` | Instala o Node.js com o nvm (versão fixa) em `<data>/nvm` e liga node/npm/npx em `/usr/local/bin` |
 | `internal/githubapp` | Assinatura de webhooks, JWT de App, token de instalação por repositório, criação do App pelo fluxo de manifest |
-| `internal/settings` | Configuração guardada no banco, validação, Argon2id |
+| `internal/settings` | Configuração guardada no banco (inclui as chaves `docker_*`), validação, Argon2id |
 | `internal/store` | SQLite: apps, configurações, métricas; migrações |
 | `internal/auth` | Sessões, CSRF, bloqueio por IP, `ClientIP`/`IsHTTPS` |
-| `internal/validate` | Validadores de entrada (nome, repositório, branch, domínio, env…) |
-| `internal/execx` | Execução de comandos do host com log |
+| `internal/validate` | Validadores de entrada (nome, repositório, branch, domínio, env…) e os do Docker (`docker.go`: imagem, nome de contêiner e rede, capabilities, montagens, comando, origem de bind, sub-rede) |
+| `internal/execx` | Execução de comandos do host com log; `RunOpts` (diretório, ambiente explícito, stdin e saída capturada) |
+| `internal/secretbox` | Sela segredos guardados no banco (senha de registro, canais de notificação, chaves S3) com AES-256-GCM; chave em `<data>/secret.key` (0600); só biblioteca padrão |
 | `web` | Templates e estáticos embutidos (`go:embed`) |
 
 ### Dependências permitidas
@@ -35,16 +36,24 @@ graph LR
   cmd[cmd/brpanel] --> server
   cmd --> store
   server --> cloudflare & nodeenv & dbengine & deploy & monitor & auth & settings & store & githubapp & nginx & detect & systemd & sysinfo & validate & volume & web
+  server -.-> docker & notify & s3 & cron & secretbox
   deploy --> cloudflare & nodeenv & detect & nginx & githubapp & settings & store & systemd & validate & execx & dbengine & volume
+  deploy -.-> docker & cron
   dbengine --> settings & store & systemd & validate & execx
+  dbengine -.-> docker
   monitor --> store & sysinfo & systemd
+  monitor -.-> docker
   nginx --> settings & execx
   volume --> stdlib[Biblioteca padrão]
   store --> settings
+  store -.-> secretbox
   settings --> cloudflare & githubapp & validate
   systemd --> sysinfo
   detect --> validate
+  docker -.-> execx & validate
 ```
+
+Setas tracejadas: dependências permitidas pelo [ADR 0008](adr/0008-docker-e-systemd.md) cujo pacote ainda não existe ou ainda não é importado (`secretbox` já existe; `docker`, `notify`, `s3` e `cron` chegam nos pacotes seguintes). `docker` nunca importa `store`, `settings` nem `deploy`; `notify` e `s3` só são usados por `server`, e `deploy`/`dbengine` recebem o envio ao S3 como função injetada.
 
 Pacotes de `internal/` nunca importam `server`. A regra completa está em `.claude/rules/architecture.md`.
 

@@ -5,10 +5,14 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 ## [Não lançado]
 
 ### Adicionado
+- **Docker como runtime opcional (base, sem tela ainda)**: [ADR 0008](docs/adr/0008-docker-e-systemd.md) registra a decisão de rodar apps e bancos também em contêineres, mantendo o systemd como padrão. Nesta etapa entram só os blocos de construção, sem mudar nenhum comportamento atual: `internal/secretbox` (AES-256-GCM com chave em `<dados>/secret.key`, modo 0600), os validadores de `internal/validate/docker.go` (imagem, nomes, capabilities, montagens, comando sem shell, origem de bind com resolução de atalhos, sub-rede privada), `execx.RunOpts` (diretório, ambiente explícito, stdin, saída capturada), as chaves `docker_*` das configurações (socket, versões mantidas, tempos de saúde e escoamento, limite de processos, builds simultâneos, limpeza, rede dos bancos, bloqueio de metadados) e as opções de uid/gid numérico em `volume`. `docker` aparece como item opcional na verificação do servidor.
 - Regras no repositório contra force-push na `main` e contra apagar ou mover tags `v*`; squash como único método de merge, com apagar branch ao mergear e auto-merge liberados; Dependabot agrupa as atualizações de Go e usa as labels `dependencies`/`go`.
 
 ### Adicionado
 - CI no GitHub Actions (`make check`, compilação para Linux/Windows/macOS/Android, `govulncheck` e revisão de dependências nos PRs), CodeQL para Go e Dependabot também para as actions. Regras no repositório contra force-push na `main` e contra apagar ou mover tags `v*`; squash como único método de merge, com apagar branch ao mergear e auto-merge liberados.
+
+### Alterado
+- Documentação alinhada ao Docker opcional: ADR 0001 e 0006 marcadas como parcialmente alteradas, `PRODUCT.md`, modelos de issue, `CLAUDE.md`, regras de arquitetura (novas dependências permitidas) e `docs/architecture.md`, `docs/security.md` e `docs/referencia-tecnica.md`.
 
 ## [0.12.1] - 2026-11-07
 

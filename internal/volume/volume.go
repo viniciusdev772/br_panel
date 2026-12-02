@@ -23,7 +23,14 @@ import (
 // and symbolic links are stored; links are never followed, and a file swapped for a link while the
 // archive is being written is skipped, because the archive runs as root over a folder the app
 // controls.
-func Archive(dir string, w io.Writer) error {
+func Archive(dir string, w io.Writer) error { return archive(dir, w, false) }
+
+// ArchiveNumeric is Archive that keeps the numeric owner (uid/gid) of every entry. Docker apps
+// own their volume folders by the uid of the image user, which has no meaning as a name on the
+// host, so a backup that zeroed it would hand the files to root on restore.
+func ArchiveNumeric(dir string, w io.Writer) error { return archive(dir, w, true) }
+
+func archive(dir string, w io.Writer, numeric bool) error {
 	gz := gzip.NewWriter(w)
 	tw := tar.NewWriter(gz)
 	err := filepath.WalkDir(dir, func(p string, de fs.DirEntry, err error) error {
@@ -55,7 +62,10 @@ func Archive(dir string, w io.Writer) error {
 		if info.IsDir() {
 			hdr.Name += "/"
 		}
-		hdr.Uid, hdr.Gid, hdr.Uname, hdr.Gname = 0, 0, "", "" // restored files go to the app user
+		hdr.Uname, hdr.Gname = "", "" // names are host specific; only ids can travel
+		if !numeric {
+			hdr.Uid, hdr.Gid = 0, 0 // restored files go to the app user
+		}
 		if err := tw.WriteHeader(hdr); err != nil {
 			return err
 		}
@@ -90,14 +100,24 @@ func Archive(dir string, w io.Writer) error {
 // Extract unpacks a tar.gz made by Archive into dir, which must already exist. Entries that try to
 // leave dir, hard links and special files are refused. Symbolic links are created last, so no
 // entry can be written through a link.
-func Extract(r io.Reader, dir string) error {
+func Extract(r io.Reader, dir string) error { return extract(r, dir, false) }
+
+// ExtractNumeric is Extract that also gives every entry (symbolic links included) the uid/gid
+// recorded in the archive. It needs root to chown to other ids; the restore of a Docker app runs
+// as the panel, which is root.
+func ExtractNumeric(r io.Reader, dir string) error { return extract(r, dir, true) }
+
+func extract(r io.Reader, dir string, numeric bool) error {
 	gz, err := gzip.NewReader(r)
 	if err != nil {
 		return fmt.Errorf("não é um backup válido: %w", err)
 	}
 	defer gz.Close()
 	tr := tar.NewReader(gz)
-	type link struct{ path, target string }
+	type link struct {
+		path, target string
+		uid, gid     int
+	}
 	var links []link
 	dirs := map[string]os.FileMode{}
 	for {
@@ -125,9 +145,14 @@ func Extract(r io.Reader, dir string) error {
 			if err := os.MkdirAll(p, 0o700); err != nil {
 				return err
 			}
+			if numeric {
+				if err := os.Lchown(p, hdr.Uid, hdr.Gid); err != nil {
+					return err
+				}
+			}
 			dirs[p] = mode
 		case tar.TypeReg:
-			if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			if err := mkParents(dir, filepath.Dir(p), numeric, hdr.Uid, hdr.Gid); err != nil {
 				return err
 			}
 			f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
@@ -135,11 +160,16 @@ func Extract(r io.Reader, dir string) error {
 				return err
 			}
 			_, cerr := io.Copy(f, tr)
-			if err := errors.Join(cerr, f.Close(), os.Chmod(p, mode)); err != nil {
+			// chown before chmod: changing the owner clears the setuid/setgid bits.
+			var oerr error
+			if numeric {
+				oerr = os.Lchown(p, hdr.Uid, hdr.Gid)
+			}
+			if err := errors.Join(cerr, f.Close(), oerr, os.Chmod(p, mode)); err != nil {
 				return err
 			}
 		case tar.TypeSymlink:
-			links = append(links, link{p, hdr.Linkname})
+			links = append(links, link{p, hdr.Linkname, hdr.Uid, hdr.Gid})
 		default:
 			return fmt.Errorf("entrada não permitida no backup: %s", hdr.Name)
 		}
@@ -151,6 +181,11 @@ func Extract(r io.Reader, dir string) error {
 		if err := os.Symlink(l.target, l.path); err != nil {
 			return err
 		}
+		if numeric {
+			if err := os.Lchown(l.path, l.uid, l.gid); err != nil {
+				return err
+			}
+		}
 	}
 	// Directory modes last: a read-only directory would block the files inside it.
 	paths := make([]string, 0, len(dirs))
@@ -160,6 +195,34 @@ func Extract(r io.Reader, dir string) error {
 	sort.Slice(paths, func(i, j int) bool { return len(paths[i]) > len(paths[j]) })
 	for _, p := range paths {
 		if err := os.Chmod(p, dirs[p]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// mkParents creates the missing directories between root and d (0700). In numeric mode each one
+// it creates is given the entry's uid/gid, so an archive that lists only files (made by another
+// tool) does not leave a root-owned 0700 directory the container user cannot enter. Directories
+// that already exist are left alone; an explicit directory entry in the archive still wins later.
+func mkParents(root, d string, numeric bool, uid, gid int) error {
+	if !numeric {
+		return os.MkdirAll(d, 0o700)
+	}
+	rel, err := filepath.Rel(root, d)
+	if err != nil || rel == "." {
+		return err
+	}
+	cur := root
+	for _, seg := range strings.Split(rel, string(filepath.Separator)) {
+		cur = filepath.Join(cur, seg)
+		if _, err := os.Lstat(cur); err == nil {
+			continue
+		}
+		if err := os.Mkdir(cur, 0o700); err != nil {
+			return err
+		}
+		if err := os.Lchown(cur, uid, gid); err != nil {
 			return err
 		}
 	}
@@ -218,6 +281,20 @@ func ChownTree(dir, username string) error {
 	}
 	uid, _ := strconv.Atoi(u.Uid)
 	gid, _ := strconv.Atoi(u.Gid)
+	return filepath.WalkDir(dir, func(p string, _ fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		return os.Lchown(p, uid, gid)
+	})
+}
+
+// ChownTreeIDs is ChownTree for a numeric uid:gid (the owner of a Docker image's user, which has
+// no name on the host).
+func ChownTreeIDs(dir string, uid, gid int) error {
+	if uid < 0 || gid < 0 {
+		return errors.New("uid/gid inválido")
+	}
 	return filepath.WalkDir(dir, func(p string, _ fs.DirEntry, err error) error {
 		if err != nil {
 			return err
