@@ -27,7 +27,11 @@ func applyWeb(site *nginx.Site, w store.Web) {
 	}
 	site.ReadTimeout = w.ReadTimeout
 	for _, x := range w.Domains {
-		site.Extras = append(site.Extras, nginx.Extra{Domain: x.Name, To: x.To, Permanent: x.Permanent})
+		e := nginx.Extra{Domain: x.Name, To: x.To, Permanent: x.Permanent}
+		if x.Port > 0 && x.To == "" {
+			e.Upstream = fmt.Sprintf("127.0.0.1:%d", x.Port)
+		}
+		site.Extras = append(site.Extras, e)
 	}
 	for _, u := range w.Users {
 		site.Users = append(site.Users, u.Name+":"+u.Hash)

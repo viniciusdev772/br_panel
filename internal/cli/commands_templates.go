@@ -61,7 +61,7 @@ func cmdTemplatesShow(x *call) error {
 
 func cmdTemplatesInstall(x *call) error {
 	id := strings.ToLower(x.pos[0])
-	form := url.Values{"name": {x.s("name")}, "domain": {x.s("domain")}, "version": {x.s("version")}, "runtime": {x.s("runtime")}}
+	form := url.Values{"name": {x.s("name")}, "domain": {x.s("domain")}, "version": {x.s("version")}, "runtime": {x.s("runtime")}, "domain_api": {x.s("api-domain")}}
 	msg, loc, err := x.c.act("POST", "/templates/"+url.PathEscape(id), form)
 	if err != nil {
 		if strings.HasPrefix(err.Error(), "não encontrado") {

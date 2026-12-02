@@ -214,7 +214,7 @@ func (s *Server) appPage(a store.App) page {
 		SSL: a.Domain != "" && nginx.FromSettings(s.settings()).HasCert(a.Domain), VarGroups: s.varGroups(), Bdg: appBadge(a.Kind),
 		Mounts: s.store.ListMounts(a.Name), VolumeBackups: s.dep.VolumeBackups(a.Name),
 		VolumeSchedule: s.store.VolumeBackup(a.Name), VolumeBusy: s.dep.VolumeBusy(a.Name),
-		HookOn: s.store.HasDeployToken(a.Name), Jobs: s.jobViews(a)}
+		HookOn: s.store.HasDeployToken(a.Name), Jobs: s.jobViews(a), Access: s.accessLinks(a), Guide: appGuide(a)}
 }
 
 func (s *Server) handleEditForm(w http.ResponseWriter, r *http.Request) {
@@ -239,7 +239,7 @@ func (s *Server) handleEdit(w http.ResponseWriter, r *http.Request) {
 			err = errors.New("a porta de um app Docker não muda depois do primeiro deploy (as portas ficam reservadas para a troca sem parada)")
 		}
 		if err == nil {
-			err = s.checkDockerRefs(a)
+			err = errors.Join(s.checkDockerRefs(a), checkPortDomains(old.Web, a.Docker.Publish))
 		}
 	}
 	if err == nil && s.domainTaken(a.Domain, a.Name) {

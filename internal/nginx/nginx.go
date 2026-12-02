@@ -48,7 +48,18 @@ type Extra struct {
 	Domain    string
 	To        string // empty: serves the app
 	Permanent bool   // redirect with 301 instead of 302
+	// Upstream (host:port), when set, is another port of the app this domain serves instead of
+	// the instances: an API beside a web console. Such a domain is meant for programs (SDKs,
+	// CLIs) that sign their requests, so it gets no basic auth, no rate limit and no body limit,
+	// and streams uploads and downloads without buffering them on disk.
+	Upstream string
 }
+
+// apiServer are the server-level directives of a domain that serves another port of the app.
+const apiServer = "    client_max_body_size 0;\n\n"
+
+// apiLocation streams the request and the answer: an S3 upload can be gigabytes.
+const apiLocation = "        proxy_request_buffering off;\n        proxy_buffering off;\n"
 
 // Maintenance is the content of the maintenance page. Both texts are escaped when written.
 type Maintenance struct{ Title, Text string }
@@ -258,6 +269,11 @@ func hostContent(s Site, h Extra, env vhostEnv) string {
 	}
 	if s.Maintenance != nil {
 		return serverExtras(s, env) + maintenanceBlock(s, env)
+	}
+	if h.Upstream != "" {
+		// $http_host keeps the port the client wrote: an S3 signature covers the Host header exactly.
+		loc := strings.Replace(fmt.Sprintf(proxyBlock, h.Upstream, "$brpanel_connection_upgrade", apiLocation, s.readTimeout()), "Host $host;", "Host $http_host;", 1)
+		return apiServer + loc
 	}
 	return serverExtras(s, env) + proxyLocation(s)
 }

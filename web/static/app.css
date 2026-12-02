@@ -462,3 +462,19 @@ md-select-option, md-menu-item { --md-menu-item-label-text-font: var(--font); }
 .dk-table td { padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; word-break: break-word; }
 .dk-table form { margin: 0; }
 .dk-act { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
+
+/* "Como acessar" card of the app page and the address steps of a template install */
+.access { display: grid; gap: 4px; }
+.access-row { display: grid; grid-template-columns: 1fr auto; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+.access-row:first-child { border-top: 0; }
+.access-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.access-text code { overflow-wrap: anywhere; }
+.access-guide { display: flex; gap: 10px; align-items: flex-start; margin: 8px 0 0; padding: 12px 14px; border-radius: 12px; background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); }
+.access-guide md-icon { flex: none; }
+.steps { display: grid; gap: 4px; margin: 4px 0 12px; }
+.step-title { display: flex; align-items: center; gap: 8px; margin: 16px 0 4px; font-size: 1rem; font-weight: 500; }
+.step-title .n { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: var(--md-sys-color-on-primary); font-size: .8rem; }
+.port-map { display: grid; gap: 8px; margin: 8px 0; }
+.port-map > div { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); }
+.port-map md-icon { flex: none; color: var(--accent); }
+@media (max-width: 600px) { .access-row { grid-template-columns: 1fr; } .access-row > md-text-button { justify-self: start; } }

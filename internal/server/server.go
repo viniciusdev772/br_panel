@@ -380,6 +380,8 @@ type page struct {
 	Latest        map[string]store.Point
 	Editing       bool
 	SSL           bool
+	Access        []accessLink // "Como acessar" card of the app page
+	Guide         string       // what to do with an app installed from a template
 	GH            ghStatus
 
 	Bdg badge

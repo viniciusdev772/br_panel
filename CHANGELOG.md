@@ -4,6 +4,14 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 
 ## [Não lançado]
 
+### Adicionado
+- **MinIO com domínio do console e domínio da API**: a instalação do MinIO pede dois domínios, o do **console web** (onde se criam buckets e chaves) e o da **API S3** (o endpoint que SDKs, aws-cli e rclone usam), cada um com o próprio SSL. A API passa a ser publicada só em `127.0.0.1` e o Nginx a entrega pelo domínio dela, sem senha do site, sem limite de upload e sem guardar o arquivo em disco no meio do caminho. CLI: `brpanel templates install minio --domain minio.example.com --api-domain s3.example.com`.
+- **Domínio para outra porta do contêiner**: na aba **Site**, "Adicionar endereço" ganhou a opção **Abre outra porta do contêiner** (apps Docker), para qualquer app com API ou painel extra numa segunda porta. Serve também para o MinIO que já está instalado: `brpanel apps domain-add arquivos s3.example.com --port 9000 --label "API S3"` e depois um deploy.
+- **Quadro "Como acessar"** na aba Deploy de cada aplicação: mostra cada endereço (console, API, portas só do servidor), para que serve, botão de copiar e o que fazer depois de instalar um template.
+
+### Mudado
+- **Tela de instalação de templates em passos** (Nome, Endereços, Como rodar): mostra quais portas o app tem e para que serve cada uma, rótulos próprios por template ("Domínio do console") e o "depois de instalar" antes de clicar em Instalar. A imagem aparece com a versão padrão em vez de `{{version}}`.
+
 ### Corrigido
 - **Templates em Docker que não subiam**: o MinIO falhava com `401 UNAUTHORIZED` porque a MinIO retirou as imagens da edição comunitária do quay.io e do Docker Hub; o template agora usa o fork da comunidade `pgsty/minio` (RELEASE.2026-08-04). n8n, Adminer e Ghost paravam ao iniciar em servidores com IPv6 desligado (tentavam escutar em `::`); agora escutam em `0.0.0.0`. Todos os 13 templates foram rodados num Docker real com o endurecimento do painel. Um app MinIO já criado precisa trocar a imagem para `pgsty/minio:RELEASE.2026-08-04T00-00-00Z` (ou ser reinstalado).
 
