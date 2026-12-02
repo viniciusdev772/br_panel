@@ -92,6 +92,15 @@ func (d *Deployer) dockerKeep(spec docker.PruneSpec) docker.PruneSpec {
 	return spec
 }
 
+// ImageKeeper returns the test the prune uses to spare an image (brpanel/ tags, the images of
+// every kept release, compose models included, and the upstream reference of image apps). The
+// Docker page applies it too: removing such an image by hand would break a rollback that is
+// supposed to start again without a pull.
+func (d *Deployer) ImageKeeper() func(docker.ImageSummary) bool {
+	keep := d.dockerKeep(docker.PruneSpec{}).KeepImage
+	return func(i docker.ImageSummary) bool { return docker.IsReleaseImage(i) || keep(i) }
+}
+
 // imageKey is the canonical spelling of an image reference: "redis:7" in a model and
 // "docker.io/library/redis:7" in an app (or the other way round) are the same tag.
 func imageKey(ref string) string {

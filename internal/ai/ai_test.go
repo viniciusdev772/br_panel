@@ -47,6 +47,19 @@ func TestArgv(t *testing.T) {
 	if _, err := Argv("raw", nil, false); err == nil {
 		t.Error("raw não deve ser oferecido ao modelo")
 	}
+	// A flag that reads a local file would read the server's files: the assistant runs inside it.
+	for _, tool := range []string{"apps_create", "apps_set"} {
+		if got, err := Argv(tool, json.RawMessage(`{"args":["loja"],"compose-inline-file":"/var/lib/brpanel/secret.key"}`), true); err == nil {
+			t.Errorf("%s: --compose-inline-file deveria ser recusado, veio %v", tool, got)
+		}
+	}
+	for _, tl := range Tools() {
+		if props, _ := tl.Schema["properties"].(obj); props != nil {
+			if _, ok := props["compose-inline-file"]; ok {
+				t.Errorf("%s oferece --compose-inline-file ao modelo", tl.Name)
+			}
+		}
+	}
 	if d := Describe("apps_env-set", json.RawMessage(`{"args":["loja","A=a b"]}`)); d != "brpanel apps env-set loja 'A=a b'" {
 		t.Errorf("describe = %q", d)
 	}

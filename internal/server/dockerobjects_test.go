@@ -13,6 +13,7 @@ import (
 	"github.com/viniciusdev772/br_panel/internal/cli"
 	"github.com/viniciusdev772/br_panel/internal/docker"
 	"github.com/viniciusdev772/br_panel/internal/docker/dockertest"
+	"github.com/viniciusdev772/br_panel/internal/store"
 )
 
 func TestDockerObjectRoutesNeedSessionAndCSRF(t *testing.T) {
@@ -124,7 +125,7 @@ func objectResult(t *testing.T, h http.Handler, c *http.Cookie, path string, csr
 }
 
 func TestDockerObjectActionsRefusePanelObjects(t *testing.T) {
-	_, h, c, fake, _ := dockerTestServer(t)
+	s, h, c, fake, _ := dockerTestServer(t)
 	ctx := context.Background()
 	dk := fake.Client()
 	fake.AddImage("app:1", dockertest.ImageSpec{Cmd: []string{"echo", "oi"}})
@@ -187,6 +188,36 @@ func TestDockerObjectActionsRefusePanelObjects(t *testing.T) {
 	}
 	if !strings.Contains(tags, "brpanel/loja:r1") || strings.Contains(tags, "outra:1") {
 		t.Errorf("imagens depois: %s", tags)
+	}
+
+	// An image a kept release needs without a brpanel/ tag (here the upstream image of an image
+	// app; compose models work the same way) is protected like the prune protects it.
+	if err := s.store.Create(store.App{Name: "vitrine", Runtime: store.RuntimeDocker, Replicas: 1, Port: 3400,
+		Docker: store.DockerSpec{Source: "image", Image: "upstream:1", ContainerPort: 80, Stride: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	fake.AddImage("upstream:1", dockertest.ImageSpec{})
+	var upID string
+	imgs, _ = dk.ListImages(ctx, nil)
+	for _, i := range imgs {
+		if len(i.RepoTags) > 0 && i.RepoTags[0] == "upstream:1" {
+			upID = shortID(i.ID)
+		}
+	}
+	var listed []cli.DockerImage
+	if err := json.Unmarshal(do(h, "GET", "/api/docker/images", nil, c).Body.Bytes(), &listed); err != nil {
+		t.Fatal(err)
+	}
+	for _, i := range listed {
+		if i.ID == upID && !i.Protected {
+			t.Error("a imagem de uma versão guardada deveria vir protegida na API")
+		}
+	}
+	if msg := objectResult(t, h, c, "/docker/images/"+upID+"/remove", csrf, nil); !strings.HasPrefix(msg, "Falha") || !strings.Contains(msg, "versão guardada") {
+		t.Errorf("imagem usada por uma versão: %q", msg)
+	}
+	if ok, _ := dk.ImageExists(ctx, "upstream:1"); !ok {
+		t.Error("a imagem protegida foi apagada")
 	}
 
 	// Volumes and networks.

@@ -162,15 +162,12 @@ func value(s string, b bounds) (int, error) {
 
 func has(set uint64, v int) bool { return set&(1<<uint(v)) != 0 }
 
+// dayOK is Vixie cron's rule: when either day field starts with "*" both must match (a plain "*"
+// matches every day, but "*/2" still restricts); only when both are restricted does either one do.
 func (s Schedule) dayOK(t time.Time) bool {
 	d, w := has(s.dom, t.Day()), has(s.dow, int(t.Weekday()))
-	switch {
-	case s.domStar && s.dowStar:
-		return true
-	case s.domStar:
-		return w
-	case s.dowStar:
-		return d
+	if s.domStar || s.dowStar {
+		return d && w
 	}
 	return d || w
 }

@@ -12,7 +12,7 @@
     {{template "btn" dict "kind" "text" "type" "submit" "label" "Salvar"}}
   </form>
   <span class="spacer"></span>
-  {{if .cur}}{{if not .shown}}{{template "btn" dict "kind" "text" "href" (printf "%s?remote=1#%s" .base .anchor) "icon" "cloud_download" "label" "Ver backups no S3"}}{{end}}
+  {{if .cur}}{{if not .shown}}{{template "btn" dict "kind" "text" "href" (printf "%s?remote=1#%s" .base .anchor) "icon" "storage" "label" "Ver backups no S3"}}{{end}}
   {{else if not .targets}}<span class="muted">Para enviar os backups a um bucket S3, cadastre um destino em <a href="/integrations#s3">Integrações</a>.</span>{{end}}
 </div>
 {{if .shown}}
@@ -24,7 +24,7 @@
     <div><strong>{{.Time.Format "02/01/2006 15:04:05"}}</strong> <span class="muted">· {{bytes .Size}} · {{.File}}</span></div>
     <div class="actions">
       {{if .Local}}<span class="muted">já está neste servidor</span>{{else}}
-      <form method="post" action="{{$.base}}/backup-fetch"><input type="hidden" name="csrf" value="{{$.csrf}}"><input type="hidden" name="file" value="{{.File}}">{{template "btn" dict "kind" "outlined" "type" "submit" "icon" "cloud_download" "label" "Baixar para o servidor"}}</form>{{end}}
+      <form method="post" action="{{$.base}}/backup-fetch"><input type="hidden" name="csrf" value="{{$.csrf}}"><input type="hidden" name="file" value="{{.File}}">{{template "btn" dict "kind" "outlined" "type" "submit" "icon" "download" "label" "Baixar para o servidor"}}</form>{{end}}
     </div>
   </div>
   {{else}}{{if not $.err}}<p class="muted">Nenhum backup deste item no destino ainda.</p>{{end}}{{end}}

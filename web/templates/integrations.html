@@ -62,7 +62,7 @@
       <div class="muted">{{if or .Apps .DBs}}Usado por: {{join .Apps ", "}}{{if and .Apps .DBs}}, {{end}}{{join .DBs ", "}}{{else}}Nenhuma aplicação ou banco usa este destino ainda{{end}}</div>
     </div>
     <div class="actions">
-      <form method="post" action="/backup-targets/{{.ID}}/test"><input type="hidden" name="csrf" value="{{$.CSRF}}">{{template "btn" dict "kind" "text" "type" "submit" "icon" "cloud_done" "label" "Testar" "disabled" .Broken}}</form>
+      <form method="post" action="/backup-targets/{{.ID}}/test"><input type="hidden" name="csrf" value="{{$.CSRF}}">{{template "btn" dict "kind" "text" "type" "submit" "icon" "check_circle" "label" "Testar" "disabled" .Broken}}</form>
       <form method="post" action="/backup-targets/{{.ID}}/delete" data-confirm="Remover o destino {{.Name}}? Os arquivos que já estão no bucket não são apagados."><input type="hidden" name="csrf" value="{{$.CSRF}}">{{template "btn" dict "kind" "text" "danger" true "type" "submit" "icon" "delete" "label" "Remover"}}</form>
     </div>
   </div>

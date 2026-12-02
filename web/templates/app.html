@@ -340,7 +340,7 @@
         <input type="hidden" name="csrf" value="{{.CSRF}}">
         {{template "field" dict "name" "cmd" "label" "Comando" "required" true "autocomplete" "off" "hint" "Interpretado por sh -c (pipes e && funcionam)"}}
         {{if eq .App.Docker.Source "compose"}}{{template "field" dict "name" "service" "label" "Serviço" "autocomplete" "off" "hint" "Nome do serviço do arquivo compose. Em branco, o serviço de entrada."}}
-        {{else if gt .App.Replicas 1}}{{template "field" dict "name" "instance" "label" "Instância (0 a ..)" "type" "number" "value" "0" "autocomplete" "off"}}{{end}}
+        {{else if gt .App.Replicas 1}}{{template "field" dict "name" "instance" "label" "Instância (a primeira é 0)" "type" "number" "value" "0" "autocomplete" "off"}}{{end}}
         {{template "check" dict "name" "argv" "label" "Sem shell (executa as palavras direto, para imagens sem sh)"}}
         <div class="actions form-end">{{template "btn" dict "kind" "filled" "type" "submit" "icon" "terminal" "label" "Executar" "id" "console-run"}}</div>
       </form>
@@ -362,7 +362,7 @@
         </div>
         <div class="actions">
           {{template "action" dict "name" $.App.Name "action" (printf "jobs/%d/run" .ID) "csrf" $.CSRF "icon" "play_arrow" "label" "Rodar agora" "disabled" .Running}}
-          {{template "action" dict "name" $.App.Name "action" (printf "jobs/%d/toggle" .ID) "csrf" $.CSRF "icon" "toggle_on" "label" (or (and .Enabled "Desligar") "Ligar")}}
+          {{template "action" dict "name" $.App.Name "action" (printf "jobs/%d/toggle" .ID) "csrf" $.CSRF "icon" (or (and .Enabled "pause") "schedule") "label" (or (and .Enabled "Desligar") "Ligar")}}
           {{template "action" dict "name" $.App.Name "action" (printf "jobs/%d/delete" .ID) "csrf" $.CSRF "icon" "delete" "label" "Remover" "danger" true "confirm" "Remover a tarefa e o histórico dela?"}}
         </div>
       </div>
@@ -417,7 +417,7 @@
     </div></div>
     <div class="card danger-zone"><div class="card-body row-between">
       <div><strong>Excluir aplicação</strong><p>Remove o serviço, o domínio no Nginx, os arquivos, os volumes e os backups. Não pode ser desfeito.</p></div>
-      {{template "action" dict "name" .App.Name "action" "delete" "csrf" .CSRF "icon" "delete" "label" "Excluir" "danger" true "confirm" "Excluir a aplicação, o serviço, os arquivos, os volumes e os backups{{if .App.IsDocker}}, as imagens e as versões anteriores{{end}}?"}}
+      {{template "action" dict "name" .App.Name "action" "delete" "csrf" .CSRF "icon" "delete" "label" "Excluir" "danger" true "confirm" (or (and .App.IsDocker "Excluir a aplicação, o serviço, os arquivos, os volumes, os backups, as imagens e as versões anteriores?") "Excluir a aplicação, o serviço, os arquivos, os volumes e os backups?")}}
     </div></div>
   </section>
 </div>

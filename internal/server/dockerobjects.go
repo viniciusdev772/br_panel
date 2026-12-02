@@ -116,6 +116,7 @@ func (s *Server) handleAPIImages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sort.Slice(list, func(a, b int) bool { return list[a].Created > list[b].Created })
+	kept := s.dep.ImageKeeper()
 	out := make([]cli.DockerImage, 0, len(list))
 	for _, i := range list {
 		tags := []string{}
@@ -125,7 +126,7 @@ func (s *Server) handleAPIImages(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		out = append(out, cli.DockerImage{ID: shortID(i.ID), Tags: tags, Size: i.Size, Created: i.Created, Containers: used[i.ID],
-			Dangling: len(tags) == 0, Protected: docker.IsReleaseImage(i)})
+			Dangling: len(tags) == 0, Protected: kept(i)})
 	}
 	writeJSON(w, out)
 }
@@ -356,6 +357,10 @@ func (s *Server) handleDockerObject(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(info.RepoTags) > 0 {
 			label = info.RepoTags[0]
+		}
+		if s.dep.ImageKeeper()(docker.ImageSummary{ID: info.ID, RepoTags: info.RepoTags}) {
+			done("Falha: a imagem " + label + " é usada por uma versão guardada de um app (para reverter sem baixar de novo). Ela sai quando a versão sair, pela aba Versões do app.")
+			return
 		}
 		_, err = dk.RemoveImage(ctx, id, false)
 	case "volumes":

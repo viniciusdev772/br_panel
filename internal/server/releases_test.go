@@ -117,10 +117,14 @@ func TestReleasesAPIAndTab(t *testing.T) {
 		t.Error("o snapshot do env nunca sai na API")
 	}
 	body := do(h, "GET", "/apps/web", nil, c).Body.String()
-	for _, want := range []string{`data-tab="versoes"`, `data-tab="console"`, "Reverter", "console-form"} {
+	for _, want := range []string{`data-tab="versoes"`, `data-tab="console"`, "Reverter", "console-form", "as imagens e as versões anteriores?"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("a página do app sem %q", want)
 		}
+	}
+	// A template action written inside a quoted argument is not evaluated: it would reach the page.
+	if strings.Contains(body, "{{if") || strings.Contains(body, "{{end") {
+		t.Error("a página do app mostra uma ação de template sem avaliar ({{…}})")
 	}
 }
 

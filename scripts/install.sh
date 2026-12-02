@@ -132,12 +132,15 @@ version_ge() {
 
 HAVE=""
 if [ -x "$GOROOT_DIR/bin/go" ]; then
-	HAVE=$(GOTOOLCHAIN=local "$GOROOT_DIR/bin/go" env GOVERSION 2>/dev/null | sed 's/^go//; s/[^0-9.].*$//' || true)
+	# Roda em /: um go.mod ou go.work na pasta de onde o script foi chamado não pode mudar a resposta.
+	HAVE=$(cd / && GOTOOLCHAIN=local "$GOROOT_DIR/bin/go" env GOVERSION 2>/dev/null | sed 's/^go//; s/[^0-9.].*$//' || true)
 fi
 if [ -n "$HAVE" ] && version_ge "$HAVE" "$NEED"; then
 	say "usando o Go $HAVE de $GOROOT_DIR"
 else
-	GOV=$(curl -fsSL --retry 3 'https://go.dev/VERSION?m=text' | head -n 1) || die "não consegui consultar a versão atual do Go em go.dev"
+	# Em dois passos: num pipe o código de saída é o do head, e uma falha do curl passaria batida.
+	GOV=$(curl -fsSL --retry 3 'https://go.dev/VERSION?m=text') || die "não consegui consultar a versão atual do Go em go.dev"
+	GOV=$(printf '%s\n' "$GOV" | head -n 1)
 	case "$GOV" in go[0-9]*) ;; *) die "resposta inesperada de go.dev: $GOV" ;; esac
 	version_ge "${GOV#go}" "$NEED" || die "o Go mais novo ($GOV) é mais antigo que o exigido pelo go.mod ($NEED)"
 	TARBALL="$GOV.linux-$ARCH.tar.gz"
@@ -165,6 +168,15 @@ PARALLEL=""
 if [ "$FREE_KB" -lt 1572864 ]; then
 	PARALLEL="-p 1"
 	SWAP=/var/tmp/brpanel-build.swap
+	# Só cria o swap se o disco ficar com 1 GB de folga: sem espaço, o dd abaixo escreve até encher
+	# o disco, que é o mesmo das aplicações e dos bancos do servidor.
+	DISK_KB=$(df -Pk /var/tmp 2>/dev/null | tail -n 1 | tr -s ' ' | cut -d' ' -f4)
+	if [ "${DISK_KB:-0}" -lt 3145728 ]; then
+		say "pouca memória livre ($((FREE_KB / 1024)) MB) e pouco disco para swap temporário; compilando assim mesmo (pode faltar memória)"
+		SWAP=""
+	fi
+fi
+if [ -n "$SWAP" ]; then
 	say "pouca memória livre ($((FREE_KB / 1024)) MB): criando 2 GB de swap temporário para compilar"
 	if fallocate -l 2G "$SWAP" 2>/dev/null || dd if=/dev/zero of="$SWAP" bs=1M count=2048 2>/dev/null; then
 		chmod 600 "$SWAP"
