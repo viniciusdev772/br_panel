@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -853,5 +854,60 @@ func TestBuildFailsForSourcesNotYetSupported(t *testing.T) {
 	_, err := r.deploy(t, "web")
 	if err == nil {
 		t.Fatal("origem ainda não disponível")
+	}
+}
+
+// A compose stack whose one-shot service finished with 0 is running, not stopped.
+func TestComposeStateIgnoresFinishedOneShot(t *testing.T) {
+	r := newDockerRig(t)
+	a := store.App{Name: "pilha", Branch: "main", Port: 3290, Runtime: store.RuntimeDocker,
+		Docker: store.DockerSpec{Source: "compose", ComposeInline: "services: {}", Strategy: store.DockerStrategyRecreate}}
+	if err := r.st.Create(a); err != nil {
+		t.Fatal(err)
+	}
+	rel, _ := r.st.BeginRelease("pilha", "deploy", "", "", store.ReleaseSnapshot{})
+	_ = r.st.FinishRelease(rel.ID, store.ReleaseRetired, "", "", "")
+	if err := r.st.ActivateRelease("pilha", rel.ID, 0, 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	dk := r.srv.Client()
+	r.srv.AddImage("svc:1", dockertest.ImageSpec{})
+	for _, name := range []string{"brp-pilha-web-1", "brp-pilha-migrate-1"} {
+		c, err := dk.CreateContainer(ctx, docker.ContainerSpec{Name: name, Image: "svc:1",
+			Labels: map[string]string{labelManaged: "1", labelKind: "app", labelApp: "pilha", composeLabelProj: composeProject("pilha")}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = dk.StartContainer(ctx, c.ID)
+	}
+	r.srv.Crash("brp-pilha-migrate-1", 0)
+	if st := (dockerBackend{r.d}).state(a); st != "active" {
+		t.Fatalf("state = %q, want active", st)
+	}
+}
+
+// A container kept from earlier (compose keeps unchanged services) may carry restarts from long
+// ago: only the ones on top of what it had when the operation started mean a crash loop.
+func TestGateCountsOnlyNewRestarts(t *testing.T) {
+	r := newDockerRig(t)
+	ctx := context.Background()
+	dk := r.srv.Client()
+	r.srv.AddImage("gate:1", dockertest.ImageSpec{})
+	c, err := dk.CreateContainer(ctx, docker.ContainerSpec{Name: "antigo", Image: "gate:1",
+		Labels: map[string]string{labelManaged: "1", labelKind: "app", labelApp: "web"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dk.StartContainer(ctx, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	r.srv.SetRestarts("antigo", 2)
+	g := gate{timeout: time.Second}
+	if err := r.d.waitReady(ctx, dk, []target{{id: c.ID, name: "antigo", restarts: 2}}, g, io.Discard); err != nil {
+		t.Fatalf("restarts anteriores reprovaram o contêiner: %v", err)
+	}
+	if err := r.d.waitReady(ctx, dk, []target{{id: c.ID, name: "antigo"}}, g, io.Discard); err == nil {
+		t.Fatal("restarts novos deveriam reprovar")
 	}
 }

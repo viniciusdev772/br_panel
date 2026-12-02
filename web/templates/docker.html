@@ -136,7 +136,7 @@
   <div class="card"><form method="post" action="/docker/settings" class="card-body">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     {{template "field" dict "name" "docker_socket" "label" "Socket do Docker" "value" .Set.DockerSocket "hint" "Padrão: /var/run/docker.sock"}}
-    {{template "field" dict "name" "docker_keep_releases" "label" "Versões guardadas por app" "value" .Set.DockerKeepReleases "hint" "Imagens mantidas para reverter (1 a 50)"}}
+    {{template "field" dict "name" "docker_keep_releases" "label" "Versões guardadas por app" "value" .Set.DockerKeepReleases "hint" "Imagens mantidas para reverter (1 a 20)"}}
     {{template "field" dict "name" "docker_health_timeout" "label" "Tempo para ficar saudável (s)" "value" .Set.DockerHealthTimeout}}
     {{template "field" dict "name" "docker_drain_seconds" "label" "Tempo de escoamento (s)" "value" .Set.DockerDrainSeconds "hint" "Quanto o contêiner antigo continua no ar depois da troca"}}
     {{template "field" dict "name" "docker_pids_limit" "label" "Limite de processos por contêiner" "value" .Set.DockerPidsLimit}}

@@ -32,6 +32,10 @@ type target struct {
 	id       string
 	name     string
 	hostPort int
+	// restarts is the RestartCount the container already had before this operation (0 for one it
+	// just created): a container kept from earlier, as compose keeps an unchanged service, may have
+	// restarted days ago, which says nothing about now.
+	restarts int
 }
 
 // gateFor builds the gate of an app. hasHealthcheck comes from the image.
@@ -108,8 +112,8 @@ func (d *Deployer) waitOne(ctx context.Context, dk *docker.Client, t target, g g
 			return fmt.Errorf("%s: o contêiner sumiu durante a verificação", t.name)
 		case err != nil:
 			last = err.Error()
-		case info.State.Restarting || info.RestartCount > 0:
-			return fmt.Errorf("%s: reiniciando em loop (%d reinícios): veja os logs abaixo", t.name, info.RestartCount)
+		case info.State.Restarting || info.RestartCount > t.restarts:
+			return fmt.Errorf("%s: reiniciando em loop (%d reinícios): veja os logs abaixo", t.name, info.RestartCount-t.restarts)
 		case !info.State.Running:
 			return fmt.Errorf("%s: o contêiner parou (código de saída %d%s)", t.name, info.State.ExitCode, oomNote(info))
 		default:

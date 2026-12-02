@@ -386,6 +386,36 @@ func TestReleaseLifecycle(t *testing.T) {
 	}
 }
 
+// A first release whose activation failed after ActivateRelease must not stay "in service".
+func TestRetractRelease(t *testing.T) {
+	s, _ := newTestStore(t)
+	s.UseKey(testBox(t))
+	if err := s.Create(App{Name: "site", Repo: "-", Branch: "main", Port: 3100, Runtime: RuntimeDocker}); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := s.BeginRelease("site", "manual", "", "", ReleaseSnapshot{})
+	if err := s.FinishRelease(r.ID, ReleaseRetired, "brpanel/site:r1", "sha256:x", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ActivateRelease("site", r.ID, 0, 1, 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RetractRelease("site", r.ID, "nginx falhou"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.ActiveRelease("site"); ok {
+		t.Error("a release continua no ar")
+	}
+	a, _ := s.Get("site")
+	if a.ActiveRelease != 0 || a.ActiveN != 0 || a.PortOff != 0 {
+		t.Errorf("estado vivo não foi limpo: %+v", a)
+	}
+	got, _ := s.GetRelease("site", r.Seq)
+	if got.Status != ReleaseFailed || got.Error != "nginx falhou" {
+		t.Errorf("release = %+v", got)
+	}
+}
+
 func TestPruneReleasesAndImageRefs(t *testing.T) {
 	s, _ := newTestStore(t)
 	s.UseKey(testBox(t))

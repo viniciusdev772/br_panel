@@ -180,6 +180,25 @@ func (s *Store) ActivateRelease(app string, id int64, off, stride, instances int
 	return tx.Commit()
 }
 
+// RetractRelease undoes ActivateRelease for an app that had no release in service before: the
+// release becomes failed with errMsg and the app's live-state columns are cleared, so nothing
+// counts as running when the activation failed after the database said it was.
+func (s *Store) RetractRelease(app string, id int64, errMsg string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE releases SET status = ?, error = ?, finished = ? WHERE id = ? AND app = ?`,
+		ReleaseFailed, errMsg, time.Now().Unix(), id, app); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE apps SET active_release = 0, port_off = 0, active_n = 0 WHERE name = ? AND active_release = ?`, app, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // ListReleases returns the newest releases of an app first (limit <= 0 means all).
 func (s *Store) ListReleases(app string, limit int) []Release {
 	if limit <= 0 {

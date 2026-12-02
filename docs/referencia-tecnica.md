@@ -446,8 +446,11 @@ nomes de contêiner e rede, capabilities permitidas, porta do contêiner, caminh
 nomes de segredo, comando em forma exec, destino de montagem, caminho relativo, origem de bind com resolução de
 atalhos, servidor de registro, sub-rede privada e as listas de origem/estratégia/endurecimento),
 `execx.RunOpts` (diretório, ambiente explícito, stdin e saída capturada) e, em `internal/volume`,
-`ArchiveNumeric`/`ExtractNumeric`/`ChownTreeIDs`, que mantêm o uid/gid numérico dos arquivos de um volume (apps
-Docker pertencem ao usuário da imagem, não a um usuário do servidor).
+`ArchiveNumeric`/`ExtractNumeric`/`ChownTreeIDs`/`ChownRootOwnedIDs`, que mantêm o uid/gid numérico dos arquivos de
+um volume (apps Docker pertencem ao usuário da imagem, não a um usuário do servidor). O backup de volume de um app
+Docker guarda os donos numéricos; a restauração os devolve e só entrega ao usuário da imagem o que veio como root
+(backups antigos). `ChownTreeIDs` passa por um `os.Root`: um atalho trocado pelo contêiner durante a varredura nunca
+leva o `chown` para fora da pasta.
 
 ### Contêineres alcançando bancos do servidor (`${{db.VAR}}`)
 

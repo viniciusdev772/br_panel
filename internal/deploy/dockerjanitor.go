@@ -32,7 +32,13 @@ const (
 func (d *Deployer) dockerKeep(spec docker.PruneSpec) docker.PruneSpec {
 	tags, ids := map[string]bool{}, map[string]bool{}
 	active := map[string]int{}
+	compose := map[string]bool{} // compose apps in service: their containers carry no release label
 	for _, a := range d.Store.List() {
+		if a.IsDocker() && a.Docker.Source == "compose" {
+			if _, ok := d.Store.ActiveRelease(a.Name); ok {
+				compose[a.Name] = true
+			}
+		}
 		for _, r := range d.Store.ListReleases(a.Name, 0) {
 			if r.Status == store.ReleasePruned || r.Status == store.ReleaseFailed {
 				continue
@@ -67,6 +73,11 @@ func (d *Deployer) dockerKeep(spec docker.PruneSpec) docker.PruneSpec {
 		app := c.Labels["brpanel.app"]
 		if app == "" {
 			return false
+		}
+		// A stopped compose project (the owner's "stop", or a one-shot service that finished) is
+		// started again by `compose start`, which needs its containers.
+		if compose[app] && c.Labels[composeLabelProj] == composeProject(app) {
+			return true
 		}
 		seq, ok := active[app]
 		return ok && c.Labels["brpanel.release"] == fmt.Sprint(seq)
@@ -139,6 +150,7 @@ func (d *Deployer) janitorTick(ctx context.Context, now time.Time) {
 	if _, err := dk.Ping(ctx); err != nil {
 		return // no Docker: nothing to clean, and never an error
 	}
+	d.sweepOrphans(ctx, dk)
 	if d.diskLowNow(ctx, dk) {
 		if last, ok := d.Store.LastEvent("docker", pruneResource); !ok || now.Sub(last.TS) >= time.Hour {
 			res, err := d.PruneSafe(ctx, "pouco espaço em disco", true)
@@ -165,6 +177,26 @@ func (d *Deployer) janitorTick(ctx context.Context, now time.Time) {
 		return
 	}
 	_, _ = d.PruneSafe(ctx, "agendada", false)
+}
+
+// sweepOrphans removes the app containers whose app no longer exists (or no longer runs in
+// Docker). An app deleted while the daemon did not answer keeps its containers, restarted by their
+// unless-stopped policy and holding their ports, and Reconcile only runs when the panel starts.
+func (d *Deployer) sweepOrphans(ctx context.Context, dk *docker.Client) {
+	list, err := dk.ListContainers(ctx, docker.ListOpts{All: true, Filters: map[string][]string{"label": {labelManaged + "=1", labelKind + "=app"}}})
+	if err != nil {
+		return
+	}
+	var gone []string
+	for _, c := range list {
+		if a, ok := d.Store.Get(c.Labels[labelApp]); !ok || !a.IsDocker() {
+			gone = append(gone, c.ID)
+		}
+	}
+	if len(gone) > 0 {
+		removeContainers(dk, 5, gone...)
+		d.invalidateList()
+	}
 }
 
 // diskLowNow looks at the filesystem that holds Docker's data.

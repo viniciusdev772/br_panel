@@ -126,7 +126,7 @@ func (b dockerBackend) buildDockerfile(ctx context.Context, dk *docker.Client, r
 		Dir: ctxDir, Dockerfile: dockerfile, Tag: tag, Target: sp.Target, Platform: sp.Platform,
 		Args: args, SecretEnv: secrets, Pull: pull, NoCache: rc.clean,
 		Labels: map[string]string{"brpanel.app": a.Name, "brpanel.release": fmt.Sprint(rc.release.Seq)},
-		Auth:   d.authFor(sp.Registry, firstFrom(dockerfile)),
+		Auth:   d.buildAuth(sp.Registry, dockerfile),
 	}
 	fmt.Fprintf(log, "construindo a imagem a partir de %s (contexto %s)\n", filepath.Base(dockerfile), filepath.Base(ctxDir))
 	if len(secrets) > 0 {
@@ -232,14 +232,22 @@ func fromNeedsPull(dockerfile string) bool {
 	return false
 }
 
-// firstFrom is the first external base image of the Dockerfile, to pick the registry credential.
-func firstFrom(dockerfile string) string {
+// buildAuth is the credential of the app's registry for the build: the first base image of the
+// Dockerfile that lives on that registry decides, so a private image in a later stage (after a
+// public builder stage) still gets it. Images of other hosts never receive it (authFor).
+func (d *Deployer) buildAuth(registry, dockerfile string) *docker.Auth {
+	if registry == "" {
+		return nil
+	}
 	for _, img := range fromImages(dockerfile) {
-		if !strings.Contains(img, "$") {
-			return img
+		if strings.Contains(img, "$") {
+			continue
+		}
+		if au := d.authFor(registry, img); au != nil {
+			return au
 		}
 	}
-	return ""
+	return nil
 }
 
 // fromImages lists the images named by FROM instructions, without stage aliases and `scratch`.

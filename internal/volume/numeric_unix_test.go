@@ -142,6 +142,51 @@ func TestChownTreeIDs(t *testing.T) {
 	}
 }
 
+// A link inside the folder (planted by the container) is chowned itself, never what it points at.
+func TestChownTreeIDsNeverFollowsLinks(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("precisa de root para trocar o dono")
+	}
+	outside := t.TempDir()
+	victim := filepath.Join(outside, "shadow")
+	write(t, victim, "segredo")
+	dir := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := ChownTreeIDs(dir, 4242, 4343); err != nil {
+		t.Fatal(err)
+	}
+	if u, g := ownerOf(t, victim); u != 0 || g != 0 {
+		t.Errorf("arquivo fora da pasta mudou de dono: %d:%d", u, g)
+	}
+	if u, _ := ownerOf(t, filepath.Join(dir, "link")); u != 4242 {
+		t.Errorf("o atalho em si deveria mudar de dono: %d", u)
+	}
+}
+
+// Only what belongs to root moves to the image user: owners kept by a numeric backup stay.
+func TestChownRootOwnedIDs(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("precisa de root para trocar o dono")
+	}
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "root.txt"), "x")
+	write(t, filepath.Join(dir, "app.txt"), "y")
+	if err := os.Lchown(filepath.Join(dir, "app.txt"), 999, 999); err != nil {
+		t.Fatal(err)
+	}
+	if err := ChownRootOwnedIDs(dir, 1000, 1000); err != nil {
+		t.Fatal(err)
+	}
+	if u, g := ownerOf(t, filepath.Join(dir, "root.txt")); u != 1000 || g != 1000 {
+		t.Errorf("root.txt: %d:%d", u, g)
+	}
+	if u, g := ownerOf(t, filepath.Join(dir, "app.txt")); u != 999 || g != 999 {
+		t.Errorf("app.txt deveria manter 999:999: %d:%d", u, g)
+	}
+}
+
 // An archive that lists only files (made by another tool) must not leave root-owned parents.
 func TestExtractNumericChownsImplicitParents(t *testing.T) {
 	uid, gid := ownerOf(t, t.TempDir())

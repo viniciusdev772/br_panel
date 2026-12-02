@@ -160,10 +160,20 @@ func scanComposeRefs(file, root string, depth int, seen map[string]bool) error {
 		if composeRemoteRe.MatchString(b) || composeAbsRe.MatchString(b) {
 			return fmt.Errorf("`include`/`extends` apontando para fora do projeto ou para um endereço remoto não é aceito (%q): copie o arquivo para o repositório", strings.TrimSpace(b))
 		}
+		// An include can name an env_file or a project_directory, which compose reads (as root)
+		// for interpolation without the file ever appearing in the model the sanitizer sees.
+		if k := strings.TrimSpace(strings.TrimPrefix(b, "- ")); strings.HasPrefix(k, "env_file") || strings.HasPrefix(k, "project_directory") {
+			return fmt.Errorf("`include` com env_file ou project_directory não é aceito (%q): use as variáveis do app", strings.TrimSpace(b))
+		}
 		for _, ref := range composeYAMLRe.FindAllString(b, -1) {
 			sub := filepath.Join(dir, ref)
 			if !under(root, sub) {
 				return fmt.Errorf("`include`/`extends` de %q sai da pasta do projeto", ref)
+			}
+			// The check above is lexical: a link in the checkout would still point compose (root)
+			// at any file of the server, another app's resolved model with its secrets included.
+			if err := noSymlinks(root, sub); err != nil {
+				return fmt.Errorf("`include`/`extends` de %q: %w", ref, err)
 			}
 			if err := scanComposeRefs(sub, root, depth+1, seen); err != nil {
 				return err
@@ -455,16 +465,18 @@ func (b dockerBackend) activateCompose(ctx context.Context, rc *runCtx, art arti
 	if wait <= 0 {
 		wait = d.Settings().DockerHealthTimeoutN()
 	}
+	// compose keeps the containers of unchanged services: their earlier restarts are not this deploy's.
+	base := d.composeRestarts(ctx, dk, a.Name)
 	fmt.Fprintln(log, "iniciando os serviços (docker compose up)")
 	if err := dk.ComposeUp(ctx, log, ca.spec(), wait); err != nil {
 		return fmt.Errorf("%w; %s", err, b.composeBack(dk, a, ca, prev, hasPrev, log))
 	}
 	if ca.Result.IngressPort > 0 {
-		if err := b.composeGate(ctx, dk, a, ca, log); err != nil {
+		if err := b.composeGate(ctx, dk, a, ca, base, log); err != nil {
 			return fmt.Errorf("%w; %s", err, b.composeBack(dk, a, ca, prev, hasPrev, log))
 		}
 	}
-	if err := b.composeStable(ctx, dk, a.Name, log); err != nil {
+	if err := b.composeStable(ctx, dk, a.Name, base, log); err != nil {
 		return fmt.Errorf("%w; %s", err, b.composeBack(dk, a, ca, prev, hasPrev, log))
 	}
 	if err := d.Store.FinishRelease(rel.ID, store.ReleaseRetired, "", "", ""); err != nil {
@@ -479,6 +491,8 @@ func (b dockerBackend) activateCompose(ctx context.Context, rc *runCtx, art arti
 		if perr := rc.publish(ctx); perr != nil {
 			if hasPrev {
 				_ = d.Store.ActivateRelease(a.Name, prev.ID, 0, prev.Stride, 1)
+			} else {
+				_ = d.Store.RetractRelease(a.Name, rel.ID, perr.Error()) // composeBack takes the project down
 			}
 			return fmt.Errorf("%w; %s", perr, b.composeBack(dk, a, ca, prev, hasPrev, log))
 		}
@@ -516,7 +530,7 @@ func (b dockerBackend) composeBack(dk *docker.Client, a store.App, ca *composeAr
 
 // composeGate is the panel-side check of the ingress service: it must answer on its own address
 // and through the published loopback port, like a single container does.
-func (b dockerBackend) composeGate(ctx context.Context, dk *docker.Client, a store.App, ca *composeArt, log io.Writer) error {
+func (b dockerBackend) composeGate(ctx context.Context, dk *docker.Client, a store.App, ca *composeArt, base map[string]int, log io.Writer) error {
 	d := b.d
 	list, err := dk.ListContainers(ctx, docker.ListOpts{All: true, Filters: map[string][]string{"label": {
 		composeLabelProj + "=" + ca.Project, composeLabelSvc + "=" + ca.Result.Ingress}}})
@@ -538,7 +552,22 @@ func (b dockerBackend) composeGate(ctx context.Context, dk *docker.Client, a sto
 			g.network = name
 		}
 	}
-	return d.waitReady(ctx, dk, []target{{id: c.ID, name: c.Name(), hostPort: a.Port}}, g, log)
+	return d.waitReady(ctx, dk, []target{{id: c.ID, name: c.Name(), hostPort: a.Port, restarts: base[c.ID]}}, g, log)
+}
+
+// composeRestarts records the RestartCount of every container the project has now, by ID.
+func (d *Deployer) composeRestarts(ctx context.Context, dk *docker.Client, app string) map[string]int {
+	out := map[string]int{}
+	list, err := d.composeContainers(ctx, dk, app)
+	if err != nil {
+		return out
+	}
+	for _, c := range list {
+		if info, err := dk.InspectContainer(ctx, c.ID); err == nil {
+			out[c.ID] = info.RestartCount
+		}
+	}
+	return out
 }
 
 // ---- lifecycle ----
@@ -761,7 +790,7 @@ func (d *Deployer) reconcileCompose(ctx context.Context, dk *docker.Client, a st
 // composeStable watches every container of the project for the stable window: `up --wait` only
 // sees "running" and a service that exits at once under restart: unless-stopped looks running
 // between restarts. A service may finish by itself (exit 0, a migration), but not crash or restart.
-func (b dockerBackend) composeStable(ctx context.Context, dk *docker.Client, app string, log io.Writer) error {
+func (b dockerBackend) composeStable(ctx context.Context, dk *docker.Client, app string, base map[string]int, log io.Writer) error {
 	d := b.d
 	deadline := time.Now().Add(d.stableFor())
 	for {
@@ -776,8 +805,8 @@ func (b dockerBackend) composeStable(ctx context.Context, dk *docker.Client, app
 			}
 			svc := c.Labels[composeLabelSvc]
 			switch {
-			case info.State.Restarting || info.RestartCount > 0:
-				return fmt.Errorf("o serviço %s ficou reiniciando em loop (%d reinícios): veja os logs abaixo", svc, info.RestartCount)
+			case info.State.Restarting || info.RestartCount > base[c.ID]:
+				return fmt.Errorf("o serviço %s ficou reiniciando em loop (%d reinícios): veja os logs abaixo", svc, info.RestartCount-base[c.ID])
 			case !info.State.Running && info.State.ExitCode != 0:
 				return fmt.Errorf("o serviço %s parou (código de saída %d%s)", svc, info.State.ExitCode, oomNote(info))
 			}

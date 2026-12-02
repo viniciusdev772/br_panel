@@ -354,6 +354,26 @@ func TestBuildsRunOneAtATime(t *testing.T) {
 	rel2()
 }
 
+// The registry credential reaches a private base image in a later stage, and never another host.
+func TestBuildAuthLooksAtEveryStage(t *testing.T) {
+	r := newDockerRig(t)
+	if err := r.st.AddRegistry(store.Registry{Name: "ghcr", Server: "ghcr.io", Username: "eu", Password: "senha-de-exemplo"}); err != nil {
+		t.Fatal(err)
+	}
+	df := filepath.Join(t.TempDir(), "Dockerfile")
+	if err := os.WriteFile(df, []byte("FROM node:20 AS build\nRUN true\nFROM ghcr.io/dono/runtime:1\nCOPY --from=build /x /x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if au := r.d.buildAuth("ghcr", df); au == nil || au.Username != "eu" {
+		t.Fatalf("auth = %+v, want the ghcr credential", au)
+	}
+	public := filepath.Join(t.TempDir(), "Dockerfile")
+	_ = os.WriteFile(public, []byte("FROM node:20\n"), 0o600)
+	if au := r.d.buildAuth("ghcr", public); au != nil {
+		t.Fatalf("credential sent for another host: %+v", au)
+	}
+}
+
 func TestRedactAndTail(t *testing.T) {
 	var out bytes.Buffer
 	w := redact(&out, []string{"abc12345", "ab"})

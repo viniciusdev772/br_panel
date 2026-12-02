@@ -443,6 +443,9 @@ func (b dockerBackend) activate(ctx context.Context, rc *runCtx, art artifact) e
 			if !bluegreen {
 				fmt.Fprintf(log, "%s\n", d.restore(log, dk, a, prev, prevOff, prevN))
 			}
+		} else {
+			// The first release must not stay "active" with its containers gone.
+			_ = d.Store.RetractRelease(a.Name, rel.ID, perr.Error())
 		}
 		return perr
 	}
@@ -650,12 +653,16 @@ func (b dockerBackend) restart(ctx context.Context, a store.App, log io.Writer) 
 		hasHC = info.Config.HasHealthcheck()
 	}
 	for _, c := range list {
+		before := 0 // restarts the container had already: only new ones mean a crash loop
+		if info, err := dk.InspectContainer(ctx, c.ID); err == nil {
+			before = info.RestartCount
+		}
 		if err := dk.RestartContainer(ctx, c.ID, stopSeconds(ra)); err != nil {
 			return fmt.Errorf("reiniciar %s: %w", c.Name(), err)
 		}
 		if len(list) > 1 {
 			hp, _ := strconv.Atoi(c.Labels[labelHostPort])
-			if err := d.waitReady(ctx, dk, []target{{id: c.ID, name: c.Name(), hostPort: hp}}, d.gateFor(ra, hasHC), log); err != nil {
+			if err := d.waitReady(ctx, dk, []target{{id: c.ID, name: c.Name(), hostPort: hp, restarts: before}}, d.gateFor(ra, hasHC), log); err != nil {
 				fmt.Fprintf(log, "AVISO: %v; seguindo para a próxima.\n", err)
 			}
 		}
@@ -752,11 +759,23 @@ func (b dockerBackend) containersOf(ctx context.Context, a store.App) ([]docker.
 		return nil, nil
 	}
 	if a.Docker.Source == "compose" { // one project, every service: the release is the model, not a label
-		var out []docker.ContainerSummary
+		var out, done []docker.ContainerSummary
+		running := false
 		for _, c := range list {
-			if c.Labels[labelApp] == a.Name && c.Labels[labelKind] == "app" {
-				out = append(out, c)
+			if c.Labels[labelApp] != a.Name || c.Labels[labelKind] != "app" {
+				continue
 			}
+			// A one-shot service (a migration) that finished with 0 is part of a healthy stack, not
+			// a stopped one: it only counts when nothing else runs.
+			if c.State == "exited" && strings.HasPrefix(c.Status, "Exited (0)") {
+				done = append(done, c)
+				continue
+			}
+			running = running || c.State == "running"
+			out = append(out, c)
+		}
+		if !running {
+			out = append(out, done...)
 		}
 		return out, nil
 	}
@@ -850,7 +869,8 @@ func (b dockerBackend) logs(ctx context.Context, a store.App, lines int) string 
 
 // remove deletes everything the app has in Docker: every release's containers (with their
 // anonymous volumes), the release images and the app network. A daemon that is down is not an
-// error: the next Reconcile removes what belongs to apps that no longer exist.
+// error: the janitor (sweepOrphans) and the next Reconcile remove what belongs to apps that no
+// longer exist.
 func (b dockerBackend) remove(ctx context.Context, a store.App, log io.Writer) error {
 	d := b.d
 	defer d.invalidateList()

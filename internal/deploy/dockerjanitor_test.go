@@ -177,6 +177,62 @@ func TestJanitorLowDiskPrunesNowAndNotifiesOnce(t *testing.T) {
 	}
 }
 
+// An app deleted while the daemon did not answer left its containers running: the janitor takes
+// them away instead of waiting for the next panel restart.
+func TestJanitorTickRemovesOrphanContainers(t *testing.T) {
+	d, _, fake := janitorFixture(t)
+	d.dkw.diskFree = func() (uint64, uint64) { return 500 << 30, 1000 << 30 }
+	ctx := context.Background()
+	dk := fake.Client()
+	for _, c := range []struct{ name, app string }{{"brp-fantasma-r1-0", "fantasma"}, {"brp-loja-r1-0", "loja"}} {
+		id, err := dk.CreateContainer(ctx, docker.ContainerSpec{Name: c.name, Image: "brpanel/loja:r1",
+			Labels: map[string]string{labelManaged: "1", labelKind: "app", labelApp: c.app, labelRelease: "1", labelInstance: "0"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = dk.StartContainer(ctx, id.ID)
+	}
+	d.janitorTick(ctx, time.Now())
+	names := fake.ContainerNames()
+	if slices.Contains(names, "brp-fantasma-r1-0") {
+		t.Errorf("orphan container survived: %v", names)
+	}
+	if !slices.Contains(names, "brp-loja-r1-0") {
+		t.Errorf("container of an existing app was removed: %v", names)
+	}
+}
+
+// The containers of a compose app carry no release label: a stopped project must survive the
+// prune, or `compose start` has nothing to start.
+func TestDockerKeepProtectsStoppedComposeProject(t *testing.T) {
+	d, st := mountDeployer(t)
+	if err := st.Create(store.App{Name: "pilha", Branch: "main", Port: 3200, Runtime: store.RuntimeDocker,
+		Docker: store.DockerSpec{Source: "compose", ComposeInline: "services: {}", Strategy: store.DockerStrategyRecreate}}); err != nil {
+		t.Fatal(err)
+	}
+	rel, err := st.BeginRelease("pilha", "deploy", "", "", store.ReleaseSnapshot{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.FinishRelease(rel.ID, store.ReleaseRetired, "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ActivateRelease("pilha", rel.ID, 0, 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	keep := d.dockerKeep(docker.PruneSpec{}).KeepContainer
+	mine := docker.ContainerSummary{Labels: map[string]string{"brpanel.managed": "1", "brpanel.kind": "app", "brpanel.app": "pilha",
+		composeLabelProj: composeProject("pilha")}}
+	if !keep(mine) {
+		t.Error("stopped compose container of an app in service was not protected")
+	}
+	gone := docker.ContainerSummary{Labels: map[string]string{"brpanel.managed": "1", "brpanel.kind": "app", "brpanel.app": "sumiu",
+		composeLabelProj: composeProject("sumiu")}}
+	if keep(gone) {
+		t.Error("compose container of an app that no longer exists was protected")
+	}
+}
+
 func TestDiskLow(t *testing.T) {
 	for _, c := range []struct {
 		free, total uint64

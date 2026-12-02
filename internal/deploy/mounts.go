@@ -251,9 +251,12 @@ func (d *Deployer) BackupVolumes(app, reason string) error {
 			return
 		}
 		now := time.Now()
+		// A container's files belong to the numeric ids of the image's users: the archive keeps them
+		// so a restore gives every file back to the account that wrote it.
+		a, _ := d.Store.Get(app)
 		for _, mo := range vols {
 			src := d.Paths.VolumeDir(app, mo.Name)
-			if err := archiveVolume(src, filepath.Join(dir, volume.FileName(mo.Name, now))); err != nil {
+			if err := archiveVolumeOf(src, filepath.Join(dir, volume.FileName(mo.Name, now)), a.IsDocker()); err != nil {
 				fmt.Fprintf(log, "%s: FALHOU: %v\n", mo.Name, err)
 				d.recordT(store.TopicBackupFail, "error", app, "Backup do volume "+mo.Name+" falhou")
 				continue
@@ -269,7 +272,10 @@ func (d *Deployer) BackupVolumes(app, reason string) error {
 
 // archiveVolume writes dir to dst through a temporary name, so a half-written file is never
 // listed as a backup.
-func archiveVolume(dir, dst string) error {
+func archiveVolume(dir, dst string) error { return archiveVolumeOf(dir, dst, false) }
+
+// archiveVolumeOf is archiveVolume; numeric keeps the uid/gid of every entry (docker apps).
+func archiveVolumeOf(dir, dst string, numeric bool) error {
 	fi, err := os.Stat(dir)
 	if err != nil {
 		return errors.New("a pasta ainda não existe; faça um deploy antes")
@@ -282,7 +288,11 @@ func archiveVolume(dir, dst string) error {
 	if err != nil {
 		return err
 	}
-	if err := volume.Archive(dir, f); err != nil {
+	archive := volume.Archive
+	if numeric {
+		archive = volume.ArchiveNumeric
+	}
+	if err := archive(dir, f); err != nil {
 		_ = f.Close()
 		_ = os.Remove(tmp)
 		return err
@@ -344,7 +354,8 @@ func (d *Deployer) restoreVolume(ctx context.Context, app, vol, backup string, l
 	}
 	a, _ := d.Store.Get(app)
 	// A container's files belong to numeric ids that mean nothing on the host: keep the owners the
-	// backup recorded and give the tree back to the image user (the active release's owner).
+	// backup recorded and give only what it left to root (a backup made before the ids were kept)
+	// to the image user (the active release's owner).
 	owner := ""
 	if rel, ok := d.Store.ActiveRelease(app); ok && a.IsDocker() {
 		owner = rel.Owner
@@ -360,7 +371,7 @@ func (d *Deployer) restoreVolume(ctx context.Context, app, vol, backup string, l
 		return err
 	}
 	if uid, gid, ok := parseOwner(owner); ok && a.IsDocker() {
-		if err := volume.ChownTreeIDs(tmp, uid, gid); err != nil {
+		if err := volume.ChownRootOwnedIDs(tmp, uid, gid); err != nil {
 			_ = os.RemoveAll(tmp)
 			return err
 		}
@@ -371,22 +382,40 @@ func (d *Deployer) restoreVolume(ctx context.Context, app, vol, backup string, l
 		}
 	}
 	a.Name = app
-	_ = d.StopForMaintenance(a) // best effort, like before: the swap below still has to be attempted
+	// The app's lock is held from the stop to the start: a deploy, scale or restart that ran in
+	// between would keep (or bring back) instances on the folder being replaced, and the old
+	// folder is deleted below.
+	unlock, err := d.lockApp(ctx, app)
+	if err != nil {
+		_ = os.RemoveAll(tmp)
+		return fmt.Errorf("outra operação do app (deploy, escala ou reinício) não terminou a tempo: %w", err)
+	}
+	defer unlock()
+	be := d.backendFor(a)
+	control := func(action string) error {
+		cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
+		if out, err := be.control(cctx, a, action); err != nil {
+			return fmt.Errorf("%w: %s", err, out)
+		}
+		return nil
+	}
+	_ = control("stop") // best effort, like before: the swap below still has to be attempted
 	fmt.Fprintln(log, "instâncias paradas para trocar a pasta")
 	old := dir + ".old"
 	_ = os.RemoveAll(old)
 	if err := os.Rename(dir, old); err != nil && !os.IsNotExist(err) {
 		_ = os.RemoveAll(tmp)
-		_ = d.StartAfter(a)
+		_ = control("start")
 		return err
 	}
 	if err := os.Rename(tmp, dir); err != nil {
 		_ = os.Rename(old, dir)
-		_ = d.StartAfter(a)
+		_ = control("start")
 		return err
 	}
 	_ = os.RemoveAll(old)
-	err = d.StartAfter(a)
+	err = control("start")
 	fmt.Fprintln(log, "instâncias iniciadas de novo")
 	return err
 }

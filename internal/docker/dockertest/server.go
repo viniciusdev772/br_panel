@@ -313,6 +313,16 @@ func (s *Server) SetHealth(container, status string) {
 	}
 }
 
+// SetRestarts sets the RestartCount the container's inspect reports (restarts done by the
+// daemon's restart policy before the test looks at it).
+func (s *Server) SetRestarts(container string, n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c := s.find(container); c != nil {
+		c.restarts = n
+	}
+}
+
 // DropEventStreams ends every open /events stream (a daemon restart or a network drop).
 func (s *Server) DropEventStreams() {
 	s.mu.Lock()

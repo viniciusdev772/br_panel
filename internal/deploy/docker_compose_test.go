@@ -392,6 +392,23 @@ func TestScanComposeRefs(t *testing.T) {
 	if err := scanComposeRefs(filepath.Join(dir, "compose.yaml"), dir, 0, map[string]bool{}); err == nil {
 		t.Fatal("nested remote include accepted")
 	}
+	// A link in the checkout that leaves the project (another app's model, with its secrets).
+	outside := t.TempDir()
+	_ = os.WriteFile(filepath.Join(outside, "model-1.json"), []byte(`{"services":{"db":{"image":"x"}}}`), 0o600)
+	dir = t.TempDir()
+	if err := os.Symlink(filepath.Join(outside, "model-1.json"), filepath.Join(dir, "base.yml")); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("services:\n  app:\n    extends:\n      file: base.yml\n      service: db\n"), 0o600)
+	if err := scanComposeRefs(filepath.Join(dir, "compose.yaml"), dir, 0, map[string]bool{}); err == nil {
+		t.Fatal("extends through a symbolic link accepted")
+	}
+	// An include's env_file feeds interpolation without showing up in the model.
+	dir = t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("include:\n  - path: sub.yaml\n    env_file: segredo.env\n"), 0o600)
+	if err := scanComposeRefs(filepath.Join(dir, "compose.yaml"), dir, 0, map[string]bool{}); err == nil {
+		t.Fatal("include env_file accepted")
+	}
 }
 
 func TestDotenvQuote(t *testing.T) {
