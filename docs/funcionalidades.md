@@ -122,6 +122,14 @@ Ao criar uma aplicação, escolha **Docker** em vez de **Nativo (systemd)** (a e
 
 Pela CLI: `brpanel apps create --runtime docker --image nginx:1.27 --name site --domain site.example.com --container-port 80 --wait`; veja as opções `--strategy`, `--health-path`, `--hardening`, `--cap-add` e `--read-only` em `brpanel help apps create`. Histórico e reversão de versões chegam nos próximos pacotes.
 
+### Apps em Docker construídos de um Dockerfile
+
+Em **Docker: Dockerfile** o painel baixa o repositório, constrói a imagem do seu `Dockerfile` e a coloca no ar com a mesma troca sem parada. Dá para escolher o caminho do Dockerfile, o contexto, o estágio final (`--target`), a plataforma, argumentos de build e se as imagens base são buscadas de novo a cada build (imagens `latest` ou sem versão sempre são). Também dá para **colar o Dockerfile** no painel, sem repositório (o contexto fica vazio).
+
+- **Segredos de build**: marque variáveis do app como "segredos de build" e use `RUN --mount=type=secret,id=NOME ...` no Dockerfile. O valor chega ao build pelo BuildKit: não entra na imagem, no `docker history`, na linha de comando nem no log do deploy. **Argumentos de build** (`ARG`) ficam visíveis no histórico da imagem; por isso nomes com SENHA, SECRET, TOKEN ou KEY são recusados.
+- **Um build por vez** (ajuste em Docker > Configuração), com conferência de espaço em disco e aviso de pouca memória; "sem memória" e o limite de downloads do Docker Hub viram mensagens claras. Um registro privado cadastrado serve também para as imagens base.
+- **Gráficos**: CPU e memória dos contêineres aparecem como os dos apps nativos, somando as instâncias.
+
 ## Gráficos de uso
 
 O painel mede o processador e a memória de cada projeto a cada 15 segundos e guarda 24 horas. A página do projeto mostra os gráficos de 1, 6 e 24 horas. Você vê rápido qual projeto está pesado e em que horário.

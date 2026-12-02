@@ -514,3 +514,65 @@ func DockerUser(u string) error {
 	}
 	return nil
 }
+
+// MaxDockerfileBytes is the size limit of an inline Dockerfile.
+const MaxDockerfileBytes = 64 << 10
+
+var (
+	buildTargetRe   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
+	buildPlatformRe = regexp.MustCompile(`^linux/[a-z0-9]+(/v[0-9]+)?$`)
+)
+
+// BuildTarget checks a multi-stage target name ("" = the last stage).
+func BuildTarget(t string) error {
+	if t != "" && !buildTargetRe.MatchString(t) {
+		return errors.New("target do build inválido: use letras, números, ponto, hífen e sublinhado")
+	}
+	return nil
+}
+
+// BuildPlatform checks a build platform such as linux/amd64 or linux/arm64/v8 ("" = the host's).
+func BuildPlatform(p string) error {
+	if p != "" && !buildPlatformRe.MatchString(p) {
+		return errors.New("plataforma inválida: use o formato linux/amd64 ou linux/arm64")
+	}
+	return nil
+}
+
+// InlineDockerfile checks the text of an inline Dockerfile: a size limit and no NUL byte.
+func InlineDockerfile(text string) error {
+	switch {
+	case len(text) > MaxDockerfileBytes:
+		return fmt.Errorf("o Dockerfile passa de %d KB", MaxDockerfileBytes>>10)
+	case strings.ContainsRune(text, 0):
+		return errors.New("o Dockerfile só pode ter texto")
+	}
+	return nil
+}
+
+// BuildSecretNames parses the names of the app variables exposed as build secrets (separated by
+// commas, spaces or lines) and checks each is a variable name present in env (the app's own
+// variables, KEY=VALUE lines).
+func BuildSecretNames(text, env string) ([]string, error) {
+	have := map[string]bool{}
+	kv, _ := ParseEnv(env)
+	for _, p := range kv {
+		have[p[0]] = true
+	}
+	var out []string
+	for _, n := range strings.FieldsFunc(text, func(r rune) bool { return r == ',' || r == ' ' || r == '\n' || r == '\r' || r == '\t' }) {
+		if !envKeyRe.MatchString(n) || len(n) > 128 {
+			return nil, fmt.Errorf("segredo de build %q: use o nome de uma variável de ambiente (letras, números e _)", n)
+		}
+		if !have[n] {
+			return nil, fmt.Errorf("segredo de build %q: não existe nas variáveis de ambiente do app; crie a variável primeiro", n)
+		}
+		if !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	if len(out) > 20 {
+		return nil, errors.New("máximo de 20 segredos de build")
+	}
+	return out, nil
+}

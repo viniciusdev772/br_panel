@@ -417,7 +417,7 @@ Configuração. Aqui o painel **não** cria nenhum app ou banco em contêiner ai
 - **Runtime**: `store.App.Runtime` (`""` = systemd, `"docker"`), escolhido na criação e imutável (um `runtime` postado numa
   edição é ignorado; `apps set --runtime` falha). A edição parte do `DockerSpec` guardado e sobrepõe só o que o formulário
   enviou, então `Keep`, `StopTimeout`, `PidsLimit`, `Platform`, `BuildSecrets`, `Stride` e `Publish` sobrevivem. Origens
-  `dockerfile`, `auto` e `compose` são recusadas até os pacotes que as implementam.
+  `auto` e `compose` são recusadas até os pacotes que as implementam (`dockerfile`, abaixo).
 - **Portas** (o dobro): o app reserva `Port .. Port+Slots()-1`; `Slots() = 2*Stride` em bluegreen (dois blocos) e `Stride`
   em recreate, com `Stride = max(instâncias, máximo do autoscale, 1)` fixado na criação (só cresce). A instância `k` do
   bloco vivo escuta em `Port + PortOff + k`; `idleOffset` escolhe o bloco ocioso (0 ou `Stride`) que não toca o vivo, ou
@@ -455,7 +455,42 @@ Configuração. Aqui o painel **não** cria nenhum app ou banco em contêiner ai
 - **Campos do formulário/CLI**: `runtime`, `image`, `registry`, `container_port`, `docker_cmd`, `docker_user`,
   `health_path`, `health_host`, `health_any`, `strategy`, `hardening`, `cap_add`, `read_only` (CLI: `--runtime --image
   --registry --container-port --cmd --health-path --health-host --health-any --strategy --hardening --cap-add --read-only`).
-  Sem domínio, um app com porta precisa de `strategy=recreate`. Métricas de contêiner chegam no pacote seguinte.
+  Sem domínio, um app com porta precisa de `strategy=recreate`. Campos de build, abaixo.
+
+### Apps em contêiner: Dockerfile (`source = dockerfile`)
+
+- **Entradas**: `Dockerfile` (relativo à raiz do projeto, padrão `Dockerfile`), `Context` (padrão `.`), `Target`, `Platform`
+  (`linux/amd64`…), `BuildArgs` (linhas `CHAVE=valor`), `BuildSecrets` (nomes de variáveis do app), `Pull`, ou
+  `DockerfileInline` (até 64 KiB; escrito em `<dados>/apps/<app>/inline/Dockerfile.brpanel`, contexto vazio, sem `git clone`).
+  Validação no formulário (`validate.RelPath`, `BuildTarget`, `BuildPlatform`, `BuildArgs`, `BuildSecretNames`, que exige a
+  variável em `env`) e de novo no deploy.
+- **O checkout é hostil** (`deploy/docker_build.go`): `noSymlinks` do Dockerfile, do contexto, do `.dockerignore` e do
+  `<Dockerfile>.dockerignore` (um atalho para `brpanel.db` seria lido como root), e `docker.Build` ainda confere por
+  `EvalSymlinks` que o Dockerfile está dentro do contexto. Dockerfile fora do contexto é recusado.
+- **Build**: `docker buildx build --progress=plain --load --provenance=false --sbom=false` (ou `docker build` com BuildKit se
+  não houver buildx), com `-t brpanel/<app>:r<seq>`, rótulos `brpanel.app` e `brpanel.release`. `--pull` só quando
+  `Pull` está marcado ou algum `FROM` é `latest`/sem versão (o Docker Hub limita downloads); `deploy --clean` usa `--no-cache`.
+  O ambiente do processo é uma lista fixa (`PATH`, `HOME`, `DOCKER_HOST`, `DOCKER_CONFIG` temporário só com o registro
+  escolhido) mais os valores dos segredos, que o CLI lê com `--secret id=NOME,env=NOME`: nunca vão para o argv. A saída do
+  build passa por um filtro que troca o valor de cada segredo (4 bytes ou mais) por `***` antes de chegar ao log.
+- **Fila e pré-checagens**: semáforo `docker_max_builds` (padrão 1; builds rodam no cgroup do `dockerd`). Antes de construir,
+  recusa com menos de ~2 GB ou 10% livres no `DockerRootDir` (evento `disk_low`) e avisa se a memória disponível é menor que 1 GB.
+  A saída é traduzida: `exit code: 137`/`signal: killed` vira "ficou sem memória", `toomanyrequests` vira o aviso do limite do Hub.
+- **Depois do build**: mesma leitura de imagem do `source = image` (porta do `EXPOSE`, `VOLUME`s, `HEALTHCHECK`, dono).
+- **Builder dedicado (avaliado, não adotado)**: no buildx 0.39 um builder `docker-container` aceita
+  `--driver-opt memory=1g,memory-swap=1g` (conferido: o contêiner do BuildKit nasce com `Memory`/`MemorySwap` de 1 GiB) e
+  limitaria o OOM ao build, mas o contêiner do BuildKit é `privileged`, exige baixar `moby/buildkit` e usa a rede e as
+  autoridades de certificado dele (em ambientes com proxy/espelho próprios o build falha por TLS). O padrão continua o driver
+  `docker` com fila e pré-checagens (o ambiente do build é uma lista fixa: variáveis `BUILDX_*` do servidor não são repassadas).
+
+### Métricas de contêiner
+
+`monitor.Run(ctx, st, docker)` lista os contêineres `brpanel.managed=1` em execução uma vez por rodada e agrupa por
+`brpanel.app` (ou `db:<nome>` para `brpanel.db`; compose soma o projeto). O cgroup de cada contêiner é resolvido uma vez a
+partir de `/proc/<pid>/cgroup` (`docker.CgroupDir`: linha `0::` no cgroup v2; linhas `memory:` e `cpuacct:` no v1),
+guardado **por ID do contêiner** e resolvido de novo quando a leitura falha (o PID muda no reinício). Se o cgroup não pode
+ser lido, usa-se `Stats` (uma amostra, em paralelo, com prazo de 9 s por rodada) e o contêiner só volta a tentar o cgroup a
+cada 20 rodadas. Contêiner parado ou daemon fora = buraco no gráfico, nunca erro. A chave das métricas continua o nome do app.
 
 ## Segurança
 

@@ -86,6 +86,13 @@ var appFlags = []Flag{
 	{"hardening", "standard|strict|permissive", "Docker: proteção do contêiner (padrão standard: sem privilégios extras além do necessário às imagens oficiais)"},
 	{"cap-add", "CAP", "Docker: capability extra permitida (ex.: NET_RAW); repita para várias"},
 	{"read-only", "", "Docker: sistema de arquivos do contêiner só leitura (com /tmp em memória); --no-read-only desliga"},
+	{"dockerfile", "CAMINHO", "Docker: constrói a imagem com este Dockerfile do repositório (relativo à raiz do projeto); use no lugar de --image"},
+	{"context", "PASTA", "Docker: pasta enviada ao build (relativa à raiz do projeto; padrão a raiz); o Dockerfile precisa estar dentro dela"},
+	{"target", "ESTAGIO", "Docker: estágio final de um Dockerfile com vários estágios (padrão o último)"},
+	{"build-arg", "CHAVE=VALOR", "Docker: argumento de build, visível em `docker history` (nomes com SENHA, SECRET, TOKEN ou KEY são recusados); repita; a lista informada substitui a anterior"},
+	{"build-secret", "NOME", "Docker: nome de uma variável de ambiente da app entregue ao build como segredo do BuildKit (RUN --mount=type=secret,id=NOME); repita; a lista informada substitui a anterior"},
+	{"platform", "linux/amd64", "Docker: plataforma do build (padrão a do servidor)"},
+	{"pull", "", "Docker: busca de novo as imagens base a cada build (sempre vale para latest ou sem versão); --no-pull desliga"},
 }
 
 func with(base []Flag, extra ...Flag) []Flag { return append(append([]Flag{}, extra...), base...) }
@@ -125,7 +132,8 @@ var Catalog = []Cmd{
 			"brpanel apps create --repo https://github.com/exemplo/loja --name loja --domain loja.example.com",
 			"brpanel apps create --repo https://github.com/exemplo/mono --name mono-web --root apps/web --watch 'packages/ui/**' --auto-deploy",
 			"brpanel apps create --repo https://github.com/exemplo/api --env NODE_ENV=production --env 'DATABASE_URL=${{pg.DATABASE_URL}}'",
-			"brpanel apps create --runtime docker --image nginx:1.27 --name site --domain site.example.com --container-port 80 --wait"}},
+			"brpanel apps create --runtime docker --image nginx:1.27 --name site --domain site.example.com --container-port 80 --wait",
+			"brpanel apps create --runtime docker --dockerfile Dockerfile --repo https://github.com/exemplo/api --name api --domain api.example.com --container-port 3000 --build-arg NODE_ENV=production --env NPM_TOKEN=valor --build-secret NPM_TOKEN --wait"}},
 	{Group: "Aplicações", Name: "apps set", Args: "NOME", Min: 1,
 		Summary: "Altera a configuração. Só o que você passar muda. Depois rode `apps deploy` para aplicar.",
 		Flags:   with(appFlags, Flag{"repo", "URL", "novo repositório Git"}), Examples: []string{"brpanel apps set loja --replicas 2 --memory-mb 512", "brpanel apps set loja --no-auto-deploy", "brpanel apps set mono-web --root apps/web --watch 'packages/ui/**,!**/*.md'"}},

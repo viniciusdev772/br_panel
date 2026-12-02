@@ -112,7 +112,7 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 
 // Run starts the background workers and serves HTTP until ctx is cancelled.
 func (s *Server) Run(ctx context.Context) error {
-	go monitor.Run(ctx, s.store)
+	go monitor.Run(ctx, s.store, s.dep.Docker)
 	go autoscale.Run(ctx, s.store, s.dep)
 	go s.dbm.RunScheduler(ctx)
 	go s.dep.RunVolumeScheduler(ctx)

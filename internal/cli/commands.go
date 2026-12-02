@@ -320,6 +320,26 @@ func dockerForm(x *call, v url.Values) {
 			v.Set(f[1], map[bool]string{true: "on", false: "off"}[x.on(f[0])])
 		}
 	}
+	for _, f := range [][2]string{{"dockerfile", "dockerfile"}, {"context", "docker_context"}, {"target", "docker_target"}, {"platform", "docker_platform"}} {
+		if x.set(f[0]) {
+			v.Set(f[1], x.s(f[0]))
+		}
+	}
+	if x.set("pull") {
+		v.Set("docker_pull", map[bool]string{true: "on", false: "off"}[x.on("pull")])
+	}
+	if x.set("build-arg") {
+		v.Set("build_args", strings.Join(x.list("build-arg"), "\n"))
+	}
+	if x.set("build-secret") {
+		v.Set("build_secrets", strings.Join(x.list("build-secret"), ","))
+	}
+	switch { // the source follows the flag that names it
+	case x.set("dockerfile"):
+		v.Set("docker_source", "dockerfile")
+	case x.set("image"):
+		v.Set("docker_source", "image")
+	}
 	for _, c := range x.list("cap-add") {
 		v.Add("cap_add", c)
 	}
@@ -330,10 +350,12 @@ func cmdAppsCreate(x *call) error {
 	switch {
 	case x.s("runtime") != "" && x.s("runtime") != "docker" && x.s("runtime") != "systemd":
 		return usageErr(x.cmd, fmt.Sprintf("--runtime aceita systemd ou docker, recebi %q", x.s("runtime")))
-	case docker && !x.set("image"):
-		return usageErr(x.cmd, "com --runtime docker faltou --image (a imagem pronta, ex.: nginx:1.27)")
-	case !docker && x.set("image"):
-		return usageErr(x.cmd, "--image só vale com --runtime docker")
+	case docker && !x.set("image") && !x.set("dockerfile"):
+		return usageErr(x.cmd, "com --runtime docker faltou --image (uma imagem pronta, ex.: nginx:1.27) ou --dockerfile (construir do repositório, ex.: Dockerfile)")
+	case docker && x.set("image") && x.set("dockerfile"):
+		return usageErr(x.cmd, "use --image (imagem pronta) ou --dockerfile (construir do repositório), não os dois")
+	case !docker && (x.set("image") || x.set("dockerfile")):
+		return usageErr(x.cmd, "--image e --dockerfile só valem com --runtime docker")
 	case !docker && !x.set("repo"):
 		return usageErr(x.cmd, "faltou --repo (o repositório Git da aplicação)")
 	}

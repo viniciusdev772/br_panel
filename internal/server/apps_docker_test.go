@@ -40,7 +40,7 @@ func TestAppFromFormDocker(t *testing.T) {
 		{"capability fora da lista", url.Values{"cap_add": {"SYS_ADMIN"}}, "SYS_ADMIN"},
 		{"capability permitida", url.Values{"cap_add": {"NET_RAW", "CAP_SYS_NICE"}}, ""},
 		{"origem compose ainda indisponível", url.Values{"docker_source": {"compose"}}, "ainda não está disponível"},
-		{"origem dockerfile ainda indisponível", url.Values{"docker_source": {"dockerfile"}}, "ainda não está disponível"},
+		{"origem dockerfile sem repositório nem Dockerfile colado", url.Values{"docker_source": {"dockerfile"}}, "repositório"},
 		{"origem inexistente", url.Values{"docker_source": {"zip"}}, "origem do Docker inválida"},
 		{"comando com pipe sem aspas", url.Values{"docker_cmd": {"echo a | cat"}}, "não é interpretado"},
 		{"comando com sh -c", url.Values{"docker_cmd": {"sh -c 'echo a | cat'"}}, ""},
@@ -176,6 +176,59 @@ func TestNameFromImage(t *testing.T) {
 	for in, want := range map[string]string{"nginx:1.27": "nginx", "ghcr.io/dono/meu-app:v1": "meu-app", "quay.io/a/B_c@sha256:abc": "b-c", "x": "x"} {
 		if got := nameFromImage(in); got != want {
 			t.Errorf("%q -> %q, quero %q", in, got, want)
+		}
+	}
+}
+
+func dockerfileForm(extra url.Values) url.Values {
+	v := url.Values{"runtime": {"docker"}, "docker_form": {"1"}, "docker_source": {"dockerfile"}, "repo": {"https://github.com/exemplo/api.git"},
+		"domain": {"app.example.com"}, "replicas": {"1"}, "env": {"NPM_TOKEN=abc12345\nOUTRA=1"}}
+	for k, e := range extra {
+		v[k] = e
+	}
+	return v
+}
+
+func TestAppFromFormDockerfileSource(t *testing.T) {
+	a, err := parse(t, dockerfileForm(url.Values{
+		"dockerfile": {"docker/Dockerfile.prod"}, "docker_context": {"docker"}, "docker_target": {"runtime"}, "docker_platform": {"linux/arm64"},
+		"build_args": {"NODE_ENV=production\r\n# comentário\r\nREGIAO=sa"}, "build_secrets": {"NPM_TOKEN, NPM_TOKEN"}, "docker_pull": {"on"},
+	}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := a.Docker
+	if d.Source != "dockerfile" || d.Dockerfile != "docker/Dockerfile.prod" || d.Context != "docker" || d.Target != "runtime" || d.Platform != "linux/arm64" ||
+		!d.Pull || len(d.BuildSecrets) != 1 || d.BuildSecrets[0] != "NPM_TOKEN" || strings.Contains(d.BuildArgs, "\r") {
+		t.Errorf("spec = %+v", d)
+	}
+	// Inline Dockerfile: no repository needed, its own empty context.
+	inline, err := parse(t, dockerfileForm(url.Values{"repo": {""}, "dockerfile_inline": {"FROM mirror.gcr.io/library/alpine:3.20\r\nCMD [\"true\"]"}, "dockerfile": {"x/Dockerfile"}}), nil)
+	if err != nil || inline.Docker.DockerfileInline == "" || inline.Docker.Dockerfile != "" || inline.Docker.NeedsRepo() {
+		t.Errorf("inline: %v %+v", err, inline.Docker)
+	}
+}
+
+func TestAppFromFormDockerfileRejects(t *testing.T) {
+	for name, tc := range map[string]struct {
+		extra url.Values
+		sub   string
+	}{
+		"dockerfile absoluto":         {url.Values{"dockerfile": {"/etc/passwd"}}, "relativo"},
+		"dockerfile com ..":           {url.Values{"dockerfile": {"../../etc/passwd"}}, ".."},
+		"dockerfile começa com hífen": {url.Values{"dockerfile": {"-f"}}, "Dockerfile"},
+		"contexto com ..":             {url.Values{"docker_context": {"../fora"}}, ".."},
+		"contexto absoluto":           {url.Values{"docker_context": {"/"}}, "relativo"},
+		"target hostil":               {url.Values{"docker_target": {"a; rm -rf /"}}, "target"},
+		"plataforma hostil":           {url.Values{"docker_platform": {"linux/amd64 --privileged"}}, "plataforma"},
+		"build arg com segredo":       {url.Values{"build_args": {"API_TOKEN=abc"}}, "segredo"},
+		"build arg sem igual":         {url.Values{"build_args": {"SOZINHA"}}, "CHAVE=valor"},
+		"segredo que não existe":      {url.Values{"build_secrets": {"NAO_EXISTE"}}, "não existe"},
+		"segredo com nome hostil":     {url.Values{"build_secrets": {"A$(id)"}}, "variável"},
+		"dockerfile colado enorme":    {url.Values{"repo": {""}, "dockerfile_inline": {strings.Repeat("a", 70<<10)}}, "passa de"},
+	} {
+		if _, err := parse(t, dockerfileForm(tc.extra), nil); err == nil || !strings.Contains(err.Error(), tc.sub) {
+			t.Errorf("%s: err = %v, quero %q", name, err, tc.sub)
 		}
 	}
 }

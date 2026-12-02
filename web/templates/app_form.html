@@ -2,17 +2,41 @@
 <div class="page-head"><h1>{{.Title}}</h1></div>
 <div class="card"><form method="post" class="card-body" id="app-wizard" data-editing="{{.Editing}}" action="{{if .Editing}}/apps/{{.App.Name}}/edit{{else}}/apps{{end}}">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
-  {{if .App.IsDocker}}<input type="hidden" name="runtime" value="docker"><input type="hidden" name="docker_form" value="1"><input type="hidden" name="docker_source" value="image">{{end}}
+  {{if .App.IsDocker}}<input type="hidden" name="runtime" value="docker"><input type="hidden" name="docker_form" value="1"><input type="hidden" name="docker_source" value="{{or .App.Docker.Source "image"}}">{{end}}
   {{if not .Editing}}
   <div class="detect-row">
     {{template "btn" dict "kind" (or (and (not .App.IsDocker) "tonal") "outlined") "href" "/apps/new" "icon" "terminal" "label" "Nativo (systemd)"}}
-    {{template "btn" dict "kind" (or (and .App.IsDocker "tonal") "outlined") "href" "/apps/new?runtime=docker" "icon" "view_in_ar" "label" "Docker"}}
+    {{template "btn" dict "kind" (or (and (and .App.IsDocker (ne .App.Docker.Source "dockerfile")) "tonal") "outlined") "href" "/apps/new?runtime=docker" "icon" "view_in_ar" "label" "Docker: imagem pronta"}}
+    {{template "btn" dict "kind" (or (and (and .App.IsDocker (eq .App.Docker.Source "dockerfile")) "tonal") "outlined") "href" "/apps/new?runtime=docker&source=dockerfile" "icon" "code" "label" "Docker: Dockerfile"}}
   </div>
   <p class="hint">Docker roda uma imagem pronta num contêiner isolado e troca de versão sem parada. Nativo roda o código do Git como serviço do sistema. A escolha não muda depois de criar.</p>
   {{else if .App.IsDocker}}<p class="hint">Esta aplicação roda em Docker. O modo de execução não muda depois de criada.</p>{{end}}
   <ol class="stepper" id="stepper" aria-label="Etapas" hidden></ol>
 
-  {{if .App.IsDocker}}
+  {{if and .App.IsDocker (eq .App.Docker.Source "dockerfile")}}
+  <section class="step" data-title="Dockerfile">
+    <h2 class="step-title">Qual projeto você quer construir?</h2>
+    <p class="step-lead">O painel baixa o código do Git, constrói a imagem com o Dockerfile do projeto e só troca de versão quando o contêiner novo estiver saudável.</p>
+    {{template "field" dict "name" "repo" "label" "Endereço do repositório" "value" .App.Repo "hint" "Cole o link do GitHub, como https://github.com/voce/projeto.git. Pode ficar em branco se você colar o Dockerfile abaixo."}}
+    {{template "field" dict "name" "branch" "label" "Branch" "value" .App.Branch "hint" "A versão do código que será construída. Quase sempre é main."}}
+    {{template "field" dict "name" "dockerfile" "label" "Caminho do Dockerfile" "value" .App.Docker.Dockerfile "hint" "Relativo à raiz do projeto. Em branco, usa Dockerfile. Precisa estar dentro do contexto do build."}}
+    {{template "field" dict "name" "docker_context" "label" "Contexto do build" "value" .App.Docker.Context "hint" "Pasta enviada ao build, relativa à raiz do projeto. Em branco, a raiz."}}
+    {{template "field" dict "name" "container_port" "label" "Porta no contêiner" "value" (or .App.Docker.ContainerPort "") "type" "number" "hint" "A porta em que o app escuta DENTRO do contêiner. Em branco, o painel usa a do EXPOSE do Dockerfile."}}
+    {{template "field" dict "name" "port" "label" "Porta no servidor" "value" .App.PortField "type" "number" "hint" "Em branco, o painel reserva um grupo de portas livres (o dobro, para a troca sem parada). Só aceita conexões de 127.0.0.1."}}
+    {{template "field" dict "name" "name" "label" "Nome da aplicação" "value" .App.Name "required" true "readonly" .Editing "hint" (or (and .Editing "O nome não pode ser alterado.") "Obrigatório se você não informar um repositório.")}}
+    <details class="advanced" {{if or .Editing .App.Docker.DockerfileInline .App.Docker.BuildArgs .App.Docker.BuildSecrets .App.Docker.Target .App.Docker.Platform}}open{{end}}>
+      <summary>Opções do build</summary>
+      <div class="step-group">
+        {{template "area" dict "name" "dockerfile_inline" "label" "Dockerfile colado aqui (opcional)" "value" .App.Docker.DockerfileInline "rows" 8 "hint" "Em vez de usar o do repositório. O contexto fica vazio: só serve para imagens que não copiam arquivos do projeto."}}
+        {{template "field" dict "name" "docker_target" "label" "Estágio final (target)" "value" .App.Docker.Target "hint" "Para Dockerfiles com vários estágios. Em branco, o último."}}
+        {{template "area" dict "name" "build_args" "label" "Argumentos de build" "value" .App.Docker.BuildArgs "rows" 3 "hint" "Uma por linha, CHAVE=valor. Ficam visíveis no histórico da imagem (docker history): nomes com SENHA, SECRET, TOKEN ou KEY são recusados. Para esses, use os segredos abaixo."}}
+        {{template "field" dict "name" "build_secrets" "label" "Segredos de build" "value" (join .App.Docker.BuildSecrets ", ") "hint" "Nomes de variáveis de ambiente do app (abaixo), separados por vírgula. Chegam ao build pelo BuildKit (RUN --mount=type=secret,id=NOME) e não ficam na imagem."}}
+        {{template "field" dict "name" "docker_platform" "label" "Plataforma (opcional)" "value" .App.Docker.Platform "hint" "Por exemplo linux/amd64. Em branco, a do servidor."}}
+        {{template "check" dict "name" "docker_pull" "label" "Buscar de novo as imagens base a cada build (sempre vale para latest ou sem versão)" "checked" .App.Docker.Pull}}
+      </div>
+    </details>
+  </section>
+  {{else if .App.IsDocker}}
   <section class="step" data-title="Imagem">
     <h2 class="step-title">Qual imagem você quer rodar?</h2>
     <p class="step-lead">O painel baixa a imagem, sobe o contêiner ao lado da versão atual e só troca quando ele estiver saudável.</p>
@@ -123,6 +147,9 @@
         {{template "check" dict "name" "read_only" "label" "Sistema de arquivos só leitura (com /tmp em memória)" "checked" .App.Docker.ReadOnly}}
       </div>
     </details>
+    {{if eq .App.Docker.Source "dockerfile"}}
+    {{template "check" dict "name" "auto_deploy" "label" "Construir e publicar de novo a cada push nesta branch" "checked" .App.AutoDeploy}}
+    {{end}}
     {{else}}
     {{template "check" dict "name" "auto_deploy" "label" "Publicar de novo a cada push nesta branch" "checked" .App.AutoDeploy}}
     <p class="hint">Precisa do GitHub App configurado, para o painel receber o aviso de cada push.</p>

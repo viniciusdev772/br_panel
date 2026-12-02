@@ -492,7 +492,7 @@ func (d *Deployer) deploy(ctx context.Context, a store.App, log io.Writer, opts 
 		return err
 	}
 
-	rc := &runCtx{app: a, env: env, src: src, proj: proj, useCache: useCache, log: log}
+	rc := &runCtx{app: a, env: env, src: src, proj: proj, useCache: useCache, log: log, clean: opts.clean}
 	rc.mounts = func() (mountSetup, error) { return d.prepareMounts(ctx, rc.app) }
 	rc.publish = func(ctx context.Context) error { return d.publishApp(ctx, rc.app, log) }
 

@@ -78,6 +78,7 @@ func (s *Server) appInfo(a store.App) cli.AppInfo {
 	if a.IsDocker() {
 		info.Runtime, info.Source, info.Image = a.Runtime, a.Docker.Source, a.Docker.Image
 		info.ContainerPort, info.Strategy = a.Docker.ContainerPort, cmp.Or(a.Docker.Strategy, store.DockerStrategyBlueGreen)
+		info.Dockerfile, info.BuildSecrets = a.Docker.Dockerfile, a.Docker.BuildSecrets
 		if rel, ok := s.store.ActiveRelease(a.Name); ok {
 			info.ActiveRelease = rel.Seq
 		}

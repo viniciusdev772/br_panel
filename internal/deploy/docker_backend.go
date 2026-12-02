@@ -29,6 +29,11 @@ type dockerRuntime struct {
 	list    []docker.ContainerSummary
 	listErr error
 
+	buildMu  sync.Mutex // guards buildSem, created at the first build with the size of the setting
+	buildSem chan struct{}
+	// diskFree reports the free and total bytes of the filesystem of a folder (a hook for tests).
+	diskFree func(dir string) (free, total int64)
+
 	dial                 func(ctx context.Context, network, addr string) (net.Conn, error)
 	every, stable, grace time.Duration
 }
@@ -131,26 +136,32 @@ func removeContainers(dk *docker.Client, stopSeconds int, ids ...string) {
 func (b dockerBackend) build(ctx context.Context, rc *runCtx) (artifact, error) {
 	d, a, log := b.d, rc.app, rc.log
 	sp := a.Docker
-	if sp.Source != "image" {
-		return artifact{}, fmt.Errorf("a origem %q de apps Docker ainda não está disponível nesta versão; use uma imagem pronta", sp.Source)
+	if sp.Source != "image" && sp.Source != "dockerfile" {
+		return artifact{}, fmt.Errorf("a origem %q de apps Docker ainda não está disponível nesta versão; use uma imagem pronta ou um Dockerfile", sp.Source)
 	}
 	dk, err := d.client(ctx)
 	if err != nil {
 		return artifact{}, err
 	}
-	fmt.Fprintf(log, "baixando a imagem %s\n", sp.Image)
-	if err := dk.PullImage(ctx, sp.Image, d.authFor(sp.Registry, sp.Image), log); err != nil {
-		if ok, _ := dk.ImageExists(ctx, sp.Image); !ok || ctx.Err() != nil {
-			if docker.IsRateLimited(err) {
-				return artifact{}, errors.New("limite de downloads do Docker Hub: cadastre um registro (menu Docker) ou configure um mirror no daemon.json")
-			}
+	repo, tag := releaseImage(a.Name, rc.release.Seq)
+	if sp.Source == "dockerfile" {
+		if err := b.buildDockerfile(ctx, dk, rc, repo+":"+tag); err != nil {
 			return artifact{}, err
 		}
-		fmt.Fprintf(log, "AVISO: não consegui baixar de novo (%v); usando a imagem que já está no servidor.\n", err)
-	}
-	repo, tag := releaseImage(a.Name, rc.release.Seq)
-	if err := dk.TagImage(ctx, sp.Image, repo, tag); err != nil {
-		return artifact{}, fmt.Errorf("etiquetar a imagem da versão: %w", err)
+	} else {
+		fmt.Fprintf(log, "baixando a imagem %s\n", sp.Image)
+		if err := dk.PullImage(ctx, sp.Image, d.authFor(sp.Registry, sp.Image), log); err != nil {
+			if ok, _ := dk.ImageExists(ctx, sp.Image); !ok || ctx.Err() != nil {
+				if docker.IsRateLimited(err) {
+					return artifact{}, errRateLimited
+				}
+				return artifact{}, err
+			}
+			fmt.Fprintf(log, "AVISO: não consegui baixar de novo (%v); usando a imagem que já está no servidor.\n", err)
+		}
+		if err := dk.TagImage(ctx, sp.Image, repo, tag); err != nil {
+			return artifact{}, fmt.Errorf("etiquetar a imagem da versão: %w", err)
+		}
 	}
 	art, err := b.artifactOf(ctx, dk, a, repo+":"+tag, log)
 	if err != nil {

@@ -450,3 +450,28 @@ func TestDockerUser(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildFieldValidators(t *testing.T) {
+	for in, ok := range map[string]bool{"": true, "runtime": true, "build-1.2": true, "a b": false, "-x": false, "a;b": false, "$(id)": false} {
+		if (BuildTarget(in) == nil) != ok {
+			t.Errorf("BuildTarget(%q) ok=%v", in, !ok)
+		}
+	}
+	for in, ok := range map[string]bool{"": true, "linux/amd64": true, "linux/arm64/v8": true, "windows/amd64": false, "linux/amd64 --privileged": false, "linux": false} {
+		if (BuildPlatform(in) == nil) != ok {
+			t.Errorf("BuildPlatform(%q) ok=%v", in, !ok)
+		}
+	}
+	if InlineDockerfile("FROM alpine\n") != nil || InlineDockerfile("a\x00b") == nil || InlineDockerfile(strings.Repeat("a", MaxDockerfileBytes+1)) == nil {
+		t.Error("InlineDockerfile")
+	}
+	env := "NPM_TOKEN=x\nOUTRA=1"
+	if got, err := BuildSecretNames("NPM_TOKEN, OUTRA\nNPM_TOKEN", env); err != nil || len(got) != 2 {
+		t.Errorf("nomes = %v %v", got, err)
+	}
+	for _, bad := range []string{"NAO_EXISTE", "A$(id)", "1ABC", "a-b", "x;y"} {
+		if _, err := BuildSecretNames(bad, env); err == nil {
+			t.Errorf("BuildSecretNames(%q) deveria falhar", bad)
+		}
+	}
+}

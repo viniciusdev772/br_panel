@@ -33,7 +33,7 @@ Convenção: em `NOME` você coloca o nome da app ou do banco; `--opção VALOR`
 |---|---|---|---|
 | `apps list` | Lista as apps com estado e domínio | | `brpanel apps list --json` |
 | `apps show NOME` | Configuração e estado de uma app (sem as variáveis) | | `brpanel apps show loja` |
-| `apps create` | Cria a app a partir de um repositório Git e já faz o 1º deploy | `--repo URL` (obrigatória, ou `--image IMAGEM` com `--runtime docker`), `--name`, `--env CHAVE=VALOR` (repetível), `--wait`, `--timeout SEGUNDOS` e as opções de configuração abaixo | `brpanel apps create --repo https://github.com/exemplo/loja --name loja --domain loja.example.com --wait` |
+| `apps create` | Cria a app a partir de um repositório Git e já faz o 1º deploy | `--repo URL` (obrigatória, ou `--image IMAGEM` ou `--dockerfile CAMINHO` com `--runtime docker`), `--name`, `--env CHAVE=VALOR` (repetível), `--wait`, `--timeout SEGUNDOS` e as opções de configuração abaixo | `brpanel apps create --repo https://github.com/exemplo/loja --name loja --domain loja.example.com --wait` |
 | `apps set NOME` | Muda a configuração (só o que você passar). Vale após `apps deploy` | `--repo URL` e as opções de configuração abaixo | `brpanel apps set loja --replicas 2 --memory-mb 512` |
 | `apps deploy NOME` | Baixa o código, faz o build e reinicia | `--wait`, `--timeout SEGUNDOS`, `--clean` (refaz do zero, demora mais) | `brpanel apps deploy loja --wait` |
 | `apps wait NOME` | Espera o deploy em andamento; sai com erro se falhar | `--timeout SEGUNDOS` | `brpanel apps wait loja` |
@@ -63,6 +63,16 @@ recreate troca no lugar), `--hardening standard|strict|permissive`, `--cap-add C
 capabilities permitidas) e `--read-only` / `--no-read-only`. Um deploy novo sobe a versão nova ao
 lado da antiga e só troca se ela ficar saudável; se falhar, a antiga continua no ar. Exemplo:
 `brpanel apps create --runtime docker --image nginx:1.27 --name site --domain site.example.com --container-port 80 --wait`.
+
+**Construir de um Dockerfile** (no lugar de `--image`, com `--runtime docker`): `--dockerfile CAMINHO`
+(Dockerfile do repositório, relativo à raiz do projeto; exige `--repo`), `--context PASTA` (pasta enviada
+ao build; o Dockerfile precisa estar dentro dela), `--target ESTAGIO`, `--build-arg CHAVE=VALOR`
+(repetível; visível no histórico da imagem, nomes com SENHA, SECRET, TOKEN ou KEY são recusados; a lista
+informada substitui a anterior), `--build-secret NOME` (repetível; nome de uma variável da app entregue
+ao build como segredo do BuildKit, fora da imagem; a variável precisa existir em `--env`),
+`--platform linux/amd64` e `--pull` / `--no-pull` (busca de novo as imagens base; vale sempre para
+`latest`). Os builds rodam um por vez. Exemplo:
+`brpanel apps create --runtime docker --dockerfile Dockerfile --repo https://github.com/exemplo/api --name api --domain api.example.com --container-port 3000 --build-arg NODE_ENV=production --env NPM_TOKEN=valor --build-secret NPM_TOKEN --wait`.
 
 ## Variáveis de ambiente
 

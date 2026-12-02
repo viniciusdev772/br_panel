@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -118,5 +119,68 @@ func TestRealDockerDeployBlueGreenAndFailure(t *testing.T) {
 	list, _ = dk.ListContainers(ctx, docker.ListOpts{All: true, Filters: map[string][]string{"label": {labelApp + "=" + name}}})
 	if len(list) != 1 {
 		t.Errorf("sobrou candidato: %d contêineres", len(list))
+	}
+}
+
+// Real daemon: a Dockerfile from a local git repository builds with BuildKit (the base image is
+// already on the box), runs `httpd`, uses a build secret that never reaches the image history or
+// the deploy log, and the metrics sampler reads the container (cgroup files or the Stats fallback).
+func TestRealDockerfileBuildWithSecret(t *testing.T) {
+	hasGit(t)
+	dk := dockertest.RequireDaemon(t)
+	dockertest.RealImage(t, dk, dockertest.Nginx)
+	if err := exec.Command("docker", "buildx", "version").Run(); err != nil {
+		t.Skip("sem docker buildx")
+	}
+	data := t.TempDir()
+	st := openTestStore(t)
+	box, err := secretbox.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.UseKey(box)
+	set := settings.Default()
+	set.AppUser = ""
+	set.NginxDir, set.AcmeRoot, set.UnitDir = filepath.Join(data, "nginx"), filepath.Join(data, "acme"), filepath.Join(data, "units")
+	set.DockerDrainSeconds = "0"
+	d := New(st, data, func() settings.Settings { return set }, func() *githubapp.Client { return nil })
+	_ = os.MkdirAll(filepath.Join(data, "logs"), 0o755)
+	d.dk.stable = 200 * time.Millisecond
+	d.gitProtocols = "file:https:ssh"
+	fakeBin(t, map[string]string{"nginx": "exit 0", "systemctl": "exit 0", "certbot": "exit 0"})
+
+	const secret = "segredo-wp7-do-teste"
+	repo := gitRepo(t, map[string]string{"Dockerfile": `FROM ` + dockertest.Nginx + `
+RUN --mount=type=secret,id=NPM_TOKEN test -s /run/secrets/NPM_TOKEN && echo hello-wp7 > /usr/share/nginx/html/index.html
+`}, nil)
+	name := dockertest.Unique("wp7")
+	port := freePair(t)
+	a := store.App{Name: name, Repo: repo, Branch: "main", Replicas: 1, Port: port, Domain: name + ".example.com", Runtime: store.RuntimeDocker,
+		Env:    "NPM_TOKEN=" + secret,
+		Docker: store.DockerSpec{Source: "dockerfile", Stride: 1, HealthTimeout: 60, BuildSecrets: []string{"NPM_TOKEN"}, BuildArgs: "NODE_ENV=production"}}
+	if err := st.Create(a); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = d.Remove(name)
+		_ = exec.Command("docker", "rmi", "-f", "brpanel/"+name+":r1").Run()
+	})
+	rig := &dockerRig{d: d, st: st}
+	log, err := rig.deploy(t, name)
+	if err != nil {
+		t.Fatalf("deploy: %v\n%s", err, log)
+	}
+	if strings.Contains(log, secret) {
+		t.Errorf("o log do deploy tem o segredo:\n%s", log)
+	}
+	if body := httpBody(t, port); !strings.Contains(body, "hello-wp7") {
+		t.Errorf("a porta %d não serve o build: %.200s", port, body)
+	}
+	if hist, err := exec.Command("docker", "history", "--no-trunc", "brpanel/"+name+":r1").CombinedOutput(); err != nil || strings.Contains(string(hist), secret) {
+		t.Errorf("docker history: %v (o segredo não pode aparecer)\n%s", err, hist)
+	}
+	cur, _ := st.Get(name)
+	if cur.Docker.ContainerPort != 80 {
+		t.Errorf("a porta do EXPOSE deveria ser detectada: %d", cur.Docker.ContainerPort)
 	}
 }

@@ -28,6 +28,9 @@ func (s *Server) handleNewForm(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("runtime") == "docker" {
 		a.Runtime = store.RuntimeDocker
 		a.Docker = store.DockerSpec{Source: "image"}
+		if r.URL.Query().Get("source") == "dockerfile" {
+			a.Docker.Source = "dockerfile"
+		}
 	}
 	s.render(w, r, "app_form", page{Title: "Nova aplicação", App: a, HasKey: s.githubApp() != nil})
 }

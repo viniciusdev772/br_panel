@@ -15,7 +15,7 @@ import (
 
 // dockerSourcesNow are the sources a docker app can use in this version of the panel; the other
 // ones named in validate.DockerSources arrive with the packages that implement them.
-var dockerSourcesNow = []string{"image"}
+var dockerSourcesNow = []string{"image", "dockerfile"}
 
 // runtimeOf reads the runtime of a new app from the form: "" and "systemd" are the native one.
 func runtimeOf(r *http.Request) (string, error) {
@@ -65,8 +65,20 @@ func applyDockerForm(r *formReader, a *store.App, old *store.App) error {
 		return err
 	}
 	if !contains(dockerSourcesNow, spec.Source) {
-		return fmt.Errorf("a origem %q de apps Docker ainda não está disponível nesta versão: use uma imagem pronta (image)", spec.Source)
+		return fmt.Errorf("a origem %q de apps Docker ainda não está disponível nesta versão: use image ou dockerfile", spec.Source)
 	}
+	spec.Dockerfile = text("dockerfile", spec.Dockerfile)
+	spec.Context = text("docker_context", spec.Context)
+	spec.Target = text("docker_target", spec.Target)
+	spec.Platform = text("docker_platform", spec.Platform)
+	spec.BuildArgs = strings.ReplaceAll(text("build_args", spec.BuildArgs), "\r\n", "\n")
+	if r.has("dockerfile_inline") {
+		spec.DockerfileInline = strings.ReplaceAll(r.value("dockerfile_inline"), "\r\n", "\n")
+		if strings.TrimSpace(spec.DockerfileInline) == "" {
+			spec.DockerfileInline = ""
+		}
+	}
+	spec.Pull = flag("docker_pull", spec.Pull)
 	spec.Image = text("image", spec.Image)
 	spec.Registry = text("registry", spec.Registry)
 	spec.Command = text("docker_cmd", spec.Command)
@@ -105,6 +117,11 @@ func applyDockerForm(r *formReader, a *store.App, old *store.App) error {
 			return errors.New("informe a imagem (ex.: nginx:1.27 ou ghcr.io/dono/app:v1)")
 		}
 		if err := validate.ImageRef(spec.Image, a.Name); err != nil {
+			return err
+		}
+	}
+	if spec.Source == "dockerfile" {
+		if err := validateBuildFields(&spec, a.Env, text("build_secrets", strings.Join(spec.BuildSecrets, ","))); err != nil {
 			return err
 		}
 	}
@@ -232,5 +249,44 @@ func validateDockerMount(m store.Mount, dataDir string) error {
 	default:
 		return errors.New("tipo de armazenamento inválido")
 	}
+	return nil
+}
+
+// validateBuildFields checks what a Dockerfile build reads: the paths, the stage, the platform,
+// the build args (never secrets) and the names of the variables exposed as BuildKit secrets.
+// When the form did not post build_secrets (an edit from the CLI) the stored names are kept, but
+// they must still exist in the app's variables.
+func validateBuildFields(spec *store.DockerSpec, env, secretsText string) error {
+	if spec.DockerfileInline != "" {
+		if err := validate.InlineDockerfile(spec.DockerfileInline); err != nil {
+			return err
+		}
+		spec.Dockerfile, spec.Context = "", "" // an inline file is built in its own empty context
+	} else {
+		if spec.Dockerfile != "" {
+			if err := validate.RelPath("Dockerfile", spec.Dockerfile); err != nil {
+				return err
+			}
+		}
+		if spec.Context != "" {
+			if err := validate.RelPath("Contexto do build", spec.Context); err != nil {
+				return err
+			}
+		}
+	}
+	if err := validate.BuildTarget(spec.Target); err != nil {
+		return err
+	}
+	if err := validate.BuildPlatform(spec.Platform); err != nil {
+		return err
+	}
+	if _, err := validate.BuildArgs(spec.BuildArgs); err != nil {
+		return err
+	}
+	names, err := validate.BuildSecretNames(secretsText, env)
+	if err != nil {
+		return err
+	}
+	spec.BuildSecrets = names
 	return nil
 }

@@ -66,6 +66,7 @@ type runCtx struct {
 	useCache bool
 	log      io.Writer
 	release  store.Release // zero for systemd
+	clean    bool          // deploy --clean: builds ignore layer caches
 
 	// publish creates (or removes) the nginx vhost and runs the post-deploy checks.
 	publish func(context.Context) error

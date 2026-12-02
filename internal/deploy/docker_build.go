@@ -1,0 +1,340 @@
+package deploy
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"github.com/viniciusdev772/br_panel/internal/docker"
+	"github.com/viniciusdev772/br_panel/internal/store"
+	"github.com/viniciusdev772/br_panel/internal/sysinfo"
+	"github.com/viniciusdev772/br_panel/internal/validate"
+)
+
+var (
+	errRateLimited = errors.New("limite de downloads do Docker Hub: cadastre um registro (menu Docker) ou configure um mirror no daemon.json")
+	errBuildOOM    = errors.New("o build ficou sem memória: adicione swap ao servidor ou reduza os builds simultâneos (Configurações > Docker)")
+)
+
+// Pre-flight limits: a build or pull that starts on a nearly full disk fills it and takes the
+// daemon (and every container) down with it.
+const (
+	minFreeBytes   = 2 << 30 // refuse below ~2 GB free...
+	minFreePercent = 10      // ...or below 10% of the filesystem
+	lowRAMBytes    = 1 << 30
+)
+
+// inlineDockerfile is the name the inline Dockerfile of an app is written to.
+const inlineDockerfile = "Dockerfile.brpanel"
+
+// acquireBuild takes one build slot (docker_max_builds, default 1): builds run under dockerd's
+// own cgroup, so several at once can take the whole host down. It waits for its turn or ctx.
+func (d *Deployer) acquireBuild(ctx context.Context, log io.Writer) (func(), error) {
+	d.dk.buildMu.Lock()
+	if d.dk.buildSem == nil {
+		d.dk.buildSem = make(chan struct{}, max(d.Settings().DockerMaxBuildsN(), 1))
+	}
+	sem := d.dk.buildSem
+	d.dk.buildMu.Unlock()
+	select {
+	case sem <- struct{}{}:
+	default:
+		fmt.Fprintln(log, "aguardando outro build terminar (um por vez; ajuste em Configurações > Docker)…")
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return func() { <-sem }, nil
+}
+
+// diskFree is the free and total bytes of the filesystem holding dir; zero when unknown.
+func (d *Deployer) diskFree(dir string) (free, total int64) {
+	if d.dk.diskFree != nil {
+		return d.dk.diskFree(dir)
+	}
+	h := sysinfo.ReadHost(dir, 1)
+	return h.DiskTotal - h.DiskUsed, h.DiskTotal
+}
+
+// preflight refuses a build that would fill the disk of the Docker root and warns about low RAM.
+func (d *Deployer) preflight(ctx context.Context, dk *docker.Client, app string, log io.Writer) error {
+	if info, err := dk.Info(ctx); err == nil && info.DockerRootDir != "" {
+		free, total := d.diskFree(info.DockerRootDir)
+		if total > 0 && (free < minFreeBytes || free*100 < total*minFreePercent) {
+			d.Store.AddEventT(store.TopicDiskLow, "error", "docker", app,
+				fmt.Sprintf("pouco espaço em disco para o Docker: %d MB livres", free>>20))
+			return fmt.Errorf("pouco espaço em disco para o build (%d MB livres em %s). Libere espaço: Docker > Limpeza remove imagens e cache sem uso", free>>20, info.DockerRootDir)
+		}
+	}
+	if h := sysinfo.ReadHost(d.DataDir, 1); h.MemTotal > 0 {
+		if avail := h.MemTotal - h.MemUsed; avail < lowRAMBytes {
+			fmt.Fprintf(log, "AVISO: só %d MB de memória livre: o build pode ser morto por falta de memória. Considere adicionar swap.\n", avail>>20)
+		}
+	}
+	return nil
+}
+
+// buildDockerfile builds the release image from the app's Dockerfile (in the repository, or the
+// inline one) with BuildKit and tags it.
+func (b dockerBackend) buildDockerfile(ctx context.Context, dk *docker.Client, rc *runCtx, tag string) error {
+	d, a, log := b.d, rc.app, rc.log
+	sp := a.Docker
+	ctxDir, dockerfile, err := b.buildInputs(rc)
+	if err != nil {
+		return err
+	}
+	args, err := validate.BuildArgs(sp.BuildArgs)
+	if err != nil {
+		return err
+	}
+	secrets, err := d.buildSecrets(a)
+	if err != nil {
+		return err
+	}
+	var plain []string
+	for _, s := range secrets {
+		plain = append(plain, s[1])
+	}
+	// Everything the build prints passes through the redactor: a Dockerfile that echoes a secret
+	// must not copy it into the deploy log. The tail feeds the error translation below.
+	tail := &tailBuffer{max: 16 << 10}
+	out := io.MultiWriter(redact(log, plain), tail)
+
+	if err := d.preflight(ctx, dk, a.Name, log); err != nil {
+		return err
+	}
+	release, err := d.acquireBuild(ctx, log)
+	if err != nil {
+		return err
+	}
+	defer release()
+
+	pull := sp.Pull
+	if !pull {
+		pull = fromNeedsPull(dockerfile)
+	}
+	spec := docker.BuildSpec{
+		Dir: ctxDir, Dockerfile: dockerfile, Tag: tag, Target: sp.Target, Platform: sp.Platform,
+		Args: args, SecretEnv: secrets, Pull: pull, NoCache: rc.clean,
+		Labels: map[string]string{"brpanel.app": a.Name, "brpanel.release": fmt.Sprint(rc.release.Seq)},
+		Auth:   d.authFor(sp.Registry, firstFrom(dockerfile)),
+	}
+	fmt.Fprintf(log, "construindo a imagem a partir de %s (contexto %s)\n", filepath.Base(dockerfile), filepath.Base(ctxDir))
+	if len(secrets) > 0 {
+		fmt.Fprintf(log, "segredos de build: %d (entram só pelo BuildKit, fora do histórico da imagem)\n", len(secrets))
+	}
+	if err := dk.Build(ctx, out, spec); err != nil {
+		return translateBuildError(err, tail.String())
+	}
+	return nil
+}
+
+// buildInputs resolves the context folder and the Dockerfile path of a build and proves they are
+// inside the checkout: the repository is hostile and the panel (root) reads what they point at.
+func (b dockerBackend) buildInputs(rc *runCtx) (ctxDir, dockerfile string, err error) {
+	d, a := b.d, rc.app
+	sp := a.Docker
+	if sp.DockerfileInline != "" {
+		ctxDir = filepath.Join(d.Paths.AppDir(a.Name), "inline")
+		if err := os.RemoveAll(ctxDir); err != nil {
+			return "", "", err
+		}
+		if err := os.MkdirAll(ctxDir, 0o755); err != nil {
+			return "", "", err
+		}
+		dockerfile = filepath.Join(ctxDir, inlineDockerfile)
+		if err := os.WriteFile(dockerfile, []byte(sp.DockerfileInline), 0o644); err != nil {
+			return "", "", err
+		}
+		return ctxDir, dockerfile, nil
+	}
+	file, rel := orDefault(sp.Dockerfile, "Dockerfile"), orDefault(sp.Context, ".")
+	if err := validate.RelPath("Dockerfile", file); err != nil {
+		return "", "", err
+	}
+	if err := validate.RelPath("Contexto do build", rel); err != nil {
+		return "", "", err
+	}
+	proj := rc.proj
+	ctxDir = filepath.Join(proj, filepath.FromSlash(rel))
+	dockerfile = filepath.Join(proj, filepath.FromSlash(file))
+	for _, p := range []string{ctxDir, dockerfile, filepath.Join(ctxDir, ".dockerignore"), dockerfile + ".dockerignore"} {
+		if err := noSymlinks(rc.src, p); err != nil {
+			return "", "", fmt.Errorf("build: %w", err)
+		}
+	}
+	if fi, err := os.Stat(ctxDir); err != nil || !fi.IsDir() {
+		return "", "", fmt.Errorf("o contexto do build %q não existe no repositório", rel)
+	}
+	if _, err := os.Stat(dockerfile); err != nil {
+		return "", "", fmt.Errorf("o Dockerfile %q não existe no repositório (branch %s); confira o caminho", file, a.Branch)
+	}
+	return ctxDir, dockerfile, nil
+}
+
+func orDefault(v, def string) string {
+	if strings.TrimSpace(v) == "" {
+		return def
+	}
+	return v
+}
+
+// buildSecrets maps the names the app exposes as build secrets to their values in its variables.
+func (d *Deployer) buildSecrets(a store.App) ([][2]string, error) {
+	if len(a.Docker.BuildSecrets) == 0 {
+		return nil, nil
+	}
+	kv, err := d.envPairs(a)
+	if err != nil {
+		return nil, err
+	}
+	vals := map[string]string{}
+	for _, p := range kv {
+		vals[p[0]] = p[1]
+	}
+	var out [][2]string
+	for _, name := range a.Docker.BuildSecrets {
+		v, ok := vals[name]
+		if !ok {
+			return nil, fmt.Errorf("o segredo de build %q não existe nas variáveis de ambiente do app", name)
+		}
+		out = append(out, [2]string{name, v})
+	}
+	return out, nil
+}
+
+// fromNeedsPull reports whether any base image of the Dockerfile is untagged or `latest`: those
+// move under the same name, so the build asks the registry. Pinned tags are not re-checked on
+// every deploy (Docker Hub rate-limits pulls).
+func fromNeedsPull(dockerfile string) bool {
+	for _, img := range fromImages(dockerfile) {
+		if strings.ContainsAny(img, "$@") {
+			continue // a build argument or a digest: nothing to infer
+		}
+		last := img[strings.LastIndex(img, "/")+1:]
+		_, tag, hasTag := strings.Cut(last, ":")
+		if !hasTag || tag == "latest" {
+			return true
+		}
+	}
+	return false
+}
+
+// firstFrom is the first external base image of the Dockerfile, to pick the registry credential.
+func firstFrom(dockerfile string) string {
+	for _, img := range fromImages(dockerfile) {
+		if !strings.Contains(img, "$") {
+			return img
+		}
+	}
+	return ""
+}
+
+// fromImages lists the images named by FROM instructions, without stage aliases and `scratch`.
+func fromImages(dockerfile string) []string {
+	f, err := os.Open(dockerfile)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	var out []string
+	stages := map[string]bool{}
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		fields := strings.Fields(sc.Text())
+		if len(fields) < 2 || !strings.EqualFold(fields[0], "FROM") {
+			continue
+		}
+		fields = fields[1:]
+		for len(fields) > 0 && strings.HasPrefix(fields[0], "--") {
+			fields = fields[1:]
+		}
+		if len(fields) == 0 {
+			continue
+		}
+		img := fields[0]
+		external := !strings.EqualFold(img, "scratch") && !stages[strings.ToLower(img)]
+		if len(fields) >= 3 && strings.EqualFold(fields[1], "AS") {
+			stages[strings.ToLower(fields[2])] = true
+		}
+		if external {
+			out = append(out, img)
+		}
+	}
+	return out
+}
+
+// translateBuildError turns what the build printed into a sentence the user can act on.
+func translateBuildError(err error, tail string) error {
+	low := strings.ToLower(tail + " " + err.Error())
+	switch {
+	case strings.Contains(low, "toomanyrequests") || strings.Contains(low, "pull rate limit"):
+		return errRateLimited
+	case strings.Contains(low, "exit code: 137") || strings.Contains(low, "signal: killed") || strings.Contains(low, "out of memory") || strings.Contains(low, "oomkilled"):
+		return errBuildOOM
+	}
+	return err
+}
+
+// tailBuffer keeps the last max bytes written to it.
+type tailBuffer struct {
+	mu  sync.Mutex
+	max int
+	buf []byte
+}
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.buf = append(t.buf, p...)
+	if len(t.buf) > t.max {
+		t.buf = t.buf[len(t.buf)-t.max:]
+	}
+	return len(p), nil
+}
+
+func (t *tailBuffer) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return string(t.buf)
+}
+
+// redact wraps w so that every occurrence of a secret value becomes ***. Values shorter than
+// 4 bytes are left alone (they would blank out ordinary words).
+func redact(w io.Writer, secrets []string) io.Writer {
+	var olds []string
+	for _, s := range secrets {
+		if len(s) >= 4 {
+			olds = append(olds, s)
+		}
+	}
+	if len(olds) == 0 {
+		return w
+	}
+	return redactor{w: w, secrets: olds}
+}
+
+type redactor struct {
+	w       io.Writer
+	secrets []string
+}
+
+func (r redactor) Write(p []byte) (int, error) {
+	q := p
+	for _, s := range r.secrets {
+		q = bytes.ReplaceAll(q, []byte(s), []byte("***"))
+	}
+	if _, err := r.w.Write(q); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}

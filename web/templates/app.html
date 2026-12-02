@@ -48,7 +48,12 @@
     <div class="card"><div class="card-body">
       <dl class="meta">
         {{if .App.IsDocker}}
+        {{if eq .App.Docker.Source "dockerfile"}}
+        <dt>Origem</dt><dd>{{if .App.Docker.DockerfileInline}}Dockerfile colado no painel{{else}}Dockerfile <code>{{or .App.Docker.Dockerfile "Dockerfile"}}</code> de {{.App.Repo}} <span class="muted">({{.App.Branch}})</span>{{end}}</dd>
+        {{if .App.Docker.BuildSecrets}}<dt>Segredos de build</dt><dd>{{join .App.Docker.BuildSecrets ", "}}</dd>{{end}}
+        {{else}}
         <dt>Imagem</dt><dd><code>{{.App.Docker.Image}}</code>{{if .App.Docker.Registry}} <span class="muted">(registro {{.App.Docker.Registry}})</span>{{end}}</dd>
+        {{end}}
         <dt>Versão ativa</dt><dd>{{if .ActiveSeq}}v{{.ActiveSeq}}{{else}}<span class="muted">ainda sem deploy</span>{{end}}</dd>
         <dt>Estratégia</dt><dd>{{if eq .App.Docker.Strategy "recreate"}}trocar no lugar (recreate){{else}}sem parada (bluegreen){{end}}</dd>
         {{if .App.Docker.ContainerPort}}<dt>Porta no contêiner</dt><dd>{{.App.Docker.ContainerPort}} <span class="muted">· no servidor: 127.0.0.1:{{.App.InstancePort 0}}{{if gt .App.Replicas 1}} a {{.App.LastPort}}{{end}}</span></dd>{{end}}
