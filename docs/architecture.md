@@ -41,8 +41,7 @@ graph LR
   server -.-> docker & notify & s3 & cron & secretbox
   deploy --> cloudflare & nodeenv & detect & nginx & githubapp & settings & store & systemd & validate & execx & dbengine & volume
   deploy -.-> docker & cron
-  dbengine --> settings & store & systemd & validate & execx
-  dbengine -.-> docker
+  dbengine --> settings & store & systemd & validate & execx & docker
   monitor --> store & sysinfo & systemd
   monitor -.-> docker
   nginx --> settings & execx
@@ -55,7 +54,7 @@ graph LR
   docker --> execx & validate
 ```
 
-Setas tracejadas: dependências permitidas pelo [ADR 0008](adr/0008-docker-e-systemd.md) cujo pacote ainda não existe ou ainda não é importado (`secretbox` e `docker` já existem, mas ainda não são importados por `server`, `deploy`, `dbengine` nem `monitor`; `notify`, `s3` e `cron` chegam nos pacotes seguintes). `docker` nunca importa `store`, `settings` nem `deploy`; `notify` e `s3` só são usados por `server`, e `deploy`/`dbengine` recebem o envio ao S3 como função injetada.
+Setas tracejadas: dependências permitidas pelo [ADR 0008](adr/0008-docker-e-systemd.md) cujo pacote ainda não existe ou ainda não é importado (`secretbox` e `docker` já existem; `dbengine` já importa `docker` (redes de host dos bancos), os demais ainda não; `notify`, `s3` e `cron` chegam nos pacotes seguintes). `docker` nunca importa `store`, `settings` nem `deploy`; `notify` e `s3` só são usados por `server`, e `deploy`/`dbengine` recebem o envio ao S3 como função injetada.
 
 Pacotes de `internal/` nunca importam `server`. A regra completa está em `.claude/rules/architecture.md`.
 
@@ -86,6 +85,8 @@ banco) → arquivos de configuração → unit `brpaneldb-<nome>.service` → `s
 usuário (`postStart`) → `ready`. Segredos nunca vão em argv (variáveis de ambiente `PGPASSWORD`/`MYSQL_PWD`/`REDISCLI_AUTH` ou arquivos 0600
 temporários). Cada motor implementa a interface `engine` (`locate`, `init`, `configure`, `execStart`, `postStart`, `url`, `backup`,
 `restore`, `setPassword`, `tables`, `preview`).
+
+`ResolveFor(valor, bancos, Target)` resolve `${{db.VAR}}` para o runtime de quem lê (processo do host ou contêiner; `Resolve` é o alvo zero). `hostfwd.go` cria, por banco systemd citado por um app em contêiner, a rede Docker `brpanel-hostdb-<banco>` (`/29` de um bloco privado persistido em `docker_host_subnet`) e o repasse `brpanelfwdh-<banco>` no gateway; `Deployer.dockerDBContext` (`deploy/docker_net.go`) devolve as redes a juntar e os gateways antes de montar o ambiente do contêiner. Detalhes e tabela de alcance em [referencia-tecnica.md](referencia-tecnica.md).
 
 ### Opções do Nginx por aplicação (`store.Web`, `nginx`, `deploy.ApplySite`)
 

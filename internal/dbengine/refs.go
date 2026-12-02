@@ -16,10 +16,15 @@ var refRe = regexp.MustCompile(`\$\{\{\s*([a-z][a-z0-9-]{1,31})\.([A-Z][A-Z0-9_]
 
 // Vars returns the variables a database offers to other services, in the spirit of
 // "reference variables": ${{<name>.<VAR>}}. host is the address apps should use.
-func Vars(d store.Database, host string) map[string]string {
+func Vars(d store.Database, host string) map[string]string { return VarsAt(d, host, d.Port) }
+
+// VarsAt is Vars for a client that reaches the database at host:port instead of 127.0.0.1:<d.Port>
+// (a container does: the address differs per runtime, see ResolveFor).
+func VarsAt(d store.Database, host string, port int) map[string]string {
+	d.Port = port // the engines build the URL from the instance's port
 	inst := Instance{Database: d}
 	vars := map[string]string{
-		"HOST": host, "PORT": fmt.Sprint(d.Port), "USER": d.Username, "PASSWORD": d.Password, "DATABASE": d.DBName,
+		"HOST": host, "PORT": fmt.Sprint(port), "USER": d.Username, "PASSWORD": d.Password, "DATABASE": d.DBName,
 	}
 	if e, err := engineOf(Kind(d.Kind)); err == nil {
 		u := e.url(inst, host)
@@ -49,8 +54,42 @@ func VarNames(d store.Database) []string {
 	return names
 }
 
-// Resolve substitutes ${{db.VAR}} references in value. Unknown references are reported and left as is.
+// Target says who reads the resolved value. The zero value is a process on the host (a systemd
+// app, the CLI, a backup): databases are at 127.0.0.1 on their own port.
+type Target struct {
+	// Docker is true for an app that runs in a container, where 127.0.0.1 is the container itself.
+	Docker bool
+	// Gateways maps a systemd database name to the gateway of its brpanel-hostdb-<db> network:
+	// the address a container reaches that database at (see hostfwd.go).
+	Gateways map[string]string
+}
+
+// hostPort is where a client of kind t reaches database d.
+//
+//	systemd app, any DB        127.0.0.1 : d.Port   (a docker DB publishes on 127.0.0.1:d.Port too)
+//	docker app,  docker DB     <name>    : engine port, over the shared brpanel-db-<name> network
+//	docker app,  systemd DB    <gateway> : d.Port, through the forwarder on the host network
+func (t Target) hostPort(d store.Database) (host string, port int, ok bool) {
+	switch {
+	case !t.Docker:
+		return PrivateHost, d.Port, true
+	case d.Runtime == store.RuntimeDocker:
+		return d.Name, StandardPort(Kind(d.Kind)), true
+	}
+	gw := t.Gateways[d.Name]
+	return gw, d.Port, gw != ""
+}
+
+// Resolve substitutes ${{db.VAR}} references in value for a process on the host. Unknown
+// references are reported and left as is.
 func Resolve(value string, dbs []store.Database) (string, []string) {
+	return ResolveFor(value, dbs, Target{})
+}
+
+// ResolveFor is Resolve for the runtime of the reader t. A reference to a systemd database from a
+// container whose gateway is not known is reported as unknown rather than pointing the app at its
+// own loopback.
+func ResolveFor(value string, dbs []store.Database, t Target) (string, []string) {
 	byName := map[string]store.Database{}
 	for _, d := range dbs {
 		byName[d.Name] = d
@@ -60,8 +99,10 @@ func Resolve(value string, dbs []store.Database) (string, []string) {
 		sub := refRe.FindStringSubmatch(m)
 		d, ok := byName[sub[1]]
 		if ok {
-			if v, ok := Vars(d, PrivateHost)[sub[2]]; ok {
-				return v
+			if host, port, ok := t.hostPort(d); ok {
+				if v, ok := VarsAt(d, host, port)[sub[2]]; ok {
+					return v
+				}
 			}
 		}
 		unknown = append(unknown, sub[1]+"."+sub[2])

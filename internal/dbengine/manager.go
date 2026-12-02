@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/viniciusdev772/br_panel/internal/docker"
 	"github.com/viniciusdev772/br_panel/internal/execx"
 	"github.com/viniciusdev772/br_panel/internal/settings"
 	"github.com/viniciusdev772/br_panel/internal/store"
@@ -34,6 +36,19 @@ type Manager struct {
 	DataDir  string
 	Settings func() settings.Settings
 
+	// Docker yields the Engine API client; set by server.New. Only the host networks of
+	// hostfwd.go use it so far.
+	Docker func() *docker.Client
+	// SaveHostSubnet persists the supernet chosen on first use into docker_host_subnet. It must go
+	// through the server's settings snapshot, or the next settings save would erase it.
+	SaveHostSubnet func(cidr string) error
+	// HostPrefixes lists the networks the host already uses; nil means docker.HostPrefixes
+	// (tests set it to fake routes).
+	HostPrefixes func() []netip.Prefix
+	// Proxyd overrides the systemd-socket-proxyd path (tests); empty means look it up.
+	Proxyd string
+
+	hostMu   sync.Mutex // serialises host-network allocation
 	mu       sync.Mutex
 	installs map[Kind]*installState
 	busy     map[string]string // database -> running long operation ("backup", "restore")
@@ -405,6 +420,7 @@ func (m *Manager) Delete(name string) error {
 		return errors.New("banco não encontrado")
 	}
 	_ = m.DisableForward(name) // its units require the database unit
+	m.RemoveHostForward(context.Background(), name)
 	_, _ = systemd.Ctl("disable", "--now", systemd.DBUnitName(name))
 	if err := os.Remove(m.unitFile(name)); err != nil && !os.IsNotExist(err) {
 		return err

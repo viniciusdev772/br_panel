@@ -121,6 +121,9 @@ type Deployer struct {
 	// Docker yields the Engine API client for the socket in the settings. New sets it; tests assign
 	// a client that points at dockertest. Nothing in the systemd runtime calls it.
 	Docker func() *docker.Client
+	// DBs prepares the host networks that let containers reach systemd databases
+	// (dockerDBContext); set by server.New, nil in tests that never start a container.
+	DBs *dbengine.Manager
 
 	appMu  sync.Mutex // guards appSem
 	appSem map[string]chan struct{}

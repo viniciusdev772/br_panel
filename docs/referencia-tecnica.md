@@ -352,6 +352,32 @@ atalhos, servidor de registro, sub-rede privada e as listas de origem/estratégi
 `ArchiveNumeric`/`ExtractNumeric`/`ChownTreeIDs`, que mantêm o uid/gid numérico dos arquivos de um volume (apps
 Docker pertencem ao usuário da imagem, não a um usuário do servidor).
 
+### Contêineres alcançando bancos do servidor (`${{db.VAR}}`)
+
+Dentro de um contêiner `127.0.0.1` é o próprio contêiner. Por isso `${{banco.VAR}}` é resolvido para o runtime de
+quem lê (`dbengine.ResolveFor`; `Resolve` continua valendo para processos do servidor). Hoje só existem bancos
+systemd; a linha "contêiner → contêiner" vale quando os bancos em Docker chegarem.
+
+| App | Banco | `HOST` | `PORT` | Como funciona |
+|---|---|---|---|---|
+| systemd | systemd | `127.0.0.1` | porta do banco | como sempre |
+| systemd | Docker | `127.0.0.1` | porta do banco | o contêiner publica em `127.0.0.1:<porta>` |
+| Docker | Docker | nome do banco | porta padrão do motor (5432…) | o app entra na rede `brpanel-db-<banco>` |
+| Docker | systemd | gateway de `brpanel-hostdb-<banco>` | porta do banco | repasse na rede de host, abaixo |
+
+Para um banco **systemd** citado por um app em contêiner, o painel cria uma rede Docker própria
+`brpanel-hostdb-<banco>` (uma sub-rede `/29` tirada de um bloco privado `/20`, escolhido uma vez entre
+`10.250.0.0/20`, `10.251.0.0/20`… o primeiro que não encontra rota, interface nem rede Docker, e gravado em
+`docker_host_subnet`) e um repasse `brpanelfwdh-<banco>.socket`/`.service` que escuta no **gateway** dessa rede
+(`FreeBind=true`, `After=docker.service`) e encaminha para o banco em `127.0.0.1` via `systemd-socket-proxyd`
+(o mesmo mecanismo do repasse de porta padrão). O serviço do repasse só fala com a `/29` e com loopback
+(`IPAddressDeny=any`, `IPAddressAllow=<sub-rede> 127.0.0.0/8`). O app entra **só** nas redes dos bancos que cita.
+Se o `ufw` estiver ativo, o painel acrescenta `ufw allow from <sub-rede> to <gateway> port <porta> proto tcp
+comment brpanel` (melhor esforço; falha vira linha no histórico). Recriar a rede (limpeza do Docker) devolve o
+mesmo endereço, lido da unit do repasse. Excluir o banco remove repasse, regra do ufw e rede. As units são
+`brpanelfwdh-*`, distintas das `brpanelfwd-*` do repasse de porta padrão em loopback; para um banco em Docker esse
+repasse não depende de `brpaneldb-<banco>.service`.
+
 ### Tela Docker, instalador e daemon.json
 
 A tela `/docker` (`internal/server/docker.go`, `web/templates/docker.html`) tem três abas: Visão geral, Registros e

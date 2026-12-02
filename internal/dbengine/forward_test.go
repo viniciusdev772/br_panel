@@ -176,3 +176,45 @@ func TestForwardStateNotPossibleOnStandardPort(t *testing.T) {
 		t.Error("banco em outra porta deveria permitir repasse")
 	}
 }
+
+func TestRenderForwardSpecHostNetwork(t *testing.T) {
+	sock, svc := renderForwardSpec(fwdSpec{DB: "pg", ListenHost: "10.250.0.1", Listen: 5433, Target: 5433, Proxyd: "/p", Allow: "10.250.0.0/29"})
+	for _, want := range []string{"ListenStream=10.250.0.1:5433\n", "FreeBind=true", "After=docker.service"} {
+		if !strings.Contains(sock, want) {
+			t.Errorf("socket sem %q:\n%s", want, sock)
+		}
+	}
+	for _, bad := range []string{"127.0.0.1:5433", "[::1]", "0.0.0.0"} {
+		if strings.Contains(sock, bad) {
+			t.Errorf("socket não pode conter %q:\n%s", bad, sock)
+		}
+	}
+	for _, want := range []string{"IPAddressDeny=any\nIPAddressAllow=10.250.0.0/29 127.0.0.0/8\n", "Requires=brpaneldb-pg.service", "After=docker.service\n", "After=brpaneldb-pg.service"} {
+		if !strings.Contains(svc, want) {
+			t.Errorf("service sem %q:\n%s", want, svc)
+		}
+	}
+}
+
+func TestRenderForwardDockerDBHasNoUnitDependency(t *testing.T) {
+	_, svc := renderForwardSpec(fwdSpec{DB: "pg", ListenHost: PrivateHost, Listen: 5432, Target: 5433, Proxyd: "/p", DockerDB: true})
+	if strings.Contains(svc, "brpaneldb-pg") || strings.Contains(svc, "Requires=") {
+		t.Errorf("banco em contêiner não tem brpaneldb-pg.service:\n%s", svc)
+	}
+	if strings.Contains(svc, "IPAddress") {
+		t.Errorf("o repasse de loopback não usa filtro de IP:\n%s", svc)
+	}
+}
+
+func TestEnableForwardOfDockerDBDropsRequires(t *testing.T) {
+	fakeSystemctl(t, "")
+	m, d := newForwardFixture(t)
+	d.Runtime = store.RuntimeDocker
+	if err := m.enableForward(d, freePort(t), "/p"); err != nil {
+		t.Fatal(err)
+	}
+	svc, _ := os.ReadFile(m.fwdFile("mysql", ".service"))
+	if strings.Contains(string(svc), "Requires=") {
+		t.Errorf("service:\n%s", svc)
+	}
+}

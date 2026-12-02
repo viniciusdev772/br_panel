@@ -34,8 +34,10 @@
 | Instalação do Docker trocar pacotes ou confiar numa chave falsa | Nunca roda `apt-get remove`; confere a impressão digital da chave do repositório da Docker e aborta se diferir; pacotes em conflito interrompem a instalação | `docker/install.go` |
 | `daemon.json` quebrar o Docker | Só acrescenta chaves ausentes, valida com `dockerd --validate` antes de gravar e guarda uma cópia; JSON ilegível nunca é reescrito | `docker/daemonjson.go` |
 | Contêiner alcançar os metadados da nuvem (169.254.169.254) | Regra `DOCKER-USER` instalada por uma unit oneshot (`docker_block_metadata`, melhor esforço; falha vira aviso) | `docker/install.go` |
+| Contêiner alcançar o banco de outro app | Cada banco do servidor visto por contêineres tem a própria rede `brpanel-hostdb-<banco>` (`/29`) e o app entra só nas redes dos bancos que cita; o repasse escuta no gateway dessa rede e o serviço tem `IPAddressDeny=any` + `IPAddressAllow=<sub-rede> 127.0.0.0/8` | `dbengine/hostfwd.go` |
 
 ## Limitações conhecidas
+- Contêineres em qualquer rede bridge ainda alcançam serviços do host ouvindo em `0.0.0.0` e o próprio painel quando `-addr` não é loopback: use `-addr 127.0.0.1:…` atrás do Nginx (ou descarte no INPUT o tráfego das bridges para a porta do painel). Um app em contêiner que cita um banco do servidor cria uma dependência de firewall (regra do `ufw` acima).
 - Todos os bancos rodam com o mesmo usuário de sistema (`brdb`): isolamento por porta/credencial, não por usuário do SO.
 - Senhas dos bancos ficam em texto no SQLite (necessárias para as referências `${{db.VAR}}`).
 - Segredos (chave `.pem`, segredo do webhook, chave da Cloudflare e da IA) ficam **em texto** no SQLite; proteja o disco e os backups. Só os segredos novos do Docker (registros, notificações, S3, retratos de versão) são selados com `secretbox`, e a chave fica na mesma pasta de dados: o selo protege uma cópia do banco, não um servidor comprometido.

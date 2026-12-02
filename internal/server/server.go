@@ -93,6 +93,9 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 	s.node = nodeenv.New(filepath.Join(cfg.DataDir, "nvm"), func() string { return s.settings().AppUser }, func() string { return s.settings().NodeVersion })
 	s.dep.Node = s.node
 	s.dbm = dbengine.New(st, cfg.DataDir, s.settings)
+	s.dbm.Docker = s.dep.Docker
+	s.dbm.SaveHostSubnet = s.saveHostSubnet
+	s.dep.DBs = s.dbm
 	s.initDockerOps()
 	s.dummyHash, _ = settings.HashPassword(auth.RandomToken(16))
 	if err := s.applySettings(set); err != nil {
@@ -153,6 +156,14 @@ func (s *Server) settings() settings.Settings {
 	s.setMu.RLock()
 	defer s.setMu.RUnlock()
 	return s.set
+}
+
+// saveHostSubnet persists the supernet of the host-database networks through the settings
+// snapshot (so the next edit of /settings does not erase it).
+func (s *Server) saveHostSubnet(cidr string) error {
+	set := s.settings()
+	set.DockerHostSubnet = cidr
+	return s.applySettings(set)
 }
 
 func (s *Server) githubApp() *githubapp.Client {

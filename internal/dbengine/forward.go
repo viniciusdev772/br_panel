@@ -56,14 +56,58 @@ func (m *Manager) ForwardState(d store.Database) ForwardInfo {
 // renderForward returns the .socket and .service texts. ipv6 adds [::1], which fails to bind on
 // hosts without IPv6 loopback.
 func renderForward(db string, listen, target int, proxyd string, ipv6 bool) (socket, service string) {
-	socket = fmt.Sprintf("# Gerado pelo BR Panel — não edite.\n[Unit]\nDescription=BR Panel: 127.0.0.1:%d -> banco %s (porta %d)\n\n[Socket]\nListenStream=127.0.0.1:%d\n", listen, db, target, listen)
-	if ipv6 {
-		socket += fmt.Sprintf("ListenStream=[::1]:%d\n", listen)
+	return renderForwardSpec(fwdSpec{DB: db, ListenHost: PrivateHost, Listen: listen, Target: target, Proxyd: proxyd, IPv6: ipv6})
+}
+
+// fwdSpec describes one forwarder. Two kinds exist: the loopback one above (ListenHost
+// 127.0.0.1) and the host-network one of hostfwd.go (ListenHost is the gateway of the bridge a
+// container reaches the host through, Allow is that bridge's subnet).
+type fwdSpec struct {
+	DB         string
+	ListenHost string
+	Listen     int
+	Target     int
+	Proxyd     string
+	IPv6       bool   // adds [::1]; only for the loopback forwarder
+	DockerDB   bool   // the database is a container: there is no brpaneldb-<db>.service to depend on
+	Allow      string // subnet; when set the service may only talk to it and to loopback
+}
+
+// renderForwardSpec returns the .socket and .service texts of f.
+func renderForwardSpec(f fwdSpec) (socket, service string) {
+	bridge := f.Allow != ""
+	socket = fmt.Sprintf("# Gerado pelo BR Panel — não edite.\n[Unit]\nDescription=BR Panel: %s:%d -> banco %s (porta %d)\n", f.ListenHost, f.Listen, f.DB, f.Target)
+	if bridge {
+		// The bridge only exists once Docker is up; FreeBind lets the socket bind before it does.
+		socket += "After=docker.service\n"
+	}
+	socket += fmt.Sprintf("\n[Socket]\nListenStream=%s:%d\n", f.ListenHost, f.Listen)
+	if bridge {
+		socket += "FreeBind=true\n"
+	}
+	if f.IPv6 {
+		socket += fmt.Sprintf("ListenStream=[::1]:%d\n", f.Listen)
 	}
 	socket += "\n[Install]\nWantedBy=sockets.target\n"
-	service = fmt.Sprintf("# Gerado pelo BR Panel — não edite.\n[Unit]\nDescription=BR Panel: repasse %d -> 127.0.0.1:%d (banco %s)\nRequires=%s\nAfter=%s\n\n"+
-		"[Service]\nExecStart=%s 127.0.0.1:%d\nPrivateTmp=yes\nDynamicUser=yes\nNoNewPrivileges=yes\n",
-		listen, target, db, systemd.DBUnitName(db), systemd.DBUnitName(db), proxyd, target)
+
+	service = fmt.Sprintf("# Gerado pelo BR Panel — não edite.\n[Unit]\nDescription=BR Panel: repasse %d -> 127.0.0.1:%d (banco %s)\n", f.Listen, f.Target, f.DB)
+	var after []string
+	if bridge {
+		after = append(after, "docker.service")
+	}
+	if !f.DockerDB {
+		// Starts the database on first use. A container database is supervised by Docker instead.
+		service += fmt.Sprintf("Requires=%s\n", systemd.DBUnitName(f.DB))
+		after = append(after, systemd.DBUnitName(f.DB))
+	}
+	for _, a := range after {
+		service += fmt.Sprintf("After=%s\n", a)
+	}
+	service += fmt.Sprintf("\n[Service]\nExecStart=%s 127.0.0.1:%d\nPrivateTmp=yes\nDynamicUser=yes\nNoNewPrivileges=yes\n", f.Proxyd, f.Target)
+	if bridge {
+		// The proxy sees only that bridge (peers) and loopback (the database); nothing else.
+		service += fmt.Sprintf("IPAddressDeny=any\nIPAddressAllow=%s 127.0.0.0/8\n", f.Allow)
+	}
 	return socket, service
 }
 
@@ -116,7 +160,8 @@ func (m *Manager) enableForward(d store.Database, listen int, proxyd string) err
 			return fmt.Errorf("a porta %d em 127.0.0.1 já está ocupada (outro serviço ou outro repasse)", listen)
 		}
 	}
-	socket, service := renderForward(d.Name, listen, d.Port, proxyd, canListen("tcp6", net.JoinHostPort("::1", "0")))
+	socket, service := renderForwardSpec(fwdSpec{DB: d.Name, ListenHost: PrivateHost, Listen: listen, Target: d.Port, Proxyd: proxyd,
+		IPv6: canListen("tcp6", net.JoinHostPort("::1", "0")), DockerDB: d.Runtime == store.RuntimeDocker})
 	for ext, body := range map[string]string{".socket": socket, ".service": service} {
 		if err := os.WriteFile(m.fwdFile(d.Name, ext), []byte(body), 0o644); err != nil {
 			return err
