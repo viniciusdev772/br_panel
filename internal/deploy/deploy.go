@@ -21,6 +21,7 @@ import (
 	"github.com/viniciusdev772/br_panel/internal/buildcache"
 	"github.com/viniciusdev772/br_panel/internal/cloudflare"
 	"github.com/viniciusdev772/br_panel/internal/dbengine"
+	"github.com/viniciusdev772/br_panel/internal/docker"
 	"github.com/viniciusdev772/br_panel/internal/execx"
 	"github.com/viniciusdev772/br_panel/internal/githubapp"
 	"github.com/viniciusdev772/br_panel/internal/nginx"
@@ -117,6 +118,21 @@ type Deployer struct {
 	GitHub   func() *githubapp.Client
 	Node     *nodeenv.Installer // installs Node.js (nvm) when a project needs it; may be nil
 	Cache    *buildcache.Cache  // package cache shared by every build; nil leaves the tools on their own caches
+	// Docker yields the Engine API client for the socket in the settings. New sets it; tests assign
+	// a client that points at dockertest. Nothing in the systemd runtime calls it.
+	Docker func() *docker.Client
+	// DBs prepares the host networks that let containers reach systemd databases
+	// (dockerDBContext); set by server.New, nil in tests that never start a container.
+	DBs *dbengine.Manager
+	// Upload copies a local backup to the S3 destination called target, under key
+	// ("apps/<app>/<file>"), and applies the destination's retention to that folder. Download is
+	// the way back. server.New sets both; nil means no destination support (deploy never imports
+	// the s3 package).
+	Upload   func(ctx context.Context, target, path, key string) error
+	Download func(ctx context.Context, target, key, dst string) error
+
+	appMu  sync.Mutex // guards appSem
+	appSem map[string]chan struct{}
 
 	pendMu  sync.Mutex
 	pending map[string]bool
@@ -132,6 +148,11 @@ type Deployer struct {
 	volMu   sync.Mutex // guards the volume backup/restore running on each app
 	volBusy map[string]string
 
+	dk      dockerRuntime // container backend state: cached list, test timings
+	jobOnce sync.Once     // scheduled tasks (jobs.go)
+	jobSt   *jobState
+	dkw     dockerWatchState // container watcher and janitor state (dockerwatch.go, dockerjanitor.go)
+
 	probe      portProbe // what the post-deploy port check looks at (portcheck.go)
 	watchTimes portWatch
 }
@@ -139,6 +160,8 @@ type Deployer struct {
 // New returns a Deployer rooted at dataDir.
 func New(st *store.Store, dataDir string, set func() settings.Settings, gh func() *githubapp.Client) *Deployer {
 	return &Deployer{Store: st, Paths: Paths{Data: dataDir}, DataDir: dataDir, Settings: set, GitHub: gh, Cache: buildcache.New(dataDir),
+		Docker:  docker.Factory(func() string { return set().DockerSocketPath() }, docker.WithDataDir(dataDir)),
+		appSem:  map[string]chan struct{}{},
 		pending: map[string]bool{}, runs: map[string]*run{}, volBusy: map[string]string{}, repoSem: map[string]chan struct{}{},
 		probe: liveProbe{}, watchTimes: defaultWatch}
 }
@@ -290,12 +313,21 @@ func (d *Deployer) cancelRun(name string) bool {
 }
 
 // Start launches a deploy in the background; false if one is already running.
-func (d *Deployer) Start(name, reason string) bool { return d.start(name, reason, false) }
+func (d *Deployer) Start(name, reason string) bool { return d.start(name, reason, startOpts{}) }
 
 // StartClean is Start, but first throws away the downloaded code, the installed dependencies and the
 // app's private caches, so everything is rebuilt from scratch. The shared package cache stays
 // (Cache.Clear empties it); a push received meanwhile triggers a normal deploy.
-func (d *Deployer) StartClean(name, reason string) bool { return d.start(name, reason, true) }
+func (d *Deployer) StartClean(name, reason string) bool {
+	return d.start(name, reason, startOpts{clean: true})
+}
+
+// startOpts are the variations of a deploy run.
+type startOpts struct {
+	clean      bool // throw away the checkout and private caches first
+	rollbackTo int  // release number to activate again instead of building (docker apps; 0 = a normal deploy)
+	reason     string
+}
 
 // Busy reports whether any deploy is running: the shared cache must not be pruned meanwhile.
 func (d *Deployer) Busy() bool {
@@ -304,11 +336,12 @@ func (d *Deployer) Busy() bool {
 	return len(d.runs) > 0
 }
 
-func (d *Deployer) start(name, reason string, clean bool) bool {
+func (d *Deployer) start(name, reason string, opts startOpts) bool {
 	a, ok := d.Store.BeginDeploy(name)
 	if !ok {
 		return false
 	}
+	opts.reason = reason
 	timeout := deployTimeout
 	if _, isTemplate := templates.ForRepo(a.Repo); isTemplate {
 		timeout = templateDeployTimeout // n8n alone is more than 2 GB of npm packages
@@ -349,19 +382,19 @@ func (d *Deployer) start(name, reason string, clean bool) bool {
 		a = fresh
 		ctx, stop := context.WithTimeout(ctx, timeout)
 		defer stop()
-		if err := d.deploy(ctx, a, lf, clean); err != nil {
+		if err := d.deploy(ctx, a, lf, opts); err != nil {
 			if errors.Is(ctx.Err(), context.Canceled) { // the app is being deleted: nothing left to record
 				fmt.Fprintln(lf, "\n== CANCELADO: a aplicação foi excluída ==")
 				return
 			}
 			fmt.Fprintf(lf, "\n== FALHOU: %v ==\n", err)
 			d.Store.FinishDeploy(name, false)
-			d.Store.AddEvent("deploy", name, "Deploy falhou")
+			d.Store.AddEventT(store.TopicDeployFail, "error", "deploy", name, "Deploy falhou")
 			return
 		}
 		fmt.Fprintf(lf, "\n== deploy concluído ==\n")
 		d.Store.FinishDeploy(name, true)
-		d.Store.AddEvent("deploy", name, "Deploy concluído")
+		d.Store.AddEventT(store.TopicDeployOK, "info", "deploy", name, "Deploy concluído")
 	}()
 	return true
 }
@@ -398,10 +431,14 @@ func (d *Deployer) waitSiblings(ctx context.Context, a store.App, log io.Writer)
 	return func() { <-sem }, true
 }
 
-func (d *Deployer) deploy(ctx context.Context, a store.App, log io.Writer, clean bool) error {
+func (d *Deployer) deploy(ctx context.Context, a store.App, log io.Writer, opts startOpts) error {
 	a.Replicas = max(a.Replicas, 1)
+	if opts.rollbackTo > 0 { // never touches the network, the checkout or the build
+		return d.rollback(ctx, a, opts.rollbackTo, log)
+	}
 	useCache := false
-	if d.Cache != nil {
+	// Containers get their caches from BuildKit mounts in the image build, not from the host.
+	if d.Cache != nil && !a.IsDocker() {
 		if err := d.Cache.Ensure(d.Settings().AppUser); err != nil {
 			fmt.Fprintf(log, "AVISO: não consegui preparar o cache compartilhado (%v); as ferramentas usarão o cache do próprio app\n", err)
 		} else {
@@ -423,11 +460,13 @@ func (d *Deployer) deploy(ctx context.Context, a store.App, log io.Writer, clean
 		}
 	}
 
-	if clean {
+	if opts.clean {
 		d.cleanApp(a.Name, log)
 	}
 	tpl, fromTemplate := templates.ForRepo(a.Repo)
+	needRepo := !a.IsDocker() || a.Docker.NeedsRepo()
 	switch {
+	case !needRepo: // an image (or an inline file): nothing to clone
 	case strings.HasPrefix(a.Repo, templates.RefPrefix) && !fromTemplate:
 		return fmt.Errorf("o template %q não existe mais nesta versão do painel", strings.TrimPrefix(a.Repo, templates.RefPrefix))
 	case fromTemplate && tpl.FilesBased():
@@ -439,8 +478,10 @@ func (d *Deployer) deploy(ctx context.Context, a store.App, log io.Writer, clean
 			return err
 		}
 	}
-	if err := d.checkProjectDir(a); err != nil {
-		return err
+	if needRepo {
+		if err := d.checkProjectDir(a); err != nil {
+			return err
+		}
 	}
 	if fromTemplate {
 		if err := d.ensureRequires(ctx, tpl.Requires, log); err != nil {
@@ -456,66 +497,68 @@ func (d *Deployer) deploy(ctx context.Context, a store.App, log io.Writer, clean
 	if a, err2 = d.autoConfigure(ctx, a, src, log); err2 != nil {
 		return err2
 	}
-	d.checkRepo(a, src, log)
+	if needRepo {
+		d.checkRepo(a, src, log)
+	}
 	if env, err = d.buildEnv(a, useCache); err != nil {
 		return err
 	}
 
-	build := a.BuildCmd
-	plan := planDeps(build, proj, src, depsExtra(d.Settings().NodeVersion, env), d.savedDeps(a.Name))
-	switch {
-	case plan.skip:
-		fmt.Fprintf(log, "dependências iguais às do último deploy: pulando \"%s\"\n", plan.step.cmd)
-		build = plan.rest
-	case plan.step != nil:
-		_ = os.Remove(d.depsFile(a.Name)) // a build that fails halfway must not be trusted next time
-	}
-	if build != "" {
-		if err := d.run(ctx, log, proj, env, "/bin/sh", "-c", build); err != nil {
-			return err
+	rc := &runCtx{app: a, env: env, src: src, proj: proj, useCache: useCache, log: log, clean: opts.clean}
+	rc.mounts = func() (mountSetup, error) { return d.prepareMounts(ctx, rc.app) }
+	rc.publish = func(ctx context.Context) error { return d.publishApp(ctx, rc.app, log) }
+
+	be := d.backendFor(a)
+	if a.IsDocker() {
+		commit, msg := "", ""
+		if needRepo {
+			commit, _ = d.capture(ctx, src, env, "git", "rev-parse", "HEAD")
+			msg, _ = d.capture(ctx, src, env, "git", "log", "-1", "--format=%s")
+		}
+		if rc.release, err = d.Store.BeginRelease(a.Name, opts.reason, commit, msg, snapshotOf(a)); err != nil {
+			return fmt.Errorf("registrar a versão: %w", err)
 		}
 	}
-	if plan.step != nil && !plan.skip && plan.hash != "" {
-		_ = os.WriteFile(d.depsFile(a.Name), []byte(plan.hash+"\n"), 0o600)
-	}
-
-	// Service definition: one unit and one environment file per instance.
-	if msg := d.PortConflict(a); msg != "" {
-		return errors.New(msg)
-	}
-	mounts, err := d.prepareMounts(ctx, a)
+	art, err := be.build(ctx, rc)
 	if err != nil {
-		return err
+		return d.failRelease(rc, art, err)
 	}
-	for k := 0; k < a.Replicas; k++ {
-		if err := d.writeInstance(a, k, mounts); err != nil {
-			return err
-		}
+	unlock, err := d.lockApp(ctx, a.Name)
+	if err != nil {
+		return d.failRelease(rc, art, err)
 	}
-	d.removeSurplusInstances(ctx, log, a)
-	units := systemd.ReplicaUnits(a.Name, a.Replicas)
-	for _, args := range [][]string{{"daemon-reload"}, append([]string{"enable"}, units...)} {
-		if err := execx.Run(ctx, log, "systemctl", args...); err != nil {
-			return fmt.Errorf("systemctl %s: %w", args[0], err)
-		}
-	}
-	if err := d.restartInstances(ctx, a, log); err != nil {
-		return err
-	}
+	defer unlock()
+	return d.failRelease(rc, art, be.activate(ctx, rc, art))
+}
 
-	var err3 error
+// failRelease records a failed docker deploy on its release row (a release that was activated
+// stays active) and passes the error through. It does nothing for systemd apps or on success.
+func (d *Deployer) failRelease(rc *runCtx, art artifact, err error) error {
+	if err == nil || !rc.app.IsDocker() || rc.release.ID == 0 {
+		return err
+	}
+	if cur, ok := d.Store.GetRelease(rc.app.Name, rc.release.Seq); ok && cur.Status != store.ReleaseActive {
+		_ = d.Store.FinishRelease(rc.release.ID, store.ReleaseFailed, art.Image, art.ImageID, err.Error())
+	}
+	return err
+}
+
+// publishApp is the nginx step of a deploy: the vhost (or its removal, without a domain) and then
+// the port checks.
+func (d *Deployer) publishApp(ctx context.Context, a store.App, log io.Writer) error {
+	var err error
 	if a.Domain == "" {
 		if a.Replicas > 1 || a.RateLimit > 0 {
 			fmt.Fprintln(log, "AVISO: sem domínio não há Nginx na frente: o balanceamento entre instâncias, o limite de requisições e a compressão só valem com um domínio.")
 		}
-		err3 = d.nginx().Remove(ctx, log, a.Name)
+		err = d.nginx().Remove(ctx, log, a.Name)
 	} else {
-		err3 = d.publishSite(ctx, log, a)
+		err = d.publishSite(ctx, log, a)
 	}
-	if err3 == nil {
+	if err == nil {
 		d.verifyPorts(ctx, a, log) // after the site is published: it only adds warnings, never fails the deploy
 	}
-	return err3
+	return err
 }
 
 // fetchGit clones the repository, or updates the checkout when it already points at it.
@@ -627,9 +670,9 @@ func (d *Deployer) writeInstance(a store.App, k int, m mountSetup) error {
 
 // siteFor is the nginx vhost of an app with its current instances.
 func siteFor(a store.App) nginx.Site {
-	site := nginx.Site{Key: a.Name, Domain: a.Domain, Upstream: fmt.Sprintf("127.0.0.1:%d", a.Port), RateLimit: a.RateLimit, Gzip: true}
+	site := nginx.Site{Key: a.Name, Domain: a.Domain, Upstream: fmt.Sprintf("127.0.0.1:%d", a.InstancePort(0)), RateLimit: a.RateLimit, Gzip: true}
 	for k := 0; k < max(a.Replicas, 1); k++ {
-		site.Upstreams = append(site.Upstreams, fmt.Sprintf("127.0.0.1:%d", a.Port+k))
+		site.Upstreams = append(site.Upstreams, fmt.Sprintf("127.0.0.1:%d", a.InstancePort(k)))
 	}
 	applyWeb(&site, a.Web)
 	return site
@@ -638,71 +681,6 @@ func siteFor(a store.App) nginx.Site {
 // drainDelay is how long a removed instance keeps running after nginx stopped sending it new
 // requests, so the requests already in flight can finish.
 const drainDelay = 5 * time.Second
-
-// Scale changes the number of running instances of an already deployed app to n, without a deploy.
-// New instances are started and must accept connections before nginx learns about them; removed
-// ones leave nginx first and are stopped after drainDelay. On success the new count and the time
-// are saved (the time starts the autoscaler's cooldown).
-func (d *Deployer) Scale(ctx context.Context, a store.App, n int, log io.Writer) error {
-	old, n := max(a.Replicas, 1), max(n, 1)
-	if n == old {
-		return nil
-	}
-	if _, err := os.Stat(d.unitFile(a.Name, 0)); err != nil {
-		return errors.New("a aplicação ainda não foi publicada")
-	}
-	grown := a
-	grown.Replicas = n
-	if msg := d.PortConflict(grown); msg != "" {
-		return errors.New(msg)
-	}
-	if n > old && d.IgnoresPort(a.Name) {
-		// More instances of such an app can only crash on the port the first one holds.
-		return errors.New("o app não escuta na porta PORT que o painel dá a cada instância (veja o aviso do último deploy); " +
-			"corrija o código para ler PORT e publique de novo antes de ter mais de uma instância")
-	}
-	if n > old {
-		mounts, err := d.prepareMounts(ctx, grown)
-		if err != nil {
-			return err
-		}
-		var fresh []string
-		for k := old; k < n; k++ {
-			if err := d.writeInstance(grown, k, mounts); err != nil {
-				return err
-			}
-			fresh = append(fresh, systemd.ReplicaUnitName(a.Name, k))
-		}
-		for _, args := range [][]string{{"daemon-reload"}, append([]string{"enable", "--now"}, fresh...)} {
-			if err := execx.Run(ctx, log, "systemctl", args...); err != nil {
-				d.removeSurplusInstances(ctx, log, a) // put things back as they were
-				return fmt.Errorf("systemctl %s: %w", args[0], err)
-			}
-		}
-		for k := old; k < n; k++ {
-			if !waitListening(ctx, a.Port+k, instanceReadyTimeout) {
-				d.removeSurplusInstances(ctx, log, a)
-				return fmt.Errorf("a instância %d não respondeu na porta %d em %s", k, a.Port+k, instanceReadyTimeout)
-			}
-		}
-	}
-	if a.Domain != "" {
-		if err := d.nginx().Reload(ctx, log, siteFor(grown)); err != nil {
-			if n > old {
-				d.removeSurplusInstances(ctx, log, a)
-			}
-			return err
-		}
-	}
-	if n < old {
-		select {
-		case <-ctx.Done():
-		case <-time.After(drainDelay):
-		}
-		d.removeSurplusInstances(ctx, log, grown)
-	}
-	return d.Store.SetScaled(a.Name, n, time.Now())
-}
 
 // instanceReadyTimeout is how long a rolling restart waits for an instance to accept connections.
 const instanceReadyTimeout = 30 * time.Second
@@ -717,18 +695,11 @@ func (d *Deployer) restartInstances(ctx context.Context, a store.App, log io.Wri
 		if err := execx.Run(ctx, log, "systemctl", "restart", u); err != nil {
 			return fmt.Errorf("systemctl restart: %w", err)
 		}
-		if len(units) > 1 && !waitListening(ctx, a.Port+k, instanceReadyTimeout) {
-			fmt.Fprintf(log, "AVISO: a instância %d não respondeu na porta %d em %s; seguindo para a próxima.\n", k, a.Port+k, instanceReadyTimeout)
+		if len(units) > 1 && !waitListening(ctx, a.InstancePort(k), instanceReadyTimeout) {
+			fmt.Fprintf(log, "AVISO: a instância %d não respondeu na porta %d em %s; seguindo para a próxima.\n", k, a.InstancePort(k), instanceReadyTimeout)
 		}
 	}
 	return nil
-}
-
-// Restart restarts every instance of an app the same way a deploy does (one at a time).
-func (d *Deployer) Restart(a store.App) error {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(a.Replicas)*(instanceReadyTimeout+10*time.Second))
-	defer cancel()
-	return d.restartInstances(ctx, a, io.Discard)
 }
 
 // waitListening polls 127.0.0.1:port until it accepts a connection.
@@ -825,23 +796,22 @@ func (d *Deployer) Remove(name string) error {
 	// build processes) and only then take the files away from under it.
 	d.takePending(name)
 	d.cancelRun(name)
-	paths := []string{d.Paths.LogFile(name), d.Paths.VolumeLogFile(name)}
-	disable := []string{"disable", "--now"}
-	for k := 0; k < validate.MaxReplicas; k++ { // every instance that may exist, whatever the saved count says
-		if _, err := os.Stat(d.unitFile(name, k)); err == nil {
-			disable = append(disable, systemd.ReplicaUnitName(name, k))
-		}
-		paths = append(paths, d.unitFile(name, k), d.Paths.EnvFileN(name, k))
+	a, _ := d.Store.Get(name)
+	a.Name = name
+	unlock, err := d.lockApp(context.Background(), name)
+	if err != nil {
+		return err
 	}
-	if len(disable) > 2 { // one systemctl for all of them, and none for units that were never written
-		_, _ = systemd.Ctl(disable...)
+	err = d.backendFor(a).remove(context.Background(), a, io.Discard)
+	unlock()
+	if err != nil {
+		return err
 	}
-	for _, p := range paths {
+	for _, p := range []string{d.Paths.LogFile(name), d.Paths.VolumeLogFile(name)} {
 		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
 			return err
 		}
 	}
-	_, _ = systemd.Ctl("daemon-reload")
 	_ = d.nginx().Remove(context.Background(), io.Discard, name)
 	d.discard(name, d.Paths.AppDir(name), d.Paths.VolumesDir(name), d.Paths.FilesDir(name), d.Paths.VolumeBackupDir(name))
 	return d.Store.Delete(name)

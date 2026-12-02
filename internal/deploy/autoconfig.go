@@ -56,8 +56,10 @@ func (d *Deployer) PickPort(except string) int { return d.PickPortRange(except, 
 func (d *Deployer) PickPortRange(except string, n int) int {
 	used := d.Store.UsedPorts()
 	if self, ok := d.Store.Get(except); ok { // its own ports are free to reuse
-		for k := 0; k < self.Slots(); k++ {
-			delete(used, self.Port+k)
+		for _, r := range self.ReservedRanges() {
+			for p := r[0]; p <= r[1]; p++ {
+				delete(used, p)
+			}
 		}
 	}
 	n = max(n, 1)
@@ -79,9 +81,10 @@ func (d *Deployer) PickPortRange(except string, n int) int {
 	return 0
 }
 
-// PortConflict explains why the instance ports of a (Port .. Port+Replicas-1) cannot be used, or
-// returns "" when they are free of other apps and databases. Ports already listening are not
-// checked: they may be this app's own running instances.
+// PortConflict explains why the ports an app reserves (Port .. Port+Slots-1, and its live block
+// when that lies outside) cannot be used, or returns "" when they are free of other apps and
+// databases. Ports already listening are not checked: they may be this app's own running
+// instances.
 func (d *Deployer) PortConflict(a store.App) string {
 	if a.Port == 0 {
 		return ""
@@ -91,21 +94,34 @@ func (d *Deployer) PortConflict(a store.App) string {
 		return fmt.Sprintf("as %d instâncias não cabem a partir da porta %d (o limite é 65535)", a.Slots(), a.Port)
 	}
 	for _, o := range d.Store.List() {
-		if o.Name != a.Name && o.Port <= last && a.Port <= o.Port+o.Slots()-1 {
-			return fmt.Sprintf("as portas %d a %d colidem com as da aplicação %q (%d a %d)", a.Port, last, o.Name, o.Port, o.Port+o.Slots()-1)
+		if o.Name == a.Name {
+			continue
+		}
+		for _, r := range o.ReservedRanges() {
+			if a.Overlaps(r[0], r[1]) {
+				return fmt.Sprintf("as portas %d a %d colidem com as da aplicação %q (%d a %d)", a.Port, last, o.Name, r[0], r[1])
+			}
 		}
 	}
 	for _, db := range d.Store.ListDatabases() {
-		if db.Port >= a.Port && db.Port <= last {
+		if a.CoversPort(db.Port) {
 			return fmt.Sprintf("a porta %d é do banco %q e cai entre as portas das instâncias (%d a %d)", db.Port, db.Name, a.Port, last)
 		}
 	}
-	return ""
+	return d.publishConflict(a)
 }
 
 // autoConfigure fills in missing commands by inspecting the checkout. An empty start
 // command means "detect"; the result is saved so it shows up (and can be edited) in the UI.
 func (d *Deployer) autoConfigure(ctx context.Context, a store.App, src string, log io.Writer) (store.App, error) {
+	if a.IsDocker() {
+		// A container carries its own tools and command: only the auto source detects anything,
+		// and it needs no program of this server (the image brings them).
+		if a.Docker.Source == "auto" {
+			return d.autoConfigureDocker(a, src, log)
+		}
+		return a, nil
+	}
 	if a.StartCmd != "" {
 		return a, nil
 	}
@@ -219,6 +235,9 @@ type RepoDetection struct {
 	// Snapshot is a text picture of the project folder (file tree and key files) for the AI assisted
 	// detection; empty unless DetectRepoSnapshot asked for it.
 	Snapshot string
+	// Dockerfile and Compose are the files of the project folder that make Docker the natural
+	// runtime ("" when absent): the form suggests runtime=docker with source dockerfile or compose.
+	Dockerfile, Compose string
 }
 
 // DetectRepo makes a shallow, temporary clone of repo@branch and reports what detect finds in
@@ -274,6 +293,7 @@ func (d *Deployer) detectRepo(ctx context.Context, repo, branch, root string, sn
 	if res.Det = detect.DetectApp(src, root); res.Det != nil {
 		res.Missing = detect.MissingRequirements(res.Det, exec.LookPath)
 	}
+	res.Dockerfile, res.Compose = dockerFiles(filepath.Join(src, filepath.FromSlash(root)))
 	if snapshot {
 		res.Snapshot = detect.Snapshot(filepath.Join(src, filepath.FromSlash(root)))
 	}
@@ -282,4 +302,22 @@ func (d *Deployer) detectRepo(ctx context.Context, repo, branch, root string, sn
 func lastLine(s string) string {
 	lines := strings.Split(strings.TrimSpace(s), "\n")
 	return lines[len(lines)-1]
+}
+
+// dockerFiles reports the Dockerfile and the Compose file at the top of dir. Symbolic links do not
+// count: the checkout is not trusted.
+func dockerFiles(dir string) (dockerfile, compose string) {
+	regular := func(name string) bool {
+		fi, err := os.Lstat(filepath.Join(dir, name))
+		return err == nil && fi.Mode().IsRegular()
+	}
+	if regular("Dockerfile") {
+		dockerfile = "Dockerfile"
+	}
+	for _, n := range []string{"compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"} {
+		if regular(n) {
+			return dockerfile, n
+		}
+	}
+	return dockerfile, ""
 }

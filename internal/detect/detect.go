@@ -233,7 +233,9 @@ func detectNode(dir, root string) *Detection {
 
 var goMainRe = regexp.MustCompile(`(?m)^package main\b`)
 
-func detectGo(dir string) *Detection {
+// goTarget is the package `go build` compiles: the root when it is a main package, the only
+// folder of cmd/ otherwise.
+func goTarget(dir string) string {
 	target := "."
 	if !hasRootMain(dir) {
 		if entries, err := os.ReadDir(filepath.Join(dir, "cmd")); err == nil {
@@ -248,6 +250,11 @@ func detectGo(dir string) *Detection {
 			}
 		}
 	}
+	return target
+}
+
+func detectGo(dir string) *Detection {
+	target := goTarget(dir)
 	return &Detection{Kind: "Go", Port: 8080, Requires: []string{"go"},
 		Build: "go build -o app " + target, Start: "./app",
 		Notes: []string{"o programa deve ler a porta da variável PORT"}}

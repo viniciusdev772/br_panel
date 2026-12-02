@@ -1,0 +1,12 @@
+# Gerado pelo BR Panel (origem automática). Não edite: o arquivo é refeito a cada deploy.
+# Para controlar o build, adicione um Dockerfile ao repositório e use a origem "Dockerfile".
+FROM python:3.12-slim
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PATH=/opt/venv/bin:$PATH
+RUN python -m venv /opt/venv && useradd --uid 10001 --create-home --shell /usr/sbin/nologin app && install -d -o app -g app /app
+WORKDIR /app
+COPY requirements.txt ./
+RUN --mount=type=cache,target=/root/.cache/pip pip install -r requirements.txt
+COPY --chown=app:app . /app/
+USER app
+EXPOSE 8000
+CMD ["sh","-c","exec uvicorn main:app --host $HOST --port $PORT"]

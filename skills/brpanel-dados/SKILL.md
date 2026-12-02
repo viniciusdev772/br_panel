@@ -60,8 +60,11 @@ Salvar as variáveis já tira o aviso, sem novo deploy (mas o app só usa o valo
 
 ## Bancos de dados
 
-Cada banco é um serviço próprio (systemd), com porta, usuário e senha gerados pelo painel, ouvindo
-só em `127.0.0.1`. Tipos: `postgres`, `mysql`, `mariadb`, `mongodb`, `redis`.
+Cada banco é um serviço próprio (systemd) ou um contêiner Docker (`--runtime docker`), com porta, usuário e
+senha gerados pelo painel, ouvindo só em `127.0.0.1`. Tipos: `postgres`, `mysql`, `mariadb`, `mongodb`,
+`redis`. Em contêiner (os quatro tipos; `mysql` roda a imagem do MariaDB) o servidor não precisa ter o programa instalado, só o
+Docker rodando; `--version TAG` escolhe a imagem. As referências `${{pg.DATABASE_URL}}` servem para os
+dois jeitos: o painel troca o endereço conforme o app roda no servidor ou em contêiner.
 
 ### Receita: criar um banco e ligar num app
 
@@ -116,6 +119,11 @@ brpanel events --limit 5
 
 - `dbs backup` roda em segundo plano; confirme em `events`. Os backups são listados e restaurados
   no painel web (a CLI não restaura).
+- Cópia dos backups num bucket S3 (AWS, MinIO, B2, R2): `brpanel backup-target use nuvem --db pg`
+  (o destino é criado antes com `backup-target add`, que lê a chave secreta pela entrada padrão;
+  nunca peça a chave na conversa). O backup local continua; se o envio falhar, o aviso aparece em
+  `events` e nas notificações. `backup-target files --db pg` lista o que está no bucket e
+  `backup-target fetch ARQUIVO --db pg` o traz de volta para a lista local, onde o painel web restaura.
 - `dbs start`, `dbs stop` e `dbs restart` ligam, desligam e reiniciam. **Parar um banco derruba
   os apps que dependem dele**; avise a pessoa antes.
 

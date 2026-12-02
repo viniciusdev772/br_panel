@@ -1,0 +1,16 @@
+# Gerado pelo BR Panel (origem automática). Não edite: o arquivo é refeito a cada deploy.
+# Para controlar o build, adicione um Dockerfile ao repositório e use a origem "Dockerfile".
+FROM golang:1.22-alpine AS build
+WORKDIR /src
+COPY go.mod go.sum* ./
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
+COPY . /src/
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 go build -trimpath -o /out/app './cmd/server'
+
+FROM alpine:3.20
+RUN adduser -D -u 10001 app
+WORKDIR /app
+COPY --from=build /out/app /app/app
+USER app
+EXPOSE 8080
+CMD ["sh","-c","exec ./app"]

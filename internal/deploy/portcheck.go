@@ -320,7 +320,7 @@ func (d *Deployer) saveReport(app string, r portReport) {
 
 // verifyPorts watches each instance after a deploy and writes what it finds to the log.
 func (d *Deployer) verifyPorts(ctx context.Context, a store.App, log io.Writer) {
-	if d.probe == nil {
+	if d.probe == nil || a.IsDocker() { // a container's health gate is stricter, and the port mapping makes PORT irrelevant
 		return
 	}
 	defer func() { // an extra, advisory check must never take the panel (a root service) down

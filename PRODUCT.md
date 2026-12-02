@@ -23,7 +23,7 @@ Implantar repositórios Git como serviços do sistema (systemd) numa VPS, com en
 
 Dois pontos que um vizinho (Coolify, CapRover, Dokploy) não copia com verdade, juntos:
 
-- **Leve e sem Docker**: um binário Go único, apps como serviços systemd nativos, configuração só no SQLite (sem variáveis de ambiente), tudo em português.
+- **Leve, systemd por padrão, Docker opcional**: um binário Go único, apps como serviços systemd nativos; quem precisa de imagem, `Dockerfile` ou compose escolhe o runtime Docker por app. Configuração só no SQLite (sem variáveis de ambiente), tudo em português.
 - **Operável por IA e CLI**: assistente agêntico e CLI cujo contrato de saída serve até a modelos fracos, sobre as mesmas rotas e validações da interface web.
 
 ## Operating Context
@@ -36,7 +36,7 @@ O painel roda no próprio servidor do usuário, atrás de Nginx. Primeiro acesso
 - Frontend: Material Web 2.x (Material 3), servido do próprio binário, sem CDN; a CSP proíbe scripts inline e atributos `style=`. Páginas = `layout.html` + um template; assets embutidos no binário.
 - Gráficos são canvas em `web/static/app.js`.
 - Toda mudança de estado é POST com proteção CSRF; a UI e a CLI compartilham os mesmos handlers.
-- Sem Docker, sem variáveis de ambiente; só as flags `-addr` e `-data`.
+- Docker é opcional e por app (o systemd continua o padrão); sem variáveis de ambiente, só as flags `-addr` e `-data`.
 
 ## Brand Commitments
 
@@ -52,7 +52,7 @@ Nome "BR Panel". Voz em português simples, voltada a quem não é especialista 
 
 - Quem não é especialista deve concluir a tarefa sem ler documentação; quem é avançado nunca deve ser impedido de ver ou controlar o detalhe.
 - A tela, a CLI e a IA são três portas para as mesmas ações: nada existe só em uma delas.
-- Leveza é promessa de produto: poucas dependências, sem Docker, nada de peso desnecessário na interface.
+- Leveza é promessa de produto: poucas dependências, o Docker só pesa para quem o usa, nada de peso desnecessário na interface.
 - Linguagem clara em português; erros dizem o que aconteceu e o que fazer.
 - Ações que alteram o servidor são explícitas e reversíveis ou confirmadas.
 

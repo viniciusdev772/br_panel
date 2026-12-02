@@ -1,0 +1,21 @@
+# ADR 0008 — Docker opcional ao lado do systemd
+
+- **Status:** aceita (em implementação por pacotes; o que já existe está em `CHANGELOG.md`). Altera as [ADR 0001](0001-systemd-em-vez-de-docker.md) e [ADR 0006](0006-bancos-de-dados-como-instancias-dedicadas.md): o systemd continua sendo o padrão e o caminho mais leve, mas deixa de ser o único.
+- **Contexto:** muitos programas só são distribuídos como imagem, e há projetos que já trazem `Dockerfile` ou `compose.yaml`. Sem Docker o painel obriga o administrador a reempacotar tudo. Queremos aceitar esses casos sem perder a promessa de um painel leve para quem não usa contêineres, nem enfraquecer a segurança de um processo que roda como root.
+- **Decisão:** cada app (e cada banco) escolhe o seu *runtime* na criação: nativo (systemd, o valor vazio e o padrão) ou `docker`. A escolha não muda depois, porque trocar deixaria units ou contêineres órfãos. As decisões que sustentam o resto:
+
+| Tema | Decisão | Por quê |
+|---|---|---|
+| Runtime | `runtime` vazio = systemd (valor zero), `docker` por app; a origem (`dockerfile`, `auto`, `image`, `compose`) fica na configuração Docker do app. O comportamento específico de cada runtime fica atrás de uma interface pequena em `internal/deploy`. | Apps existentes não mudam; nada de `if docker` espalhado pelo servidor. |
+| Conversa com o Docker | API do Engine pelo socket Unix, só com `net/http` (`internal/docker`); versão da API negociada, mínimo 1.41. A CLI só entra para `docker buildx build` e `docker compose`. | Sem dependência nova, sem segredo em argumento de processo, cancelamento por contexto. |
+| Ciclo de vida | O Docker é o supervisor (`unless-stopped`, `live-restore`); o painel não embrulha contêineres em units. Reconcilia por rótulos ao iniciar. Daemon fora do ar é "desconhecido", nunca "vazio". | Sobrevive a reinício e atualização do painel; um único supervisor. |
+| Portas | Sempre `127.0.0.1:<porta>:<porta do contêiner>`; o Nginx continua na frente. Nada de porta publicada no mundo, salvo opção explícita e avisada. | O UFW não protege porta publicada pelo Docker. |
+| Zero downtime | Blue/green por bloco de portas com tamanho fixo por app; sem domínio, `recreate`. | Só portas alternadas permitem dois processos vivos ao mesmo tempo. |
+| Versões | Tabela `releases`: cada deploy guarda uma imagem imutável `brpanel/<app>:r<n>` e um retrato da configuração; reverter é ativar uma versão antiga, sem rebuild. | Rollback de um clique. |
+| Credenciais | Senhas de registro, canais de notificação, chaves S3 e variáveis dos retratos de versão ficam seladas com AES-256-GCM (`internal/secretbox`, chave `<dados>/secret.key`, modo 0600). | Uma cópia do SQLite não revela esses segredos. Limite honesto: a chave fica ao lado do banco, então não protege contra o servidor comprometido. |
+| Bancos | Banco em contêiner na própria rede `brpanel-db-<nome>` e também publicado em `127.0.0.1`; banco systemd visto por contêineres por uma rede de host por banco com encaminhador. `${{banco.VAR}}` resolve conforme o runtime de quem lê. | Isolamento por banco; apps nativos, backups e a CLI continuam funcionando. |
+| Console | `exec` de um comando por vez, saída em fluxo, limite de tempo e tamanho; sem terminal nem WebSocket. | Cobre migrações e diagnóstico com uma fração da superfície de ataque. |
+| Endurecimento | Contêineres sem privilégios, `cap_drop ALL` com um conjunto mínimo, `no-new-privileges`, limites de memória/CPU/processos, rede por app. Compose passa por uma lista de permissões (o desconhecido é erro). | O painel roda como root e executa código de terceiros. |
+
+- **Consequências:** + roda qualquer imagem, `Dockerfile` ou compose, com versões e reversão; + a escolha é por app, então quem não usa Docker não paga nada. − o painel passa a ter dois caminhos de execução para testar e documentar; − o socket do Docker é equivalente a root e fica restrito ao processo do painel; − apps Docker reservam o dobro de portas (blue/green). Os critérios de segurança estão em [security.md](../security.md).
+- **Alternativas descartadas:** envolver cada contêiner em uma unit systemd (dois supervisores brigando); falar com o daemon pela CLI `docker` em todo lugar (segredos em argv, saída frágil); aceitar o `compose.yaml` com uma lista de bloqueio (cada versão nova do Compose traz uma chave nova).

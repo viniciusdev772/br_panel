@@ -40,6 +40,23 @@ type AppInfo struct {
 	ReadTimeout int          `json:"read_timeout"`
 
 	AutoScale ScaleInfo `json:"autoscale"`
+
+	// Docker apps only (runtime is "" for systemd). Registry passwords, build secrets and inline
+	// compose content are never included.
+	Runtime        string   `json:"runtime,omitempty"` // "" (systemd) or "docker"
+	Source         string   `json:"source,omitempty"`  // image
+	Image          string   `json:"image,omitempty"`
+	ContainerPort  int      `json:"container_port,omitempty"`
+	Dockerfile     string   `json:"dockerfile,omitempty"`      // source=dockerfile: path inside the repository ("" = Dockerfile)
+	BuildSecrets   []string `json:"build_secrets,omitempty"`   // names only, never the values
+	ComposeFile    string   `json:"compose_file,omitempty"`    // source=compose: path inside the repository ("" = the usual names)
+	ComposeInline  bool     `json:"compose_inline,omitempty"`  // the file was pasted in the panel (its text is never included)
+	ComposeService string   `json:"compose_service,omitempty"` // entry service
+	ComposePort    int      `json:"compose_port,omitempty"`    // entry service port inside the container
+	Strategy       string   `json:"strategy,omitempty"`
+	Publish        []string `json:"publish,omitempty"`        // raw TCP/UDP ports: [0.0.0.0:]HOST:CONTAINER[/udp]
+	ActiveRelease  int      `json:"active_release,omitempty"` // version number in service
+	ReleasesKept   int      `json:"releases_kept,omitempty"`
 }
 
 // DomainInfo is an extra domain of an app: served as an alias or redirected.
@@ -68,6 +85,8 @@ type DBInfo struct {
 	Port     int      `json:"port"`
 	Status   string   `json:"status"` // provisioning | ready | failed
 	State    string   `json:"state"`
+	Runtime  string   `json:"runtime"` // systemd | docker
+	Image    string   `json:"image,omitempty"`
 	Public   bool     `json:"public"`
 	Schedule string   `json:"backup_schedule"`
 	Created  string   `json:"created_at"`
@@ -89,6 +108,12 @@ type TemplateInfo struct {
 	After       string   `json:"after"`
 	Source      string   `json:"source"`
 	MemoryMB    int      `json:"memory_mb"`
+	// Runtimes lists where the template can run (systemd, docker); the first is the default.
+	Runtimes []string `json:"runtimes,omitempty"`
+	// DockerVersion is the default image version of the container form.
+	DockerVersion string `json:"docker_version,omitempty"`
+	// Databases are the container databases an install creates along (postgres…).
+	Databases []string `json:"databases,omitempty"`
 }
 
 // CacheInfo is the JSON the panel serves at /api/cache: the shared build cache.
@@ -103,4 +128,120 @@ type CacheItem struct {
 	Name  string `json:"name"`
 	Label string `json:"label"`
 	Bytes int64  `json:"bytes"`
+}
+
+// DockerInfo is the JSON the panel serves at /api/docker: the state of the Docker Engine the
+// panel can use, the install job and the registry logins (without passwords).
+type DockerInfo struct {
+	Installed         bool           `json:"installed"`
+	Running           bool           `json:"running"`
+	Socket            string         `json:"socket"`
+	Version           string         `json:"version"`
+	APIVersion        string         `json:"api_version"`
+	StorageDriver     string         `json:"storage_driver"`
+	CgroupVersion     string         `json:"cgroup_version"`
+	LiveRestore       bool           `json:"live_restore"`
+	Containers        int            `json:"containers"`
+	ContainersRunning int            `json:"containers_running"`
+	Images            int            `json:"images"`
+	Buildx            string         `json:"buildx"`
+	Compose           string         `json:"compose"`
+	BlockMetadata     bool           `json:"block_metadata"`
+	Install           DockerInstall  `json:"install"`
+	Registries        []RegistryInfo `json:"registries"`
+	Warnings          []string       `json:"warnings"`
+}
+
+// DockerInstall is the state of the background Docker install job.
+type DockerInstall struct {
+	Running bool   `json:"running"`
+	Error   string `json:"error"`
+	Log     string `json:"log,omitempty"`
+}
+
+// RegistryInfo is a registry login. The password is never part of any response.
+type RegistryInfo struct {
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
+	Server   string `json:"server"`
+	Username string `json:"username"`
+	Used     int    `json:"used"` // apps that pull from it
+}
+
+// ReleaseInfo is one version of a Docker app, as /api/apps/{name}/releases serves it. The
+// environment snapshot the panel keeps for a rollback is never included.
+type ReleaseInfo struct {
+	Seq         int    `json:"seq"`
+	Created     string `json:"created"`
+	Reason      string `json:"reason"`
+	Commit      string `json:"commit,omitempty"` // first 7 characters
+	CommitMsg   string `json:"commit_msg,omitempty"`
+	Status      string `json:"status"` // building | failed | active | retired | pruned
+	Image       string `json:"image,omitempty"`
+	Active      bool   `json:"active"`
+	CanRollback bool   `json:"can_rollback"` // finished, not in service, image kept
+	Error       string `json:"error,omitempty"`
+}
+
+// NotifyInfo is the JSON the panel serves at /api/notify: a notification channel without its
+// address or token.
+type NotifyInfo struct {
+	ID      int64    `json:"id"`
+	Name    string   `json:"name"`
+	Kind    string   `json:"kind"`
+	Target  string   `json:"target"`
+	Topics  []string `json:"topics"`
+	Apps    []string `json:"apps"`
+	Enabled bool     `json:"enabled"`
+	Broken  bool     `json:"broken,omitempty"`
+}
+
+// BackupTargetInfo is the JSON the panel serves at /api/backup-targets: an S3 destination of the
+// backups, without the secret key.
+type BackupTargetInfo struct {
+	ID        int64    `json:"id"`
+	Name      string   `json:"name"`
+	Endpoint  string   `json:"endpoint"`
+	Region    string   `json:"region"`
+	Bucket    string   `json:"bucket"`
+	Prefix    string   `json:"prefix"`
+	AccessKey string   `json:"access_key"`
+	PathStyle bool     `json:"path_style"`
+	Keep      int      `json:"keep"`
+	Apps      []string `json:"apps"`
+	DBs       []string `json:"dbs"`
+	Broken    bool     `json:"broken,omitempty"`
+}
+
+// RemoteBackupInfo is one backup found at an S3 destination (/api/backup-targets/files).
+type RemoteBackupInfo struct {
+	File  string `json:"file"`
+	Size  int64  `json:"size"`
+	Time  string `json:"time"`
+	Local bool   `json:"local"`
+}
+
+// JobInfo is a scheduled task of an app (/api/apps/{name}/jobs).
+type JobInfo struct {
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
+	Schedule string `json:"schedule"`
+	Command  string `json:"command"`
+	Service  string `json:"service,omitempty"`
+	Enabled  bool   `json:"enabled"`
+	Timeout  int    `json:"timeout"`
+	Running  bool   `json:"running"`
+	LastRun  string `json:"last_run,omitempty"` // RFC 3339; empty = never ran
+	LastOK   bool   `json:"last_ok"`
+	Next     string `json:"next,omitempty"` // RFC 3339, local time of the server
+}
+
+// JobRunInfo is one execution of a task (/apps/{name}/jobs/{id}/runs).
+type JobRunInfo struct {
+	ID      int64  `json:"id"`
+	Started string `json:"started"`
+	Ended   string `json:"ended,omitempty"`
+	Exit    int    `json:"exit"`
+	Running bool   `json:"running"`
+	Output  string `json:"output"`
 }

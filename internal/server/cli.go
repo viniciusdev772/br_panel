@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log"
@@ -13,7 +14,7 @@ import (
 	"github.com/viniciusdev772/br_panel/internal/cli"
 	"github.com/viniciusdev772/br_panel/internal/dbengine"
 	"github.com/viniciusdev772/br_panel/internal/store"
-	"github.com/viniciusdev772/br_panel/internal/systemd"
+	"github.com/viniciusdev772/br_panel/internal/validate"
 )
 
 type cliKey struct{}
@@ -60,12 +61,11 @@ func (s *Server) serveCLI(ctx context.Context) {
 // ---- JSON read routes (also used by the CLI) ----
 
 func (s *Server) appInfo(a store.App) cli.AppInfo {
-	units := systemd.ReplicaUnits(a.Name, a.Replicas)
 	info := cli.AppInfo{
 		Name: a.Name, Repo: a.Repo, Branch: a.Branch, RootDir: a.RootDir, WatchPaths: a.WatchPaths, BuildCmd: a.BuildCmd, StartCmd: a.StartCmd, Port: a.Port,
 		Domain: a.Domain, AutoDeploy: a.AutoDeploy, Env: a.Env, Replicas: a.Replicas, MemoryMB: a.MemoryMB,
 		CPUPercent: a.CPUPercent, RateLimit: a.RateLimit, Kind: a.Kind, Status: a.Status,
-		State: systemd.StateUnits(units), Deploying: a.Deploying(),
+		State: s.dep.State(a), Deploying: a.Deploying(),
 		Domains: []cli.DomainInfo{}, AuthUsers: []string{},
 		Maintenance: a.Web.Maintenance, MaintTitle: a.Web.MaintTitle, MaintText: a.Web.MaintText,
 		UploadMB: a.Web.MaxBodyMB, ReadTimeout: a.Web.ReadTimeout,
@@ -74,6 +74,20 @@ func (s *Server) appInfo(a store.App) cli.AppInfo {
 	}
 	if a.Domain != "" {
 		info.URL = "https://" + a.Domain
+	}
+	if a.IsDocker() {
+		info.Runtime, info.Source, info.Image = a.Runtime, a.Docker.Source, a.Docker.Image
+		info.ContainerPort, info.Strategy = a.Docker.ContainerPort, cmp.Or(a.Docker.Strategy, store.DockerStrategyBlueGreen)
+		info.Dockerfile, info.BuildSecrets = a.Docker.Dockerfile, a.Docker.BuildSecrets
+		info.ComposeFile, info.ComposeInline = a.Docker.ComposeFile, a.Docker.ComposeInline != ""
+		info.ComposeService, info.ComposePort = a.Docker.ComposeService, a.Docker.ComposePort
+		for _, p := range a.Docker.Publish {
+			info.Publish = append(info.Publish, validate.Published{HostIP: p.IP(), Host: p.Host, Container: p.Container, Proto: p.Protocol()}.String())
+		}
+		if rel, ok := s.store.ActiveRelease(a.Name); ok {
+			info.ActiveRelease = rel.Seq
+		}
+		info.ReleasesKept = len(s.store.ListReleases(a.Name, 0))
 	}
 	scan := s.dep.RepoScan(a.Name)
 	info.Monorepo = scan.Monorepo
@@ -117,7 +131,7 @@ func (s *Server) handleAPIApp(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAPIDatabases(w http.ResponseWriter, r *http.Request) {
 	out := []cli.DBInfo{}
 	for _, d := range s.store.ListDatabases() {
-		info := cli.DBInfo{Name: d.Name, Kind: d.Kind, Port: d.Port, Status: d.Status, State: systemd.StateUnit(systemd.DBUnitName(d.Name)),
+		info := cli.DBInfo{Name: d.Name, Kind: d.Kind, Port: d.Port, Status: d.Status, State: s.dbm.State(d), Runtime: dbRuntime(d), Image: d.Image,
 			Public: d.Public, Schedule: d.BackupSchedule, Created: d.CreatedAt.Format(time.RFC3339), UsedBy: s.appsUsing(d.Name), Refs: []string{}}
 		for _, n := range dbengine.VarNames(d) {
 			info.Refs = append(info.Refs, "${{"+d.Name+"."+n+"}}")

@@ -9,7 +9,7 @@ body:
         Boas propostas começam pelo **problema**, não pela solução. Procure antes se a ideia já existe em uma issue, no [CHANGELOG](https://github.com/viniciusdev772/br_panel/blob/main/CHANGELOG.md) ou nas [Funcionalidades](https://github.com/viniciusdev772/br_panel/blob/main/docs/funcionalidades.md).
 
         **Princípios do projeto** (propostas que os contrariam serão adaptadas ou recusadas):
-        - Os apps rodam como **serviços systemd**, **sem Docker**.
+        - Os apps rodam como **serviços systemd** por padrão; **Docker é um runtime opcional** por app, e quem não o usa não paga nada por ele.
         - **Sem variáveis de ambiente** para configurar o painel: tudo fica no SQLite e se edita em Configurações. Só existem as flags `-addr` e `-data`.
         - O que a interface faz, a **CLI** também faz (e vice-versa).
         - Peso leve: poucas dependências, um binário só.
@@ -76,5 +76,5 @@ body:
       options:
         - label: "Procurei por uma ideia igual e não achei."
           required: true
-        - label: "A proposta não depende de Docker nem de variáveis de ambiente de configuração."
+        - label: "A proposta não obriga o uso de Docker nem cria variáveis de ambiente de configuração."
           required: true

@@ -1,0 +1,14 @@
+# Gerado pelo BR Panel (origem automática). Não edite: o arquivo é refeito a cada deploy.
+# Para controlar o build, adicione um Dockerfile ao repositório e use a origem "Dockerfile".
+FROM node:20-slim AS build
+ENV npm_config_store_dir=/home/node/.pnpm-store NEXT_TELEMETRY_DISABLED=1
+RUN install -d -o node -g node /app
+WORKDIR /app
+USER node
+COPY --chown=node:node package.json yarn.lock ./
+RUN --mount=type=cache,target=/home/node/.cache/yarn,uid=1000,gid=1000 yarn install --frozen-lockfile
+COPY --chown=node:node . /app/
+RUN --mount=type=cache,target=/home/node/.cache/yarn,uid=1000,gid=1000 yarn build
+ENV NODE_ENV=production
+EXPOSE 3000
+CMD ["sh","-c","exec env NODE_ENV=production yarn next start -p $PORT -H $HOST"]

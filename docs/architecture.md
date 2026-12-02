@@ -1,6 +1,6 @@
 # Arquitetura
 
-O BR Panel é um único binário Go (`cmd/brpanel`) que gerencia aplicações como **serviços systemd** (sem Docker). O estado fica em um banco SQLite; a interface é HTML renderizado no servidor com Material 3 (Material Web 2.x), servido do próprio binário: JS, fontes e ícones ficam em `web/static/` e a CSP só aceita a própria origem.
+O BR Panel é um único binário Go (`cmd/brpanel`) que gerencia aplicações como **serviços systemd** (o padrão) e, opcionalmente por app, como **contêineres Docker** ([ADR 0008](adr/0008-docker-e-systemd.md), em implementação por pacotes). O estado fica em um banco SQLite; a interface é HTML renderizado no servidor com Material 3 (Material Web 2.x), servido do próprio binário: JS, fontes e ícones ficam em `web/static/` e a CSP só aceita a própria origem.
 
 ## Pacotes
 
@@ -9,9 +9,9 @@ O BR Panel é um único binário Go (`cmd/brpanel`) que gerencia aplicações co
 | `cmd/brpanel` | Flags (`-addr`, `-data`), diretórios, abertura do banco, ciclo de vida |
 | `internal/server` | Camada HTTP: rotas, templates, setup inicial, login, apps, monitoramento, webhook |
 | `internal/deploy` | Pipeline de deploy: git → detecção → build → unit → Nginx/SSL; layout em disco; escolha de porta |
-| `internal/detect` | Detecta Node, Go, Rust, Python, Ruby, PHP e estáticos; lê `Procfile` e `brpanel.json`; `Classify` (monorepo declarado ou projeto na raiz com subprojetos) e `EnvVars` (variáveis lidas pelo código e pelo `.env.example`) |
+| `internal/detect` | Detecta Node, Go, Rust, Python, Ruby, PHP e estáticos; lê `Procfile` e `brpanel.json`; `PlanDockerfile` gera o Dockerfile da origem Docker automática; `Classify` (monorepo declarado ou projeto na raiz com subprojetos) e `EnvVars` (variáveis lidas pelo código e pelo `.env.example`) |
 | `internal/dbengine` | Bancos de dados: motores (Postgres, MySQL/MariaDB, MongoDB, Redis), provisionamento, backups, dados, referências `${{db.VAR}}` |
-| `internal/volume` | Volumes das aplicações: `tar.gz` (criar e extrair) e arquivos de backup, sem programa externo |
+| `internal/volume` | Volumes das aplicações: `tar.gz` (criar e extrair, com opção de manter uid/gid numéricos para apps Docker) e arquivos de backup, sem programa externo |
 | `internal/nginx` | Vhosts reverse-proxy, `nginx -t` com rollback, certbot (webroot) |
 | `internal/systemd` | Renderiza units; `systemctl`, `journalctl`; status do serviço |
 | `internal/monitor` | Amostrador de CPU/RAM por cgroup v2 → SQLite |
@@ -21,11 +21,15 @@ O BR Panel é um único binário Go (`cmd/brpanel`) que gerencia aplicações co
 | `internal/buildcache` | Cache de pacotes dos builds em `<data>/cache` (npm, pnpm, Yarn, Bun, pip, Go, Cargo, Composer): variáveis de ambiente, tamanhos, limpeza por idade e total (só biblioteca padrão) |
 | `internal/nodeenv` | Instala o Node.js com o nvm (versão fixa) em `<data>/nvm` e liga node/npm/npx em `/usr/local/bin` |
 | `internal/githubapp` | Assinatura de webhooks, JWT de App, token de instalação por repositório, criação do App pelo fluxo de manifest |
-| `internal/settings` | Configuração guardada no banco, validação, Argon2id |
+| `internal/settings` | Configuração guardada no banco (inclui as chaves `docker_*`), validação, Argon2id |
 | `internal/store` | SQLite: apps, configurações, métricas; migrações |
 | `internal/auth` | Sessões, CSRF, bloqueio por IP, `ClientIP`/`IsHTTPS` |
-| `internal/validate` | Validadores de entrada (nome, repositório, branch, domínio, env…) |
-| `internal/execx` | Execução de comandos do host com log |
+| `internal/validate` | Validadores de entrada (nome, repositório, branch, domínio, env…) e os do Docker (`docker.go`: imagem, nome de contêiner e rede, capabilities, montagens, comando, origem de bind, sub-rede) |
+| `internal/execx` | Execução de comandos do host com log; `RunOpts` (diretório, ambiente explícito, stdin e saída capturada) |
+| `internal/cron` | Lê agendas cron de cinco campos (e @daily…) e calcula a próxima batida em horário de parede, com salto e volta do horário de verão tratados; só biblioteca padrão |
+| `internal/secretbox` | Sela segredos guardados no banco (senha de registro, canais de notificação, chaves S3) com AES-256-GCM; chave em `<data>/secret.key` (0600); só biblioteca padrão |
+| `internal/docker` | Cliente do Docker Engine: API REST sobre o socket unix (só `net/http`; versão negociada `min(daemon, 1.44)`, recusa abaixo de 1.41), contêineres, logs (demux e remontagem de linhas), stats e leitura direta do cgroup (v1 e v2), exec (mata o processo pelo PID host ao cancelar), eventos, imagens (pull com erro em banda), redes, volumes, uso de disco; CLI só para `buildx build` e `docker compose` (sanitizador de arquivos compose por lista de permitidos em `composesan.go`; ambiente em lista branca, segredos fora do argv, `DOCKER_CONFIG` descartável com um registro). Recebe valores simples e nunca importa `store`, `settings` nem `deploy` |
+| `internal/docker/dockertest` | Só para testes: daemon falso do Engine (API em memória num socket unix) e os auxiliares dos testes com daemon real (`RequireDaemon`, `RealImage`, `Cleanup`, `FreePort`) |
 | `web` | Templates e estáticos embutidos (`go:embed`) |
 
 ### Dependências permitidas
@@ -34,17 +38,24 @@ O BR Panel é um único binário Go (`cmd/brpanel`) que gerencia aplicações co
 graph LR
   cmd[cmd/brpanel] --> server
   cmd --> store
-  server --> cloudflare & nodeenv & dbengine & deploy & monitor & auth & settings & store & githubapp & nginx & detect & systemd & sysinfo & validate & volume & web
-  deploy --> cloudflare & nodeenv & detect & nginx & githubapp & settings & store & systemd & validate & execx & dbengine & volume
-  dbengine --> settings & store & systemd & validate & execx
+  server --> cron & cloudflare & nodeenv & dbengine & deploy & monitor & auth & settings & store & githubapp & nginx & detect & systemd & sysinfo & validate & volume & web
+  server --> docker & notify & s3 & secretbox
+  deploy --> cron & cloudflare & nodeenv & detect & nginx & githubapp & settings & store & systemd & validate & execx & dbengine & volume
+  deploy --> docker
+  dbengine --> settings & store & systemd & validate & execx & docker
   monitor --> store & sysinfo & systemd
+  monitor --> docker
   nginx --> settings & execx
   volume --> stdlib[Biblioteca padrão]
   store --> settings
+  store --> secretbox
   settings --> cloudflare & githubapp & validate
   systemd --> sysinfo
   detect --> validate
+  docker --> execx & validate
 ```
+
+`docker` e `secretbox` são importados por `server`, `deploy`, `dbengine`, `monitor` (só `docker`) e `store` (só `secretbox`); `cron` por `server` e `deploy`. `docker` nunca importa `store`, `settings` nem `deploy`; `notify` e `s3` só são usados por `server`, e `deploy`/`dbengine` recebem o envio ao S3 como função injetada ([ADR 0008](adr/0008-docker-e-systemd.md)).
 
 Pacotes de `internal/` nunca importam `server`. A regra completa está em `.claude/rules/architecture.md`.
 
@@ -58,6 +69,13 @@ Pacotes de `internal/` nunca importam `server`. A regra completa está em `.clau
 ### Deploy (`deploy.Deployer.Start`)
 `BeginDeploy` (compare-and-set no SQLite) → `git clone/fetch --depth 1` (com token do GitHub App só para o git, se houver) → `autoConfigure` (apenas se o comando de início está vazio; grava build/start/porta detectados) → build via `sh -c` → env file + unit → `systemctl daemon-reload/enable/restart` → DNS na Cloudflare (se há token) → vhost Nginx e certificado (se há domínio) → `FinishDeploy`. Um push durante o deploy marca "pendente" e dispara mais um deploy ao final.
 
+### Runtime do app (`deploy/backend.go`)
+O que depende de *como o app roda* fica atrás da interface `backend` (`build`, `activate`, `scale`, `restart`, `control`, `status`, `logs`, `remove`, `published`), com uma implementação por runtime: `systemdBackend` (`systemd_backend.go`, o código de sempre) e `dockerBackend` (`docker_backend.go`: build por imagem pronta, ativação blue/green por bloco de portas, escala, reinício, logs, remoção; `docker_run.go` monta o contêiner endurecido e as montagens; `docker_gate.go` é o portão de saúde que sonda o IP do contêiner; `docker_reconcile.go` reconcilia os contêineres por labels ao iniciar; `docker_compose.go` roda apps Docker Compose (arquivo conferido por `docker.SanitizeCompose`, modelo por versão, `up --wait`, volta ao modelo anterior se falhar); `releases.go` cuida de credenciais, retenção e do retrato de cada versão). Fluxo de um deploy Docker: `deploy()` (sem git para `image`) → `BeginRelease` → `build` (pull + tag `brpanel/<app>:rN`) → `activate` (contêineres no bloco ocioso → portão → `ActivateRelease` → vhost do Nginx → escoamento → remove os antigos → retenção). `Deployer.backendFor(app)` escolhe pelo `store.App.Runtime` (`""` = systemd; imutável depois da criação). Fora do pacote `deploy`, ninguém chama `systemd.*` para apps: `server` usa a fachada `Deployer.Status/State/Logs/Control/Restart/Scale/StopForMaintenance/StartAfter/Exec`. Cada app tem um mutex (`lockApp`) que serializa ativação, escala, reinício e controle; `Scale` recusa enquanto um deploy segura o app.
+
+Portas: `App.Port` é o início da reserva; `Slots()` portas por app (réplicas, ou o máximo do autoscale; apps Docker blue/green reservam o dobro). `port_off` e `active_n` guardam o bloco vivo, `InstancePort(k)` dá a porta de cada instância e `ReservedRanges()` alimenta `PortConflict`, `PickPortRange` e `UsedPorts`.
+
+Banco (migração 11): colunas `runtime`, `docker`, `port_off`, `active_n`, `active_release` em `apps`; `runtime`, `image` em `databases`; `topic`, `level` em `events`; tabelas `releases` (histórico de releases, ambiente selado com `secretbox`) e `registries` (senha selada). `Store.AddEventT` grava o evento com tópico/nível e avisa os assinantes de `Store.Subscribe` (fila própria por assinante, nunca bloqueia).
+
 ### Webhook do GitHub
 `POST /webhooks/github` → confere `X-Hub-Signature-256` → evento `push` em `refs/heads/<branch>` → apps com deploy automático cujo repositório (sem diferenciar maiúsculas) e branch coincidem → `Deployer.Start`.
 
@@ -68,6 +86,10 @@ banco) → arquivos de configuração → unit `brpaneldb-<nome>.service` → `s
 usuário (`postStart`) → `ready`. Segredos nunca vão em argv (variáveis de ambiente `PGPASSWORD`/`MYSQL_PWD`/`REDISCLI_AUTH` ou arquivos 0600
 temporários). Cada motor implementa a interface `engine` (`locate`, `init`, `configure`, `execStart`, `postStart`, `url`, `backup`,
 `restore`, `setPassword`, `tables`, `preview`).
+
+Um banco com `Runtime == docker` (os quatro motores) segue o mesmo caminho, mas `doProvision` chama `dockerProvision` (`dbengine/dockerdb.go`): imagem → uid da imagem → configuração → rede `brpanel-db-<nome>` → contêiner `brpaneldb-<nome>` → saudável → `postStart`. As operações sobre um banco no ar passam pela interface `dbOps` (`hostOps` roda os clientes do servidor, `dockerOps` os roda por `docker exec` com o `runner.ct`); `Manager.State/Status/Logs` escondem o runtime de `server`, canvas e CLI.
+
+`ResolveFor(valor, bancos, Target)` resolve `${{db.VAR}}` para o runtime de quem lê (processo do host ou contêiner; `Resolve` é o alvo zero). `hostfwd.go` cria, por banco systemd citado por um app em contêiner, a rede Docker `brpanel-hostdb-<banco>` (`/29` de um bloco privado persistido em `docker_host_subnet`) e o repasse `brpanelfwdh-<banco>` no gateway; `Deployer.dockerDBContext` (`deploy/docker_net.go`) devolve as redes a juntar e os gateways antes de montar o ambiente do contêiner. Detalhes e tabela de alcance em [referencia-tecnica.md](referencia-tecnica.md).
 
 ### Opções do Nginx por aplicação (`store.Web`, `nginx`, `deploy.ApplySite`)
 
@@ -108,6 +130,8 @@ O checkout `<data>/apps/<app>/src` é reaproveitado (`git fetch --depth 1` + `re
 
 `internal/templates` guarda o catálogo (folha, só biblioteca padrão). Um template é um *preset* de aplicação, não um tipo novo de app: `Instantiate` devolve o `Plan` (repositório, branch, build, início, variáveis com segredos aleatórios e montagens) e `handleTemplateInstall` faz as mesmas validações do formulário de aplicação, escolhe a porta, cria o app, as montagens `volume` e dispara o deploy. Templates de arquivos usam `Repo = "template:<id>"`: no deploy, `writeTemplateFiles` grava os arquivos na pasta do projeto (sempre sobrescritos; `node_modules` e binários baixados ficam) em vez do `git clone`. Templates com repositório usam a versão como branch/tag. Em ambos `ensureRequires` confere os programas (`node`, `npm`, `curl`, `git`) e instala o Node.js com o nvm se for o que falta, e a versão chega ao build pela variável `TPL_VERSION`, validada porque vai a um comando de shell. `templates.ForRepo` reconhece o template do app pelo repositório, sem coluna nova no banco.
 
+Receitas Docker: `Template.Docker` (`DockerPreset`: imagem com `{{version}}` ou compose inline, porta, usuário, saúde, variáveis, montagens com destino absoluto, `Needs` de bancos) e `Instantiate` com `Input.Runtime` devolve `Plan.Docker`; o pacote continua folha (só campos simples) e `server/templates.go` monta o `store.DockerSpec`. Um template sem `Start` só existe como contêiner. `Needs` cria o banco com `dbm.CreateWith(..., Runtime: docker)` e o deploy do app só começa quando ele fica pronto.
+
 ### CLI
 
 `brpanel <comando>` (qualquer primeiro argumento sem `-`) executa `cli.Run` em vez de subir o servidor. O cliente fala HTTP sobre o socket Unix `<data>/brpanel.sock` (modo 0600, criado por `Server.serveCLI`). O handler do socket é o mesmo `routes()` com a requisição marcada no contexto (`viaCLI`, só `cliHandler` marca); `cliAuth` então chama `auth.Grant`, que abre uma sessão descartável de 1 minuto e coloca cookie e campo `csrf` na requisição. Assim as rotas `protected()` e os handlers são os da interface web, sem uma segunda API para manter; `render` devolve só `{error, flash}` em JSON para a CLI, que lê o resultado das ações no `?msg=` do redirecionamento. As leituras estruturadas são `/api/apps`, `/api/apps/{name}` e `/api/databases` (tipos em `cli/wire.go`). **Acesso remoto:** qualquer requisição ao listener HTTP com `Authorization: Bearer brp_…` passa por `cliAuth` (`server/tokens.go`): o SHA-256 do segredo é buscado em `api_tokens`, falhas contam no mesmo bloqueio por IP do login (`auth.Locked/Fail`), token inválido responde 401 antes de qualquer rota, e um token válido marca a requisição como `viaCLI` e recebe o `Grant` como no socket. Outros esquemas de `Authorization` são ignorados (pedido comum de navegador). No cliente, `brpanel login` valida o token em `/api/overview` e grava `{server, token}` em `os.UserConfigDir()/brpanel/config.json` (0600); com login salvo os comandos usam `bearerRT` sobre HTTPS em vez do socket (`--local` força o socket). `cmd/brpanel-cli` é o mesmo `cli.Run` sem o servidor, compilável para Windows/macOS (o servidor depende de Linux); os instaladores `scripts/install-cli.{sh,ps1}` baixam os assets `brpanel-cli-<os>-<arch>` da release.
@@ -125,7 +149,7 @@ O checkout `<data>/apps/<app>/src` é reaproveitado (`git fetch --depth 1` + `re
 | `GET /apps/new`, `POST /apps` | sessão (+CSRF no POST) | Criar aplicação |
 | `POST /apps/detect` | sessão+CSRF | Detecção automática (clone temporário) |
 | `GET /apps/{name}` | sessão | Detalhe, monitoramento |
-| `GET/POST /apps/{name}/edit` | sessão (+CSRF) | Editar |
+| `GET/POST /apps/{name}/edit` | sessão (+CSRF) | Editar (um app Docker mantém o runtime e o `DockerSpec` guardado; só o que o formulário envia muda) |
 | `POST /apps/{name}/{deploy\|start\|stop\|restart\|delete}` | sessão+CSRF | Ações |
 | `POST /apps/{name}/{mount-add\|mount-delete\|volume-backup\|volume-restore\|volume-delete\|volume-schedule}` | sessão+CSRF | Aba Armazenamento: montagens e backups dos volumes |
 | `GET /apps/{name}/volume-backups/{file}` | sessão | Download de backup de volume (nome validado) |
@@ -139,7 +163,7 @@ O checkout `<data>/apps/<app>/src` é reaproveitado (`git fetch --depth 1` + `re
 | `GET /ai` | sessão | Página do assistente de IA (chat) |
 | `POST /ai/chat` | sessão + CSRF (nunca por token ou socket da CLI) | Roda o assistente: recebe a conversa (`payload` JSON) e devolve eventos em linhas JSON (`text`, `call`, `result`, `confirm`, `state`, `error`). Ações que alteram o servidor esperam a aprovação (`approve`) |
 | `GET /templates`, `GET /templates/{id}` | sessão | Catálogo de templates de um clique e o formulário de instalação |
-| `POST /templates/{id}` | sessão+CSRF ou token | Instala o template como aplicação nova (nome, domínio, versão) e inicia o deploy |
+| `POST /templates/{id}` | sessão+CSRF ou token | Instala o template como aplicação nova (nome, domínio, versão, `runtime` systemd ou docker) e inicia o deploy; templates com banco criam o banco em contêiner antes |
 | `GET /api/templates` | sessão ou token | JSON do catálogo (usado pela CLI) |
 | `GET /api/tokens` | sessão ou token | JSON dos tokens de acesso (nome, criação, último uso; nunca segredo nem hash) |
 | `POST /cli/tokens`, `POST /cli/tokens/{id}/revoke` | sessão+CSRF ou token | Criar (o segredo aparece uma vez) e revogar token de acesso remoto |
@@ -153,8 +177,18 @@ O checkout `<data>/apps/<app>/src` é reaproveitado (`git fetch --depth 1` + `re
 | `GET /databases/{name}/backups/{file}` | sessão | Download de backup (nome validado) |
 | `POST /databases/{name}/{start\|stop\|restart\|backup\|restore\|backup-delete\|schedule\|regenerate\|public\|delete}` | sessão+CSRF | Ações |
 | `POST /apps/{name}/env` | sessão+CSRF | Salvar variáveis (valida referências a bancos) |
+| `GET /api/apps/{name}/releases` | sessão | Versões de um app Docker (`cli.ReleaseInfo`) |
+| `POST /apps/{name}/rollback` | sessão+CSRF | Reativa uma versão anterior (campo `seq`), sem build |
+| `POST /apps/{name}/release-delete` | sessão+CSRF | Remove uma versão antiga e a imagem dela (campo `seq`) |
+| `POST /apps/{name}/exec` | sessão+CSRF | Console: um comando no contêiner, saída em texto (100 s, 256 KiB) |
 | `GET/POST /settings` | sessão (+CSRF) | Configurações |
-| `POST /apps/detect` | sessão + CSRF | Clona e analisa o repositório; aceita `root_dir` e devolve também as `apps` do monorepo |
+| `GET /docker`, `GET /api/docker`, `GET /docker/install/log` | sessão | Tela do Docker (Visão geral, Registros, Configuração), JSON `cli.DockerInfo` (sem senhas) e log da instalação |
+| `POST /docker/install`, `POST /docker/settings`, `POST /docker/daemon` | sessão+CSRF | Instalar/usar o Docker existente (em segundo plano), salvar os `docker_*`, e `action=preview\|apply\|restart` do `daemon.json` |
+| `POST /docker/registries`, `POST /docker/registries/{id}/delete` | sessão+CSRF | Login de registro de imagens (senha selada; recusa apagar um em uso) |
+| `POST /apps/detect` | sessão + CSRF | Clona e analisa o repositório; aceita `root_dir` e devolve também as `apps` do monorepo e, se há Dockerfile/Compose, a sugestão `docker` |
+| `GET /api/docker/containers\|images\|volumes\|networks\|df\|exposure` | sessão | Listas do Docker em DTOs de lista branca (`cli.Docker*`, sem env/cmd/rótulos); 503 com `{error}` sem Docker; `df` guardado 1 min (`?refresh=1`) |
+| `POST /docker/prune` | sessão+CSRF | Limpeza feita pelo painel; `scope` (repetível) = `images\|all-images\|cache\|containers\|volumes\|all`, volumes exigem `confirm`; recusa durante deploy |
+| `POST /docker/{kind}/{id}/{action}` | sessão+CSRF | `kind` ∈ containers, images, volumes, networks; `action` remove (e stop/start nos contêineres); objetos do painel são recusados |
 | `GET /api/cache` | sessão | JSON do cache de builds (total e por ferramenta) |
 | `POST /cache/prune`, `POST /cache/clear` | sessão + CSRF | Limpa os itens sem uso há N dias (`days`, padrão 30) ou esvazia o cache; recusam com deploy em andamento |
 | `GET /github` | sessão | Criação guiada do GitHub App e guia manual |
@@ -163,6 +197,16 @@ O checkout `<data>/apps/<app>/src` é reaproveitado (`git fetch --depth 1` + `re
 | `GET /github/app/new` | sessão | Página que envia o manifest do App ao GitHub (CSP relaxada só aqui) |
 | `GET /github/app/callback` | `state` de uso único | Retorno do GitHub: troca o `code` pelas credenciais do App e as salva |
 | `POST /webhooks/github` | HMAC do GitHub | Eventos `ping` e `push` |
+| `POST /hooks/deploy`, `POST /hooks/deploy/{token}` | segredo da app (SHA-256) | Dispara o deploy da app dona do segredo; 404 para qualquer segredo inválido; bloqueio de falhas próprio |
+| `GET /integrations`, `GET /api/notify` | sessão | Tela e JSON dos canais de notificação (sem endereço nem token) |
+| `POST /notify`, `POST /notify/{id}/{delete\|test\|toggle}` | sessão + CSRF | Cria, remove, testa e liga/desliga um canal |
+| `GET /api/backup-targets`, `GET /api/backup-targets/files?app=\|db=` | sessão | Destinos S3 dos backups (sem a chave secreta) e os backups de uma app/banco que estão no bucket |
+| `POST /backup-targets`, `POST /backup-targets/{id}/{delete\|test}` | sessão + CSRF | Cria, remove e testa um destino S3 |
+| `POST /apps/{name}/backup-target`, `POST /databases/{name}/backup-target` | sessão + CSRF | `target=NOME\|off`: manda os backups da app (volumes) ou do banco também para o destino |
+| `POST /apps/{name}/backup-fetch`, `POST /databases/{name}/backup-fetch` | sessão + CSRF | `file=`: baixa um backup do S3 para a lista local |
+| `POST /apps/{name}/hook` | sessão + CSRF | `action=create\|regenerate\|off`: gerencia a URL de deploy; o segredo é mostrado uma vez |
+| `GET /api/apps/{name}/jobs`, `GET /apps/{name}/jobs/{id}/runs` | sessão | Tarefas agendadas do app e as últimas execuções de uma delas (código e saída) |
+| `POST /apps/{name}/jobs`, `POST /apps/{name}/jobs/{id}/{run\|toggle\|delete}` | sessão + CSRF | Cria, roda agora, liga/desliga ou remove uma tarefa agendada |
 | `GET /static/*` | — | CSS/JS embutidos |
 
 ## Diretório de dados (`-data`, padrão `/var/lib/brpanel`)

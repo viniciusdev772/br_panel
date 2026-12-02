@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/viniciusdev772/br_panel/internal/docker"
 	"github.com/viniciusdev772/br_panel/internal/execx"
 	"github.com/viniciusdev772/br_panel/internal/settings"
 	"github.com/viniciusdev772/br_panel/internal/store"
@@ -33,7 +35,28 @@ type Manager struct {
 	Store    *store.Store
 	DataDir  string
 	Settings func() settings.Settings
+	// Upload copies a finished backup to the S3 destination called target under key
+	// ("db/<name>/<file>") and applies the destination's retention; Download brings one back.
+	// server.New sets both, so dbengine never imports the s3 package; nil means local only.
+	Upload   func(ctx context.Context, target, path, key string) error
+	Download func(ctx context.Context, target, key, dst string) error
 
+	// Docker yields the Engine API client; set by server.New. Only the host networks of
+	// hostfwd.go use it so far.
+	Docker func() *docker.Client
+	// SaveHostSubnet persists the supernet chosen on first use into docker_host_subnet. It must go
+	// through the server's settings snapshot, or the next settings save would erase it.
+	SaveHostSubnet func(cidr string) error
+	// HostPrefixes lists the networks the host already uses; nil means docker.HostPrefixes
+	// (tests set it to fake routes).
+	HostPrefixes func() []netip.Prefix
+	// Proxyd overrides the systemd-socket-proxyd path (tests); empty means look it up.
+	Proxyd string
+	// ExtraLabels are added to every Docker object a database creates (tests label theirs so a
+	// cleanup can find them).
+	ExtraLabels map[string]string
+
+	hostMu   sync.Mutex // serialises host-network allocation
 	mu       sync.Mutex
 	installs map[Kind]*installState
 	busy     map[string]string // database -> running long operation ("backup", "restore")
@@ -69,6 +92,11 @@ func (m *Manager) unitFile(name string) string {
 }
 
 func (m *Manager) record(kind, name, msg string) { m.Store.AddEvent(kind, name, msg) }
+
+// recordT is record with the topic and level that notification channels filter on.
+func (m *Manager) recordT(topic, level, kind, name, msg string) {
+	m.Store.AddEventT(topic, level, kind, name, msg)
+}
 
 // ---- engines available on this server ----
 
@@ -237,8 +265,33 @@ func (m *Manager) pickPort(base int) int {
 	return 0
 }
 
-// Create registers a database and provisions it in the background.
+// CreateOpts selects how a new database runs.
+type CreateOpts struct {
+	// Runtime is "" or "systemd" (a service on the host) or "docker" (a container).
+	Runtime string
+	// Version is the image tag of a Docker database ("" = the engine's default).
+	Version string
+	// Image overrides the image entirely (tests; the web forms never set it).
+	Image string
+}
+
+// Create registers a database that runs as a systemd service and provisions it in the background.
 func (m *Manager) Create(name string, k Kind) (store.Database, error) {
+	return m.CreateWith(name, k, CreateOpts{})
+}
+
+// CreateWith is Create with a runtime and version.
+func (m *Manager) CreateWith(name string, k Kind, o CreateOpts) (store.Database, error) {
+	switch o.Runtime {
+	case "", "systemd":
+		if o.Version != "" {
+			return store.Database{}, errors.New("a versão só vale para bancos em contêiner Docker")
+		}
+	case store.RuntimeDocker:
+		return m.createDocker(name, k, o)
+	default:
+		return store.Database{}, fmt.Errorf("execução inválida: %q (use systemd ou docker)", o.Runtime)
+	}
 	if err := validate.Name(name); err != nil {
 		return store.Database{}, err
 	}
@@ -306,6 +359,9 @@ func firstLine(s string) string {
 }
 
 func (m *Manager) doProvision(ctx context.Context, inst Instance, log io.Writer) error {
+	if isDockerDB(inst.Database) {
+		return m.dockerProvision(ctx, inst, log)
+	}
 	e, err := engineOf(Kind(inst.Kind))
 	if err != nil {
 		return err
@@ -386,30 +442,52 @@ func (m *Manager) get(name string) (Instance, engine, any, error) {
 
 // Control runs systemctl start|stop|restart on the database's unit.
 func (m *Manager) Control(name, action string) error {
-	if _, ok := m.Store.GetDatabase(name); !ok {
+	d, ok := m.Store.GetDatabase(name)
+	if !ok {
 		return errors.New("banco não encontrado")
 	}
 	if action != "start" && action != "stop" && action != "restart" {
 		return errors.New("ação inválida")
 	}
-	if out, err := systemd.Ctl(action, systemd.DBUnitName(name)); err != nil {
+	if isDockerDB(d) {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		if err := m.dockerControl(ctx, d, action); err != nil {
+			return err
+		}
+	} else if out, err := systemd.Ctl(action, systemd.DBUnitName(name)); err != nil {
 		return fmt.Errorf("%s", out)
 	}
 	m.record("database", name, map[string]string{"start": "Banco iniciado", "stop": "Banco parado", "restart": "Banco reiniciado"}[action])
 	return nil
 }
 
-// Delete stops the service and removes the unit, the data and the record.
-func (m *Manager) Delete(name string) error {
-	if _, ok := m.Store.GetDatabase(name); !ok {
+// Delete stops the service and removes the unit, the data and the record. A database in a
+// container is refused while app containers are attached to its network.
+func (m *Manager) Delete(name string) error { return m.DeleteForce(name, false) }
+
+// DeleteForce is Delete; force also detaches the app containers of a Docker database.
+func (m *Manager) DeleteForce(name string, force bool) error {
+	d, ok := m.Store.GetDatabase(name)
+	if !ok {
 		return errors.New("banco não encontrado")
 	}
-	_ = m.DisableForward(name) // its units require the database unit
-	_, _ = systemd.Ctl("disable", "--now", systemd.DBUnitName(name))
-	if err := os.Remove(m.unitFile(name)); err != nil && !os.IsNotExist(err) {
-		return err
+	if isDockerDB(d) {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		if err := m.dockerDelete(ctx, d, force); err != nil {
+			return err
+		}
 	}
-	_, _ = systemd.Ctl("daemon-reload")
+	_ = m.DisableForward(name) // its units require the database unit
+	m.RemoveHostForward(context.Background(), name)
+	if !isDockerDB(d) {
+		_, _ = systemd.Ctl("disable", "--now", systemd.DBUnitName(name))
+		if err := os.Remove(m.unitFile(name)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		_, _ = systemd.Ctl("daemon-reload")
+	}
 	if err := os.RemoveAll(filepath.Join(m.DBRoot(), name)); err != nil {
 		return err
 	}
@@ -423,22 +501,32 @@ func (m *Manager) Delete(name string) error {
 
 // RegeneratePassword sets a new random password on the server and in the panel.
 func (m *Manager) RegeneratePassword(name string) error {
-	inst, e, bins, err := m.get(name)
+	inst, ops, err := m.opsFor(name)
 	if err != nil {
 		return err
 	}
 	newPw := GeneratePassword()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	if err := e.setPassword(ctx, m.runnerFor(inst), inst, bins, newPw); err != nil {
+	if err := ops.setPassword(ctx, inst, newPw); err != nil {
 		return fmt.Errorf("não foi possível trocar a senha: %w", err)
 	}
 	if err := m.Store.SetDatabasePassword(name, newPw); err != nil {
 		return err
 	}
 	inst.Password = newPw
-	if err := e.configure(inst, bins); err != nil {
-		return err
+	if isDockerDB(inst.Database) {
+		if err := m.dockerReconfigure(inst); err != nil {
+			return err
+		}
+	} else {
+		_, e, bins, err := m.get(name)
+		if err != nil {
+			return err
+		}
+		if err := e.configure(inst, bins); err != nil {
+			return err
+		}
 	}
 	m.record("database", name, "Senha regenerada")
 	return nil
@@ -446,6 +534,13 @@ func (m *Manager) RegeneratePassword(name string) error {
 
 // SetPublic toggles listening on all interfaces and restarts the service.
 func (m *Manager) SetPublic(name string, public bool) error {
+	d, ok := m.Store.GetDatabase(name)
+	if !ok {
+		return errors.New("banco não encontrado")
+	}
+	if isDockerDB(d) {
+		return m.dockerSetPublic(name, d, public)
+	}
 	inst, e, bins, err := m.get(name)
 	if err != nil {
 		return err
@@ -506,6 +601,11 @@ func (m *Manager) Connections(d store.Database) []Connection {
 	}
 	inst := Instance{Database: d}
 	out := []Connection{{Label: "URL privada (apps neste servidor)", Value: e.url(inst, PrivateHost), Secret: true}}
+	if isDockerDB(d) && dockerKinds[Kind(d.Kind)].cport > 0 {
+		in := inst
+		in.Port = dockerKinds[Kind(d.Kind)].cport
+		out = append(out, Connection{Label: "URL para apps em contêiner (rede " + DBNetName(d.Name) + ")", Value: e.url(in, d.Name), Secret: true})
+	}
 	if d.Public {
 		out = append(out, Connection{Label: "URL pública", Value: e.url(inst, m.PublicHost()), Secret: true})
 	}
@@ -542,20 +642,20 @@ func (m *Manager) ConsoleCommand(d store.Database) string {
 
 // Tables lists tables / collections / keys.
 func (m *Manager) Tables(ctx context.Context, name string) ([]string, error) {
-	inst, e, bins, err := m.get(name)
+	inst, ops, err := m.opsFor(name)
 	if err != nil {
 		return nil, err
 	}
-	return e.tables(ctx, m.runnerFor(inst), inst, bins)
+	return ops.tables(ctx, inst)
 }
 
 // Preview returns the first rows of a table / collection / key.
 func (m *Manager) Preview(ctx context.Context, name, item string) (Preview, error) {
-	inst, e, bins, err := m.get(name)
+	inst, ops, err := m.opsFor(name)
 	if err != nil {
 		return Preview{}, err
 	}
-	return e.preview(ctx, m.runnerFor(inst), inst, bins, item)
+	return ops.preview(ctx, inst, item)
 }
 
 // ---- backups ----
@@ -632,7 +732,7 @@ func (m *Manager) end(name string) {
 
 // Backup creates a backup in the background (reason is "manual" or "agendado").
 func (m *Manager) Backup(name, reason string) error {
-	inst, e, bins, err := m.get(name)
+	inst, ops, err := m.opsFor(name)
 	if err != nil {
 		return err
 	}
@@ -652,17 +752,18 @@ func (m *Manager) Backup(name, reason string) error {
 		} else {
 			lf = os.Stderr
 		}
-		file := time.Now().Format("20060102-150405") + "." + e.backupExt()
+		file := time.Now().Format("20060102-150405") + "." + ops.backupExt()
 		dst := filepath.Join(inst.BackupDir(), file)
 		fmt.Fprintf(lf, "\n== backup (%s) → %s ==\n", reason, file)
-		if err := e.backup(ctx, m.runnerFor(inst), inst, bins, dst, lf); err != nil {
+		if err := ops.backup(ctx, inst, dst, lf); err != nil {
 			_ = os.Remove(dst)
 			fmt.Fprintf(lf, "FALHOU: %v\n", err)
-			m.record("backup", name, "Backup falhou ("+reason+")")
+			m.recordT(store.TopicBackupFail, "error", "backup", name, "Backup falhou ("+reason+")")
 			return
 		}
 		m.prune(name)
-		m.record("backup", name, "Backup concluído ("+reason+")")
+		m.recordT(store.TopicBackupOK, "info", "backup", name, "Backup concluído ("+reason+")")
+		m.uploadBackup(lf, name, file)
 	}()
 	return nil
 }
@@ -676,7 +777,7 @@ func (m *Manager) prune(name string) {
 
 // Restore replaces the database contents with a backup, in the background.
 func (m *Manager) Restore(name, file string) error {
-	inst, e, bins, err := m.get(name)
+	inst, ops, err := m.opsFor(name)
 	if err != nil {
 		return err
 	}
@@ -699,16 +800,16 @@ func (m *Manager) Restore(name, file string) error {
 		}
 		fmt.Fprintf(lf, "\n== restaurando %s ==\n", file)
 		var rerr error
-		if e.restoreOffline() {
-			_, _ = systemd.Ctl("stop", systemd.DBUnitName(name))
-			rerr = e.restore(ctx, m.runnerFor(inst), inst, bins, path, lf)
-			_, _ = systemd.Ctl("start", systemd.DBUnitName(name))
+		if ops.restoreOffline() {
+			m.stopDB(inst.Database)
+			rerr = ops.restore(ctx, inst, path, lf)
+			m.startDB(inst.Database)
 		} else {
-			rerr = e.restore(ctx, m.runnerFor(inst), inst, bins, path, lf)
+			rerr = ops.restore(ctx, inst, path, lf)
 		}
 		if rerr != nil {
 			fmt.Fprintf(lf, "FALHOU: %v\n", rerr)
-			m.record("backup", name, "Restauração falhou")
+			m.recordT(store.TopicBackupFail, "error", "backup", name, "Restauração falhou")
 			return
 		}
 		m.record("backup", name, "Restaurado de "+file)
@@ -733,7 +834,7 @@ func (m *Manager) RunScheduler(ctx context.Context) {
 func (m *Manager) scheduledBackups(now time.Time) {
 	for _, d := range m.Store.ListDatabases() {
 		interval := map[string]time.Duration{"daily": 24 * time.Hour, "weekly": 7 * 24 * time.Hour}[d.BackupSchedule]
-		if interval == 0 || d.Status != store.DBReady || systemd.StateUnit(systemd.DBUnitName(d.Name)) != "active" {
+		if interval == 0 || d.Status != store.DBReady || m.State(d) != "active" {
 			continue
 		}
 		b := m.Backups(d.Name)

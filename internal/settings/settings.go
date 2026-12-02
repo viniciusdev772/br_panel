@@ -15,6 +15,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"golang.org/x/crypto/argon2"
@@ -57,7 +58,33 @@ type Settings struct {
 	AIBaseURL string // API root, e.g. https://openrouter.ai/api/v1
 	AIKey     string // API key; may be empty for a local server such as Ollama
 	AIModel   string // model id; empty keeps the assistant off
+
+	// Docker runtime. Everything is a string because settings are stored as text: numbers go
+	// through the ...N accessors (which fall back to the default when the value is empty) and
+	// booleans are "1" (on) or "" (off). They are edited on the /docker page, not in the wizard.
+	DockerSocket        string // unix socket of the Engine API
+	DockerKeepReleases  string // releases (images) kept per app for rollback
+	DockerImagePrefix   string // prepended to the base images of generated Dockerfiles only
+	DockerHealthTimeout string // seconds a new container may take to become healthy
+	DockerDrainSeconds  string // seconds the old containers stay up after the switch
+	DockerPidsLimit     string // processes per container
+	DockerMaxBuilds     string // concurrent image builds
+	DockerPrune         string // off | daily | weekly
+	DockerPruneHours    string // age (hours) of what the prune removes
+	DockerHostSubnet    string // private supernet for the host-database networks; empty = picked on first use
+	DockerBlockMetadata string // "1" = DOCKER-USER rule that drops the cloud metadata address
 }
+
+// Defaults of the Docker settings (also what an empty stored value means).
+const (
+	DefaultDockerSocket = "/var/run/docker.sock"
+	defaultKeep         = 5
+	defaultHealth       = 120
+	defaultDrain        = 30
+	defaultPids         = 512
+	defaultBuilds       = 1
+	defaultPruneHours   = 168
+)
 
 func Default() Settings {
 	return Settings{
@@ -69,6 +96,16 @@ func Default() Settings {
 		NodeVersion: nodeenv.DefaultVersion,
 		AIFormat:    ai.FormatChat,
 		AIBaseURL:   "https://openrouter.ai/api/v1",
+
+		DockerSocket:        DefaultDockerSocket,
+		DockerKeepReleases:  strconv.Itoa(defaultKeep),
+		DockerHealthTimeout: strconv.Itoa(defaultHealth),
+		DockerDrainSeconds:  strconv.Itoa(defaultDrain),
+		DockerPidsLimit:     strconv.Itoa(defaultPids),
+		DockerMaxBuilds:     strconv.Itoa(defaultBuilds),
+		DockerPrune:         "weekly",
+		DockerPruneHours:    strconv.Itoa(defaultPruneHours),
+		DockerBlockMetadata: "1",
 	}
 }
 
@@ -81,8 +118,81 @@ func (s *Settings) Fields() map[string]*string {
 		"github_app_id": &s.GitHubAppID, "github_key": &s.GitHubKey, "github_webhook_secret": &s.GitHubWebhookSecret, "github_app_slug": &s.GitHubAppSlug,
 		"cloudflare_token": &s.CloudflareToken, "node_version": &s.NodeVersion, "cloudflare_email": &s.CloudflareEmail,
 		"ai_format": &s.AIFormat, "ai_base_url": &s.AIBaseURL, "ai_key": &s.AIKey, "ai_model": &s.AIModel,
+		"docker_socket": &s.DockerSocket, "docker_keep_releases": &s.DockerKeepReleases, "docker_image_prefix": &s.DockerImagePrefix,
+		"docker_health_timeout": &s.DockerHealthTimeout, "docker_drain_seconds": &s.DockerDrainSeconds, "docker_pids_limit": &s.DockerPidsLimit,
+		"docker_max_builds": &s.DockerMaxBuilds, "docker_prune": &s.DockerPrune, "docker_prune_hours": &s.DockerPruneHours,
+		"docker_host_subnet": &s.DockerHostSubnet, "docker_block_metadata": &s.DockerBlockMetadata,
 	}
 }
+
+// Bounds of the numeric Docker settings.
+var (
+	keepRange   = [2]int{1, 20}
+	healthRange = [2]int{10, 900}
+	drainRange  = [2]int{0, 600}
+	pidsRange   = [2]int{32, 32768}
+	buildsRange = [2]int{1, 8}
+	pruneRange  = [2]int{1, 8760}
+)
+
+// intSetting reads a numeric setting; empty means def. Out-of-range or non-numeric text also
+// yields def (Validate refuses it before it is ever stored).
+func intSetting(v string, def int, r [2]int) int {
+	n, err := strconv.Atoi(v)
+	if err != nil || n < r[0] || n > r[1] {
+		return def
+	}
+	return n
+}
+
+// DockerSocketPath is the Engine API socket, falling back to the default when unset.
+func (s Settings) DockerSocketPath() string {
+	if s.DockerSocket == "" {
+		return DefaultDockerSocket
+	}
+	return s.DockerSocket
+}
+
+// DockerKeepReleasesN is how many releases of a Docker app are kept for rollback.
+func (s Settings) DockerKeepReleasesN() int {
+	return intSetting(s.DockerKeepReleases, defaultKeep, keepRange)
+}
+
+// DockerHealthTimeoutN is how many seconds a new container has to become healthy.
+func (s Settings) DockerHealthTimeoutN() int {
+	return intSetting(s.DockerHealthTimeout, defaultHealth, healthRange)
+}
+
+// DockerDrainSecondsN is how long the old containers keep running after the switch.
+func (s Settings) DockerDrainSecondsN() int {
+	return intSetting(s.DockerDrainSeconds, defaultDrain, drainRange)
+}
+
+// DockerPidsLimitN is the process limit of every container.
+func (s Settings) DockerPidsLimitN() int {
+	return intSetting(s.DockerPidsLimit, defaultPids, pidsRange)
+}
+
+// DockerMaxBuildsN is how many image builds may run at once.
+func (s Settings) DockerMaxBuildsN() int {
+	return intSetting(s.DockerMaxBuilds, defaultBuilds, buildsRange)
+}
+
+// DockerPruneMode is "off", "daily" or "weekly" (default weekly).
+func (s Settings) DockerPruneMode() string {
+	if s.DockerPrune == "" {
+		return "weekly"
+	}
+	return s.DockerPrune
+}
+
+// DockerPruneHoursN is the minimum age, in hours, of what the prune removes.
+func (s Settings) DockerPruneHoursN() int {
+	return intSetting(s.DockerPruneHours, defaultPruneHours, pruneRange)
+}
+
+// DockerBlocksMetadata reports whether the cloud-metadata block rule is wanted.
+func (s Settings) DockerBlocksMetadata() bool { return s.DockerBlockMetadata != "" }
 
 // ---- password hashing (Argon2id, OWASP-recommended family) ----
 
@@ -206,7 +316,77 @@ func Validate(s Settings) error {
 	if cloudflare.GlobalKeyRe.MatchString(s.CloudflareToken) && s.CloudflareEmail == "" {
 		return errors.New("Cloudflare: a Global API Key exige o e-mail da conta (um API Token não precisa)")
 	}
-	return validateAI(s)
+	if err := validateAI(s); err != nil {
+		return err
+	}
+	return validateDocker(s)
+}
+
+// validateDocker checks the Docker settings. Empty numeric values are allowed (they mean the
+// default); a value that is present must be a number inside its bounds.
+func validateDocker(s Settings) error {
+	if s.DockerSocket != "" {
+		if err := validateAbsDir("socket do Docker", s.DockerSocket); err != nil {
+			return err
+		}
+		// A non-default path that exists must be a socket. The default is not checked here: a
+		// stray directory at /var/run/docker.sock must not block saving unrelated settings.
+		if s.DockerSocket != DefaultDockerSocket {
+			if err := CheckDockerSocket(s.DockerSocket); err != nil {
+				return err
+			}
+		}
+	}
+	for _, f := range []struct {
+		label, v string
+		r        [2]int
+	}{
+		{"versões mantidas", s.DockerKeepReleases, keepRange},
+		{"tempo para o contêiner ficar saudável", s.DockerHealthTimeout, healthRange},
+		{"tempo de escoamento", s.DockerDrainSeconds, drainRange},
+		{"limite de processos", s.DockerPidsLimit, pidsRange},
+		{"builds simultâneos", s.DockerMaxBuilds, buildsRange},
+		{"idade da limpeza", s.DockerPruneHours, pruneRange},
+	} {
+		if f.v == "" {
+			continue
+		}
+		if n, err := strconv.Atoi(f.v); err != nil || n < f.r[0] || n > f.r[1] {
+			return fmt.Errorf("Docker, %s: informe um número de %d a %d", f.label, f.r[0], f.r[1])
+		}
+	}
+	if !slices.Contains([]string{"", "off", "daily", "weekly"}, s.DockerPrune) {
+		return errors.New("Docker, limpeza automática: use off, daily ou weekly")
+	}
+	if s.DockerBlockMetadata != "" && s.DockerBlockMetadata != "1" {
+		return errors.New("Docker, bloqueio do endereço de metadados: valor inválido")
+	}
+	if s.DockerHostSubnet != "" {
+		if err := validate.SubnetRange(s.DockerHostSubnet, 16, 24); err != nil {
+			return fmt.Errorf("Docker, rede dos bancos do servidor: %w", err)
+		}
+	}
+	if p := s.DockerImagePrefix; p != "" {
+		if !strings.HasSuffix(p, "/") || validate.ImageRef(p+"x", "") != nil {
+			return errors.New("Docker, prefixo das imagens base: use um registro e caminho terminados em /, como mirror.gcr.io/library/")
+		}
+	}
+	return nil
+}
+
+// CheckDockerSocket reports an error when p exists but is not a unix socket (a directory made by
+// a bind mount gone wrong, a regular file). A path that does not exist yet is fine: the daemon
+// may simply not be installed or started.
+func CheckDockerSocket(p string) error {
+	// Stat follows links: /run vs /var/run aliases and relocated sockets are common.
+	fi, err := os.Stat(p)
+	if err != nil {
+		return nil
+	}
+	if fi.Mode()&os.ModeSocket == 0 {
+		return fmt.Errorf("socket do Docker: %s existe mas não é um socket", p)
+	}
+	return nil
 }
 
 // validateAI checks the assistant's settings; the key and the model may stay empty (assistant off).
@@ -260,6 +440,7 @@ func CheckSystem() []Check {
 		{Name: "runuser", OK: have("runuser"), Hint: "apt install util-linux", Optional: true},
 		{Name: "nginx", OK: have("nginx"), Hint: "apt install nginx — necessário para domínios", Optional: true},
 		{Name: "certbot", OK: have("certbot"), Hint: "apt install certbot — necessário para SSL automático", Optional: true},
+		{Name: "docker", OK: have("docker"), Hint: "opcional: necessário só para apps e bancos em contêiner; instale na aba Docker do painel", Optional: true},
 	}
 }
 

@@ -33,7 +33,7 @@ Convenção: em `NOME` você coloca o nome da app ou do banco; `--opção VALOR`
 |---|---|---|---|
 | `apps list` | Lista as apps com estado e domínio | | `brpanel apps list --json` |
 | `apps show NOME` | Configuração e estado de uma app (sem as variáveis) | | `brpanel apps show loja` |
-| `apps create` | Cria a app a partir de um repositório Git e já faz o 1º deploy | `--repo URL` (obrigatória), `--name`, `--env CHAVE=VALOR` (repetível), `--wait`, `--timeout SEGUNDOS` e as opções de configuração abaixo | `brpanel apps create --repo https://github.com/exemplo/loja --name loja --domain loja.example.com --wait` |
+| `apps create` | Cria a app a partir de um repositório Git e já faz o 1º deploy | `--repo URL` (obrigatória, ou `--image IMAGEM` ou `--dockerfile CAMINHO` com `--runtime docker`), `--name`, `--env CHAVE=VALOR` (repetível), `--wait`, `--timeout SEGUNDOS` e as opções de configuração abaixo | `brpanel apps create --repo https://github.com/exemplo/loja --name loja --domain loja.example.com --wait` |
 | `apps set NOME` | Muda a configuração (só o que você passar). Vale após `apps deploy` | `--repo URL` e as opções de configuração abaixo | `brpanel apps set loja --replicas 2 --memory-mb 512` |
 | `apps deploy NOME` | Baixa o código, faz o build e reinicia | `--wait`, `--timeout SEGUNDOS`, `--clean` (refaz do zero, demora mais) | `brpanel apps deploy loja --wait` |
 | `apps wait NOME` | Espera o deploy em andamento; sai com erro se falhar | `--timeout SEGUNDOS` | `brpanel apps wait loja` |
@@ -41,7 +41,15 @@ Convenção: em `NOME` você coloca o nome da app ou do banco; `--opção VALOR`
 | `apps stop NOME` | Desliga a app (o site sai do ar) | | `brpanel apps stop loja` |
 | `apps restart NOME` | Reinicia (com várias instâncias, uma por vez) | | `brpanel apps restart loja` |
 | `apps logs NOME` | Mostra o log | `--kind service` (app rodando) ou `--kind deploy` (último deploy), `--lines N` (10 a 5000) | `brpanel apps logs loja --kind deploy --lines 100` |
+| `apps releases NOME` | Lista as versões de um app Docker (uma por deploy) e diz quais podem voltar | | `brpanel apps releases loja` |
+| `apps rollback NOME [VERSAO]` | Volta um app Docker a uma versão anterior (padrão: a anterior), sem build; a atual segue no ar até a antiga ficar saudável | `--yes` obrigatório | `brpanel apps rollback loja 3 --yes` |
+| `apps exec NOME -- COMANDO` | Roda um comando dentro do contêiner de um app Docker (até 100 s e 256 KiB); sai com erro se o código não for 0 | `--instance N`, `--service NOME`, `--argv` (sem shell, para imagens sem sh) | `brpanel apps exec loja -- 'ls -la /app'` |
 | `apps delete NOME` | Exclui a app, o serviço, o site **e as pastas de armazenamento com os backups delas**. Não apaga bancos | `--yes` obrigatório | `brpanel apps delete loja --yes` |
+| `apps hook NOME` | URL de deploy para CI: ativa e mostra o segredo **uma vez** (é segredo, não repita na conversa) | `--regenerate` (troca o segredo), `--off` (desativa) | `brpanel apps hook loja` |
+| `apps jobs NOME` | Lista as tarefas agendadas (cron) do app: agenda, estado, última e próxima execução | `--runs TAREFA` (histórico e saída das últimas execuções de uma tarefa) | `brpanel apps jobs loja --runs limpeza` |
+| `apps job-add NOME TAREFA` | Cria uma tarefa agendada: comando que roda sozinho no horário (cron de 5 campos, hora do servidor). Em app Docker roda dentro do contêiner | `--schedule CRON` obrigatória (ex.: `'0 3 * * *'`, `@daily`), `--command COMANDO` obrigatório (`sh -c`, até 2000 caracteres), `--service SERVICO` (compose), `--timeout SEGUNDOS` (padrão 600, máximo 3600) | `brpanel apps job-add loja limpeza --schedule '0 3 * * *' --command 'node scripts/limpa.js'` |
+| `apps job-run NOME TAREFA` | Roda a tarefa agora, em segundo plano; veja o resultado com `apps jobs NOME --runs TAREFA` | | `brpanel apps job-run loja limpeza` |
+| `apps job-remove NOME TAREFA` | Remove a tarefa e o histórico dela | `--yes` obrigatório | `brpanel apps job-remove loja limpeza --yes` |
 
 **Opções de configuração** (valem em `apps create` e `apps set`): `--branch BRANCH` (padrão `main`),
 `--root PASTA` (monorepo: pasta da app no repositório, como `apps/web`), `--watch PADROES` (monorepo:
@@ -51,6 +59,62 @@ painel escolhe), `--build COMANDO`, `--start COMANDO` (use `$PORT` e `$HOST`), `
 diante; 100 = uma CPU), `--rate-limit REQ_S` (0 = desligado), `--auto-deploy` / `--no-auto-deploy`,
 `--autoscale` / `--no-autoscale`, `--scale-min N`, `--scale-max N`, `--scale-cpu PCT` (10 a 95),
 `--scale-mem PCT` (0 = ignorar, ou 10 a 95).
+
+**Apps Docker** (opções de `apps create` e `apps set`): `--runtime systemd|docker` (padrão `systemd`;
+só vale ao criar, o runtime não muda depois), `--image IMAGEM` (imagem pronta, como `nginx:1.27`;
+obrigatória com `--runtime docker`), `--registry NOME` (registro cadastrado em `docker registry-list`),
+`--container-port PORTA` (porta DENTRO do contêiner; `--port` é a porta no servidor), `--cmd TEXTO`
+(troca o CMD da imagem, sem `sh -c`), `--health-path /CAMINHO` (o deploy só troca de versão quando esse
+caminho responde 2xx/3xx), `--health-host HOST`, `--health-any` / `--no-health-any` (aceita qualquer
+status abaixo de 500), `--strategy bluegreen|recreate` (bluegreen troca sem parada e exige domínio;
+recreate troca no lugar), `--hardening standard|strict|permissive`, `--cap-add CAP` (repetível, só as
+capabilities permitidas) e `--read-only` / `--no-read-only`. Um deploy novo sobe a versão nova ao
+lado da antiga e só troca se ela ficar saudável; se falhar, a antiga continua no ar. Exemplo:
+`brpanel apps create --runtime docker --image nginx:1.27 --name site --domain site.example.com --container-port 80 --wait`.
+
+**Portas TCP/UDP cruas** (apps Docker que não são HTTP: SMTP, MQTT, TURN, jogos): `--publish
+PORTA_DO_SERVIDOR:PORTA_DO_CONTÊINER[/udp]` (repetível; a lista informada substitui a anterior;
+`--unpublish` remove todas). Por padrão a porta fica só em `127.0.0.1`. Para abrir ao mundo escreva
+`0.0.0.0:PORTA:PORTA` e confirme com `--publish-public`; portas abaixo de 1024 pedem `--publish-low`;
+22, 80 e 443 nunca. ATENÇÃO: o Docker publica antes do UFW, então `ufw deny` não protege uma porta
+aberta ao mundo (use uma regra na cadeia `DOCKER-USER`). Com portas publicadas o app usa a estratégia
+`recreate` e uma instância só. Exemplo:
+`brpanel apps set smtp --publish 0.0.0.0:2525:25 --publish-public`.
+
+**Construir de um Dockerfile** (no lugar de `--image`, com `--runtime docker`): `--dockerfile CAMINHO`
+(Dockerfile do repositório, relativo à raiz do projeto; exige `--repo`), `--context PASTA` (pasta enviada
+ao build; o Dockerfile precisa estar dentro dela), `--target ESTAGIO`, `--build-arg CHAVE=VALOR`
+(repetível; visível no histórico da imagem, nomes com SENHA, SECRET, TOKEN ou KEY são recusados; a lista
+informada substitui a anterior), `--build-secret NOME` (repetível; nome de uma variável da app entregue
+ao build como segredo do BuildKit, fora da imagem; a variável precisa existir em `--env`),
+`--platform linux/amd64` e `--pull` / `--no-pull` (busca de novo as imagens base; vale sempre para
+`latest`). Os builds rodam um por vez. Exemplo:
+`brpanel apps create --runtime docker --dockerfile Dockerfile --repo https://github.com/exemplo/api --name api --domain api.example.com --container-port 3000 --build-arg NODE_ENV=production --env NPM_TOKEN=valor --build-secret NPM_TOKEN --wait`.
+
+**Sem Dockerfile no repositório** (no lugar de `--image` e `--dockerfile`, com `--runtime docker`):
+`--source auto` (exige `--repo`). O painel reconhece o tipo do projeto (Node.js com npm/pnpm/yarn/bun,
+Go, Python, Rust, Ruby, PHP ou site estático), gera o Dockerfile (usuário sem privilégios, cache de
+dependências, o app lê `$PORT`) e constrói a imagem. `--build COMANDO` (só Node.js), `--start COMANDO`
+(roda dentro do contêiner), `--root PASTA` (monorepo: o build usa o repositório inteiro e roda nessa
+pasta), `--container-port PORTA` e `--platform linux/amd64` continuam valendo; vazios, o painel deriva
+tudo dos arquivos do projeto a cada deploy. Se o repositório já tem um Dockerfile, prefira
+`--dockerfile`. Exemplo:
+`brpanel apps create --runtime docker --source auto --repo https://github.com/exemplo/site --name site --domain site.example.com --wait`.
+
+**Docker Compose** (no lugar de `--image` e `--dockerfile`, com `--runtime docker`): `--source compose`, ou
+direto `--compose-file CAMINHO` (arquivo do repositório, relativo à raiz do projeto; sem ele o painel
+procura compose.yaml, compose.yml, docker-compose.yaml e docker-compose.yml; exige `--repo`) ou
+`--compose-inline-file ARQUIVO` (lê um arquivo do SEU computador e o guarda no painel; dispensa `--repo`,
+mas exige `--name`). `--compose-service NOME` escolhe o serviço de entrada (o que recebe as visitas pelo
+domínio; padrão: o único que declara uma porta) e `--compose-port PORTA` a porta dele dentro do contêiner.
+O painel confere o arquivo contra uma lista do que é permitido e roda a cópia conferida: sem `privileged`,
+sem o socket do Docker, sem binds de pastas do servidor, sem portas publicadas (só o serviço de entrada,
+em 127.0.0.1, atrás do domínio), imagens que o arquivo declara são baixadas e as com `build:` são
+construídas. Cada serviço recebe limites de memória e processos, `init`, `no-new-privileges` e logs
+rotacionados. Volumes nomeados viram pastas em Armazenamento (com backup). Uma instância de cada
+serviço: não há `--replicas` nem autoscale. Se a versão nova não subir, a anterior volta sozinha.
+`apps exec NOME --service SERVICO -- COMANDO` roda um comando em um serviço. Exemplo:
+`brpanel apps create --runtime docker --compose-file deploy/compose.yaml --repo https://github.com/exemplo/pilha --name pilha --domain pilha.example.com --compose-service web --compose-port 3000 --wait`.
 
 ## Variáveis de ambiente
 
@@ -77,7 +141,7 @@ diante; 100 = uma CPU), `--rate-limit REQ_S` (0 = desligado), `--auto-deploy` / 
 |---|---|---|---|
 | `dbs list` | Lista os bancos | | `brpanel dbs list` |
 | `dbs show NOME` | Estado do banco e as referências `${{...}}` para as apps | | `brpanel dbs show pg` |
-| `dbs create` | Cria um banco (o servidor do banco precisa estar instalado) | `--kind` (`postgres`, `mysql`, `mariadb`, `mongodb`, `redis`) e `--name NOME`, os dois obrigatórios | `brpanel dbs create --kind postgres --name pg` |
+| `dbs create` | Cria um banco: serviço systemd (o programa do banco precisa estar instalado) ou contêiner Docker (só precisa do Docker rodando) | `--kind` (`postgres`, `mysql`, `mariadb`, `mongodb`, `redis`) e `--name NOME`, os dois obrigatórios; `--runtime systemd` (padrão) ou `--runtime docker`; `--version TAG` escolhe a imagem do contêiner (ex. `17`; só com `--runtime docker`; `mysql` usa a imagem do MariaDB) | `brpanel dbs create --kind redis --name cache --runtime docker` |
 | `dbs start NOME` | Liga o banco | | `brpanel dbs start pg` |
 | `dbs stop NOME` | Desliga o banco | | `brpanel dbs stop pg` |
 | `dbs restart NOME` | Reinicia o banco | | `brpanel dbs restart pg` |
@@ -85,13 +149,13 @@ diante; 100 = uma CPU), `--rate-limit REQ_S` (0 = desligado), `--auto-deploy` / 
 | `dbs regenerate NOME` | Troca a senha do banco; as apps que o usam precisam de novo deploy | `--yes` obrigatório | `brpanel dbs regenerate pg --yes` |
 | `dbs delete NOME` | Exclui o banco **e todos os dados** | `--yes` obrigatório | `brpanel dbs delete pg --yes` |
 
-## Templates (apps prontos, sem Docker)
+## Templates (apps prontos, systemd ou Docker)
 
 | Comando | Para quê | Opções | Exemplo |
 |---|---|---|---|
-| `templates list` | Lista os templates (n8n, Uptime Kuma, Gitea) | | `brpanel templates list` |
+| `templates list` | Lista os templates (n8n, Uptime Kuma, Gitea, Vaultwarden, Grafana, WordPress…) e como cada um roda | | `brpanel templates list` |
 | `templates show ID` | O que instala, o que precisa e o que fazer depois | | `brpanel templates show n8n` |
-| `templates install ID` | Instala como app nova | `--name NOME`, `--domain DOMINIO`, `--version VERSAO`, `--wait`, `--timeout SEGUNDOS` | `brpanel templates install n8n --domain flows.example.com --wait` |
+| `templates install ID` | Instala como app nova | `--name NOME`, `--domain DOMINIO`, `--version VERSAO`, `--runtime systemd|docker`, `--wait`, `--timeout SEGUNDOS` | `brpanel templates install vaultwarden --domain senhas.example.com --runtime docker --wait` |
 
 ## Acesso remoto e tokens
 
@@ -104,6 +168,27 @@ diante; 100 = uma CPU), `--rate-limit REQ_S` (0 = desligado), `--auto-deploy` / 
 | `tokens create` | Cria um token; o segredo aparece só desta vez | `--name NOME` obrigatória | `brpanel tokens create --name notebook` |
 | `tokens revoke ID` | Revoga um token na hora (ID vem de `tokens list`) | `--yes` obrigatório | `brpanel tokens revoke 2 --yes` |
 
+## Notificações
+
+| Comando | Para quê | Opções | Exemplo |
+|---|---|---|---|
+| `notify list` | Lista os canais de aviso (endereços e tokens nunca aparecem) | | `brpanel notify list` |
+| `notify add NOME` | Cria um canal (Discord, Slack, Telegram, ntfy ou webhook). Sem `--topics`, recebe tudo menos "backup concluído" | `--type` (`discord`, `slack`, `telegram`, `ntfy`, `webhook`) obrigatória, `--url ENDERECO` (https), `--token TOKEN`, `--chat ID`, `--topics LISTA`, `--apps LISTA`, `--private` (ntfy/webhook em rede interna) | `brpanel notify add equipe --type discord --url https://discord.com/api/webhooks/123/exemplo --topics deploy_fail,backup_fail` |
+| `notify test NOME` | Envia uma mensagem de teste e diz se chegou | | `brpanel notify test equipe` |
+| `notify remove NOME` | Remove o canal | `--yes` obrigatório | `brpanel notify remove equipe --yes` |
+
+## Backups no S3
+
+| Comando | Para quê | Opções | Exemplo |
+|---|---|---|---|
+| `backup-target list` | Lista os destinos S3 (AWS S3, MinIO, Backblaze B2, R2...); a chave secreta nunca aparece | | `brpanel backup-target list` |
+| `backup-target add NOME` | Cria um destino S3. A chave secreta vem pela entrada padrão, nunca na linha de comando | `--endpoint ENDERECO`, `--bucket BUCKET`, `--access-key CHAVE`, `--secret-stdin` (os quatro obrigatórios), `--region REGIAO`, `--prefix PASTA`, `--keep N` (1 a 365, padrão 14), `--path-style on\|off` (padrão `on`; `off` para AWS S3) | `printf '%s' 'chave-secreta-de-exemplo' \| brpanel backup-target add nuvem --endpoint https://minio.example.com --bucket backups --access-key AKEXEMPLO --secret-stdin --keep 7` |
+| `backup-target test NOME` | Confere o acesso: lista o bucket, grava e apaga um arquivo pequeno | | `brpanel backup-target test nuvem` |
+| `backup-target remove NOME` | Remove o destino; apps e bancos voltam a guardar backups só no servidor e os arquivos já enviados ficam no bucket | `--yes` obrigatório | `brpanel backup-target remove nuvem --yes` |
+| `backup-target use DESTINO\|off` | Faz os próximos backups de uma app (volumes) ou de um banco também irem para o destino; `off` volta a só no servidor | `--app NOME` ou `--db NOME` | `brpanel backup-target use nuvem --app loja` |
+| `backup-target files` | Lista os backups de uma app ou banco que estão no destino | `--app NOME` ou `--db NOME` | `brpanel backup-target files --db pg --json` |
+| `backup-target fetch ARQUIVO` | Baixa um backup do S3 para a lista local; depois restaure pelo painel | `--app NOME` ou `--db NOME` | `brpanel backup-target fetch 20240101-000000.sql.gz --db pg` |
+
 ## Cache de builds
 
 | Comando | Para quê | Opções | Exemplo |
@@ -111,6 +196,20 @@ diante; 100 = uma CPU), `--rate-limit REQ_S` (0 = desligado), `--auto-deploy` / 
 | `cache status` | Espaço do cache de pacotes (npm, pip, Go, Cargo...), por ferramenta | | `brpanel cache status` |
 | `cache prune` | Apaga o que ninguém usa há N dias (recusa se há deploy rodando) | `--days DIAS` (0 a 3650, padrão 30) | `brpanel cache prune --days 7` |
 | `cache clear` | Esvazia todo o cache; o próximo build baixa tudo de novo | `--yes` obrigatório | `brpanel cache clear --yes` |
+
+## Docker
+
+| Comando | Para quê | Opções | Exemplo |
+|---|---|---|---|
+| `docker status` | Estado do Docker (instalado, rodando, versão, buildx, compose, contagens) e avisos; o Docker é opcional | | `brpanel docker status` |
+| `docker install` | Instala o Docker Engine (Ubuntu/Debian) ou confere o que já existe; nunca remove pacotes | `--wait` | `brpanel docker install --wait` |
+| `docker registry-list` | Registros de imagens salvos (a senha nunca aparece) | | `brpanel docker registry-list` |
+| `docker registry-add NOME` | Salva o login de um registro; senha lida da entrada padrão | `--server HOST`, `--user USUARIO`, `--password-stdin` | `printf '%s' 'token-de-exemplo' \| brpanel docker registry-add ghcr --server ghcr.io --user meu-usuario --password-stdin` |
+| `docker registry-remove NOME` | Remove um registro (recusa se um app o usa) | `--yes` obrigatório | `brpanel docker registry-remove ghcr --yes` |
+| `docker ps` | Contêineres (do painel e de fora) com estado, dono e portas; portas PÚBLICA respondem para a internet; sem variáveis nem comandos | `--all` inclui os parados | `brpanel docker ps --all` |
+| `docker images` | Imagens com tamanho e uso; `brpanel/…` são as versões dos apps (para reverter) | | `brpanel docker images` |
+| `docker df` | Disco usado pelo Docker (imagens, volumes, cache), espaço livre e última limpeza | `--refresh` mede de novo | `brpanel docker df` |
+| `docker prune` | Limpa o Docker preservando as versões dos apps; recusa durante deploy; volumes perdem dados | `--images`, `--cache`, `--containers`, `--all-images`, `--volumes`, `--yes` obrigatório | `brpanel docker prune --images --cache --yes` |
 
 ## Avançado
 

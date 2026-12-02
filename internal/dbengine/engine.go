@@ -145,7 +145,14 @@ func engineOf(k Kind) (engine, error) {
 // runner executes the engines' tools. Server-side programs (initdb, mariadb-install-db…) run as
 // the unprivileged database user; clients run as the panel user and receive secrets only through
 // environment variables or 0600 temp files, never argv.
-type runner struct{ runUser string }
+//
+// For a database in a container the same client logic runs inside it: ct routes run, out and
+// outStdin through docker exec, where the client programs are on PATH and the engine listens on
+// its own port (see dockerOps).
+type runner struct {
+	runUser string
+	ct      *containerRunner
+}
 
 func (r runner) command(ctx context.Context, asUser bool, env []string, name string, args ...string) *exec.Cmd {
 	if asUser && r.runUser != "" && os.Geteuid() == 0 {
@@ -160,6 +167,9 @@ func (r runner) command(ctx context.Context, asUser bool, env []string, name str
 
 func (r runner) run(ctx context.Context, log io.Writer, asUser bool, env []string, name string, args ...string) error {
 	fmt.Fprintf(log, "$ %s %s\n", filepath.Base(name), strings.Join(args, " "))
+	if r.ct != nil {
+		return r.ct.run(ctx, log, env, name, args...)
+	}
 	c := r.command(ctx, asUser, env, name, args...)
 	c.Stdout, c.Stderr = log, log
 	if err := c.Run(); err != nil {
@@ -170,7 +180,18 @@ func (r runner) run(ctx context.Context, log io.Writer, asUser bool, env []strin
 
 // out runs a client program and returns trimmed stdout; stderr is part of the error.
 func (r runner) out(ctx context.Context, env []string, name string, args ...string) (string, error) {
+	return r.outStdin(ctx, env, nil, name, args...)
+}
+
+// outStdin is out with input on stdin: values that must not appear in argv travel here.
+func (r runner) outStdin(ctx context.Context, env []string, stdin io.Reader, name string, args ...string) (string, error) {
+	if r.ct != nil {
+		return r.ct.out(ctx, env, stdin, name, args...)
+	}
 	c := r.command(ctx, false, env, name, args...)
+	if stdin != nil {
+		c.Stdin = stdin
+	}
 	var stdout, stderr bytes.Buffer
 	c.Stdout, c.Stderr = &stdout, &stderr
 	if err := c.Run(); err != nil {

@@ -169,7 +169,7 @@ details.advanced > md-outlined-text-field + md-outlined-text-field { margin-top:
 .badge--lg { width: 56px; height: 56px; border-radius: 16px; font-size: 17px; }
 .badge--sm { width: 28px; height: 28px; border-radius: 8px; font-size: 11px; }
 .b-js { --brand: #3c873a; } .b-go { --brand: #007d9c; } .b-py { --brand: #3776ab; } .b-rb { --brand: #cc342d; }
-.b-rs { --brand: #b7410e; } .b-php { --brand: #777bb3; } .b-ht { --brand: #e34f26; } .b-app { --brand: var(--muted); }
+.b-rs { --brand: #b7410e; } .b-php { --brand: #777bb3; } .b-ht { --brand: #e34f26; } .b-app { --brand: var(--muted); } .b-docker { --brand: #1d63ed; }
 .b-postgres { --brand: #336791; } .b-mysql { --brand: #00758f; } .b-mongodb { --brand: #47a248; } .b-redis { --brand: #dc382d; }
 
 /* ---------- servidor: canvas of services ---------- */
@@ -456,3 +456,9 @@ md-select-option, md-menu-item { --md-menu-item-label-text-font: var(--font); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; scroll-behavior: auto !important; }
 }
+.dk-wrap { overflow-x: auto; }
+.dk-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.dk-table th { text-align: left; color: var(--muted); font-weight: 500; padding: 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.dk-table td { padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; word-break: break-word; }
+.dk-table form { margin: 0; }
+.dk-act { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }

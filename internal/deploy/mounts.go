@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/viniciusdev772/br_panel/internal/store"
-	"github.com/viniciusdev772/br_panel/internal/systemd"
 	"github.com/viniciusdev772/br_panel/internal/validate"
 	"github.com/viniciusdev772/br_panel/internal/volume"
 )
@@ -248,7 +247,7 @@ func (d *Deployer) BackupVolumes(app, reason string) error {
 		dir := d.Paths.VolumeBackupDir(app)
 		if err := os.MkdirAll(dir, 0o750); err != nil {
 			fmt.Fprintf(log, "FALHOU: %v\n", err)
-			d.record(app, "Backup dos volumes falhou")
+			d.recordT(store.TopicBackupFail, "error", app, "Backup dos volumes falhou")
 			return
 		}
 		now := time.Now()
@@ -256,12 +255,13 @@ func (d *Deployer) BackupVolumes(app, reason string) error {
 			src := d.Paths.VolumeDir(app, mo.Name)
 			if err := archiveVolume(src, filepath.Join(dir, volume.FileName(mo.Name, now))); err != nil {
 				fmt.Fprintf(log, "%s: FALHOU: %v\n", mo.Name, err)
-				d.record(app, "Backup do volume "+mo.Name+" falhou")
+				d.recordT(store.TopicBackupFail, "error", app, "Backup do volume "+mo.Name+" falhou")
 				continue
 			}
 			volume.Prune(dir, mo.Name, maxVolumeBackups)
 			fmt.Fprintf(log, "%s: backup concluído\n", mo.Name)
-			d.record(app, "Backup do volume "+mo.Name+" concluído ("+reason+")")
+			d.recordT(store.TopicBackupOK, "info", app, "Backup do volume "+mo.Name+" concluído ("+reason+")")
+			d.uploadVolumeBackup(log, app, volume.FileName(mo.Name, now))
 		}
 	}()
 	return nil
@@ -323,7 +323,7 @@ func (d *Deployer) RestoreVolume(app, file string) error {
 		fmt.Fprintf(log, "\n== restaurando o volume %s de %s ==\n", vol, file)
 		if err := d.restoreVolume(ctx, app, vol, path, log); err != nil {
 			fmt.Fprintf(log, "FALHOU: %v\n", err)
-			d.record(app, "Restauração do volume "+vol+" falhou")
+			d.recordT(store.TopicBackupFail, "error", app, "Restauração do volume "+vol+" falhou")
 			return
 		}
 		d.record(app, "Volume "+vol+" restaurado de "+file)
@@ -342,36 +342,51 @@ func (d *Deployer) restoreVolume(ctx context.Context, app, vol, backup string, l
 	if err != nil {
 		return err
 	}
-	err = volume.Extract(f, tmp)
+	a, _ := d.Store.Get(app)
+	// A container's files belong to numeric ids that mean nothing on the host: keep the owners the
+	// backup recorded and give the tree back to the image user (the active release's owner).
+	owner := ""
+	if rel, ok := d.Store.ActiveRelease(app); ok && a.IsDocker() {
+		owner = rel.Owner
+	}
+	if a.IsDocker() {
+		err = volume.ExtractNumeric(f, tmp)
+	} else {
+		err = volume.Extract(f, tmp)
+	}
 	_ = f.Close()
 	if err != nil {
 		_ = os.RemoveAll(tmp)
 		return err
 	}
-	if user := d.Settings().AppUser; user != "" {
+	if uid, gid, ok := parseOwner(owner); ok && a.IsDocker() {
+		if err := volume.ChownTreeIDs(tmp, uid, gid); err != nil {
+			_ = os.RemoveAll(tmp)
+			return err
+		}
+	} else if user := d.Settings().AppUser; user != "" && !a.IsDocker() {
 		if err := volume.ChownTree(tmp, user); err != nil {
 			_ = os.RemoveAll(tmp)
 			return err
 		}
 	}
-	a, _ := d.Store.Get(app)
-	units := systemd.ReplicaUnits(app, a.Replicas)
-	_, _ = systemd.Ctl(append([]string{"stop"}, units...)...)
+	a.Name = app
+	_ = d.StopForMaintenance(a) // best effort, like before: the swap below still has to be attempted
 	fmt.Fprintln(log, "instâncias paradas para trocar a pasta")
 	old := dir + ".old"
 	_ = os.RemoveAll(old)
 	if err := os.Rename(dir, old); err != nil && !os.IsNotExist(err) {
 		_ = os.RemoveAll(tmp)
-		_, _ = systemd.Ctl(append([]string{"start"}, units...)...)
+		_ = d.StartAfter(a)
 		return err
 	}
 	if err := os.Rename(tmp, dir); err != nil {
 		_ = os.Rename(old, dir)
-		_, _ = systemd.Ctl(append([]string{"start"}, units...)...)
+		_ = d.StartAfter(a)
 		return err
 	}
 	_ = os.RemoveAll(old)
-	_, err = systemd.Ctl(append([]string{"start"}, units...)...)
+	err = d.StartAfter(a)
 	fmt.Fprintln(log, "instâncias iniciadas de novo")
 	return err
 }
@@ -414,5 +429,12 @@ func (d *Deployer) volumeLog(app string) (io.Writer, func()) {
 func (d *Deployer) record(app, msg string) {
 	if d.Store != nil {
 		d.Store.AddEvent("backup", app, msg)
+	}
+}
+
+// recordT is record with the topic and level that notification channels filter on.
+func (d *Deployer) recordT(topic, level, app, msg string) {
+	if d.Store != nil {
+		d.Store.AddEventT(topic, level, "backup", app, msg)
 	}
 }

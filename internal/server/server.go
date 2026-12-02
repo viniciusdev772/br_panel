@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,6 +28,7 @@ import (
 	"github.com/viniciusdev772/br_panel/internal/githubapp"
 	"github.com/viniciusdev772/br_panel/internal/monitor"
 	"github.com/viniciusdev772/br_panel/internal/nodeenv"
+	"github.com/viniciusdev772/br_panel/internal/secretbox"
 	"github.com/viniciusdev772/br_panel/internal/settings"
 	"github.com/viniciusdev772/br_panel/internal/store"
 	"github.com/viniciusdev772/br_panel/internal/sysinfo"
@@ -45,13 +47,14 @@ type Config struct {
 
 // Server wires the HTTP handlers to the store, the deployer and the live settings.
 type Server struct {
-	cfg   Config
-	dep   *deploy.Deployer
-	dbm   *dbengine.Manager
-	node  *nodeenv.Installer
-	store *store.Store
-	auth  *auth.Auth
-	tmpl  map[string]*template.Template
+	cfg    Config
+	dep    *deploy.Deployer
+	dbm    *dbengine.Manager
+	dk     dockerOps // Docker page: install job and host actions
+	node   *nodeenv.Installer
+	store  *store.Store
+	auth   *auth.Auth
+	tmpl   map[string]*template.Template
 	assets assets // embedded static files, hashed and pre-compressed at start
 
 	setMu sync.RWMutex
@@ -70,6 +73,9 @@ type Server struct {
 	configured atomic.Bool
 	setupToken string // one-time token required by /setup, empty once configured
 	dummyHash  string // verified against when the user does not exist (timing parity)
+
+	hookFails *auth.Auth // lockout counter of the deploy URLs, apart from the login one
+	notifyQ   chan store.Event
 }
 
 // New builds a Server on top of an open store, loading the saved settings.
@@ -78,12 +84,25 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{cfg: cfg, store: st, auth: auth.New()}
+	// The key seals registry passwords and the environment saved with releases. It is opened here,
+	// not in cmd/brpanel, so that every Server (tests included) has one.
+	box, err := secretbox.Open(cfg.DataDir)
+	if err != nil {
+		return nil, fmt.Errorf("chave de criptografia: %w", err)
+	}
+	st.UseKey(box)
+	s := &Server{cfg: cfg, store: st, auth: auth.New(), hookFails: auth.New(), notifyQ: make(chan store.Event, notifyQueue)}
 	s.auth.Persist(st) // sessions survive a restart (every panel update restarts it)
 	s.dep = deploy.New(st, cfg.DataDir, s.settings, s.githubApp)
 	s.node = nodeenv.New(filepath.Join(cfg.DataDir, "nvm"), func() string { return s.settings().AppUser }, func() string { return s.settings().NodeVersion })
 	s.dep.Node = s.node
 	s.dbm = dbengine.New(st, cfg.DataDir, s.settings)
+	s.dbm.Docker = s.dep.Docker
+	s.dbm.SaveHostSubnet = s.saveHostSubnet
+	s.dep.DBs = s.dbm
+	s.initDockerOps()
+	s.dep.Upload, s.dep.Download = s.uploadBackup, s.downloadBackup // S3 destinations of the backups
+	s.dbm.Upload, s.dbm.Download = s.uploadBackup, s.downloadBackup
 	s.dummyHash, _ = settings.HashPassword(auth.RandomToken(16))
 	if err := s.applySettings(set); err != nil {
 		return nil, err
@@ -98,11 +117,16 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 
 // Run starts the background workers and serves HTTP until ctx is cancelled.
 func (s *Server) Run(ctx context.Context) error {
-	go monitor.Run(ctx, s.store)
+	go monitor.Run(ctx, s.store, s.dep.Docker)
 	go autoscale.Run(ctx, s.store, s.dep)
 	go s.dbm.RunScheduler(ctx)
 	go s.dep.RunVolumeScheduler(ctx)
+	go s.dep.Reconcile(ctx)
+	go s.dep.RunJobScheduler(ctx)
+	go s.dep.RunDockerJanitor(ctx)
+	go s.dep.RunDockerWatcher(ctx)
 	go s.serveCLI(ctx)
+	s.startNotifier(ctx)
 	if s.configured.Load() {
 		if s.settings().PanelDomain != "" {
 			go s.publishPanel()
@@ -143,6 +167,14 @@ func (s *Server) settings() settings.Settings {
 	s.setMu.RLock()
 	defer s.setMu.RUnlock()
 	return s.set
+}
+
+// saveHostSubnet persists the supernet of the host-database networks through the settings
+// snapshot (so the next edit of /settings does not erase it).
+func (s *Server) saveHostSubnet(cidr string) error {
+	set := s.settings()
+	set.DockerHostSubnet = cidr
+	return s.applySettings(set)
 }
 
 func (s *Server) githubApp() *githubapp.Client {
@@ -188,12 +220,16 @@ func (s *Server) loadTemplates() error {
 			}
 			return m
 		},
-		"bytes": humanBytes,
-		"iso":   func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
-		"join":  strings.Join,
-		"split": strings.Split,
+		"bytes":          humanBytes,
+		"iso":            func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
+		"join":           strings.Join,
+		"split":          strings.Split,
+		"hasCap":         func(list []string, c string) bool { return slices.Contains(list, c) },
+		"publishLines":   publishLines,
+		"tplVersionHint": tplVersionHint,
+		"tplHasVersion":  tplHasVersion,
 	}
-	for _, page := range []string{"login", "apps", "app_form", "app", "github", "github_create", "github_done", "settings", "database", "database_new", "cli", "templates", "template", "ai"} {
+	for _, page := range []string{"login", "apps", "app_form", "app", "github", "github_create", "github_done", "settings", "database", "database_new", "cli", "templates", "template", "ai", "docker", "integrations"} {
 		t, err := template.New("").Funcs(funcs).ParseFS(web.FS, "templates/layout.html", "templates/"+page+".html")
 		if err != nil {
 			return err
@@ -213,12 +249,47 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /setup", s.handleSetup)
 	mux.HandleFunc("GET /settings", s.protected(s.handleSettingsForm))
 	mux.HandleFunc("POST /settings", s.protected(s.handleSettings))
+	mux.HandleFunc("GET /docker", s.protected(s.handleDocker))
+	mux.HandleFunc("GET /api/docker", s.protected(s.handleAPIDocker))
+	mux.HandleFunc("POST /docker/install", s.protected(s.handleDockerInstall))
+	mux.HandleFunc("GET /docker/install/log", s.protected(s.handleDockerInstallLog))
+	mux.HandleFunc("POST /docker/settings", s.protected(s.handleDockerSettings))
+	mux.HandleFunc("POST /docker/daemon", s.protected(s.handleDockerDaemon))
+	mux.HandleFunc("POST /docker/registries", s.protected(s.handleDockerRegistryAdd))
+	mux.HandleFunc("POST /docker/registries/{id}/delete", s.protected(s.handleDockerRegistryDelete))
+	mux.HandleFunc("GET /api/docker/containers", s.protected(s.handleAPIContainers))
+	mux.HandleFunc("GET /api/docker/images", s.protected(s.handleAPIImages))
+	mux.HandleFunc("GET /api/docker/volumes", s.protected(s.handleAPIVolumes))
+	mux.HandleFunc("GET /api/docker/networks", s.protected(s.handleAPINetworks))
+	mux.HandleFunc("GET /api/docker/df", s.protected(s.handleAPIDockerDF))
+	mux.HandleFunc("GET /api/docker/exposure", s.protected(s.handleAPIDockerExposure))
+	mux.HandleFunc("POST /docker/prune", s.protected(s.handleDockerPrune))
+	mux.HandleFunc("POST /docker/{kind}/{id}/{action}", s.protected(s.handleDockerObject))
 	mux.HandleFunc("GET /ai", s.protected(s.handleAIPage))
 	mux.HandleFunc("POST /ai/chat", s.protected(s.handleAIChat))
 	mux.HandleFunc("GET /api/cache", s.protected(s.handleAPICache))
 	mux.HandleFunc("POST /cache/prune", s.protected(s.handleCachePrune))
 	mux.HandleFunc("POST /cache/clear", s.protected(s.handleCacheClear))
 	mux.HandleFunc("POST /webhooks/github", s.handleGitHubWebhook)
+	mux.HandleFunc("POST /hooks/deploy/{token}", s.handleDeployHook) // the secret in the path is the credential
+	mux.HandleFunc("POST /hooks/deploy", s.handleDeployHook)         // same, with Authorization: Bearer
+	mux.HandleFunc("GET /integrations", s.protected(s.handleIntegrations))
+	mux.HandleFunc("GET /api/notify", s.protected(s.handleAPINotify))
+	mux.HandleFunc("POST /notify", s.protected(s.handleNotifyAdd))
+	mux.HandleFunc("POST /notify/{id}/{action}", s.protected(s.handleNotifyAction))
+	mux.HandleFunc("GET /api/backup-targets", s.protected(s.handleAPIBackupTargets))
+	mux.HandleFunc("GET /api/backup-targets/files", s.protected(s.handleAPIRemoteBackups))
+	mux.HandleFunc("POST /backup-targets", s.protected(s.handleTargetAdd))
+	mux.HandleFunc("POST /backup-targets/{id}/{action}", s.protected(s.handleTargetAction))
+	mux.HandleFunc("POST /apps/{name}/backup-target", s.protected(s.handleAppBackupTarget))
+	mux.HandleFunc("POST /apps/{name}/backup-fetch", s.protected(s.handleAppBackupFetch))
+	mux.HandleFunc("POST /databases/{name}/backup-target", s.protected(s.handleDBBackupTarget))
+	mux.HandleFunc("POST /databases/{name}/backup-fetch", s.protected(s.handleDBBackupFetch))
+	mux.HandleFunc("POST /apps/{name}/hook", s.protected(s.handleHookManage))
+	mux.HandleFunc("GET /api/apps/{name}/jobs", s.protected(s.handleAPIJobs))
+	mux.HandleFunc("POST /apps/{name}/jobs", s.protected(s.handleJobAdd))
+	mux.HandleFunc("POST /apps/{name}/jobs/{id}/{action}", s.protected(s.handleJobAction))
+	mux.HandleFunc("GET /apps/{name}/jobs/{id}/runs", s.protected(s.handleJobRuns))
 	mux.HandleFunc("GET /github", s.protected(s.handleGitHub))
 	mux.HandleFunc("POST /github/domain", s.protected(s.handleGitHubDomain))
 	mux.HandleFunc("POST /github/publish", s.protected(s.handleGitHubPublish))
@@ -253,6 +324,10 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /tools/node/status", s.protected(s.handleNodeStatus))
 	mux.HandleFunc("POST /apps/detect", s.protected(s.handleDetect))
 	mux.HandleFunc("POST /apps/{name}/env", s.protected(s.handleEnvSave))
+	mux.HandleFunc("GET /api/apps/{name}/releases", s.protected(s.handleAPIReleases))
+	mux.HandleFunc("POST /apps/{name}/rollback", s.protected(s.handleRollback))
+	mux.HandleFunc("POST /apps/{name}/release-delete", s.protected(s.handleReleaseDelete))
+	mux.HandleFunc("POST /apps/{name}/exec", s.protected(s.handleExec))
 	mux.HandleFunc("GET /databases/new", s.protected(s.handleDBNew))
 	mux.HandleFunc("POST /databases", s.protected(s.handleDBCreate))
 	mux.HandleFunc("POST /databases/install", s.protected(s.handleDBInstall))
@@ -287,22 +362,25 @@ func securityHeaders(next http.Handler) http.Handler {
 }
 
 type page struct {
-	Title   string
-	Nav     string // active top-bar tab: arch | settings | github
-	Authed  bool
-	CSRF    string
-	Flash   string
-	Error   string
-	Apps    []store.App
-	App     store.App
-	States  map[string]string
-	State   string
-	Info    systemd.ServiceInfo
-	Host    sysinfo.HostStats
-	Latest  map[string]store.Point
-	Editing bool
-	SSL     bool
-	GH      ghStatus
+	Title         string
+	Nav           string // active top-bar tab: arch | settings | github
+	Authed        bool
+	Docker        cli.DockerInfo // /docker page
+	DockerTab     string
+	DockerPreview dockerPreview
+	CSRF          string
+	Flash         string
+	Error         string
+	Apps          []store.App
+	App           store.App
+	States        map[string]string
+	State         string
+	Info          systemd.ServiceInfo
+	Host          sysinfo.HostStats
+	Latest        map[string]store.Point
+	Editing       bool
+	SSL           bool
+	GH            ghStatus
 
 	Bdg badge
 
@@ -321,6 +399,11 @@ type page struct {
 	DB             store.Database
 	DBSpec         dbengine.Spec
 	DBVersion      string
+	DBRuntimeSel   string // new-database form: "systemd" or "docker"
+	DockerReady    bool   // the Docker daemon answers
+	DockerKind     bool   // the selected engine can run in a container
+	DockerVersion  string // version typed for a container database
+	DockerDefault  string // default image tag of the selected engine
 	Fwd            dbengine.ForwardInfo
 	Conns          []dbengine.Connection
 	Console        string
@@ -338,6 +421,8 @@ type page struct {
 	VolumeBackups  []volume.Info
 	VolumeSchedule string
 	VolumeBusy     string
+	ActiveSeq      int             // docker apps: the release number in service
+	Releases       []store.Release // docker apps: the versions, newest first
 
 	Tpls []templates.Template
 	Tpl  templates.Template
@@ -349,7 +434,21 @@ type page struct {
 	Tokens       []store.Token
 	NewToken     string // shown once, right after creation
 	NewTokenName string
-	PanelHost    string
+	HookOn       bool   // the app has a deploy URL (app page)
+	HookBase     string // address CI calls, set only when the secret is shown
+
+	Channels    []notifyView // integrations page
+	Jobs        []jobView    // "Tarefas" tab of the app page
+	Targets     []targetView // S3 backup destinations (integrations page; app and database backup sections)
+	CurTarget   string       // destination of this app or database, "" = local only
+	TargetKind  string       // app | db
+	Remote      []remoteFile // backups found at the destination, only with ?remote=1
+	RemoteShown bool
+	RemoteErr   string
+	NotifyKinds []string
+	TopicOpts   []topicOpt
+	AppNames    []string
+	PanelHost   string
 
 	SetupCode      string // setup only: code already known from the install link
 	AppUserDefault string // setup only: system user submitted silently with the form
@@ -360,7 +459,7 @@ type page struct {
 	HasCF          bool
 	HasAI          bool // an API key for the assistant is saved
 	AIReady        bool // the assistant has a model and can be used
-	Checks        []settings.Check
+	Checks         []settings.Check
 	Form           map[string]string // submitted values to refill on errors
 }
 
@@ -470,7 +569,7 @@ func (s *Server) gate(next http.Handler) http.Handler {
 				return
 			}
 		} else if p != "/setup" && !strings.HasPrefix(p, "/static/") {
-			if p == "/webhooks/github" {
+			if p == "/webhooks/github" || isHookPath(p) {
 				http.NotFound(w, r)
 				return
 			}

@@ -18,17 +18,14 @@ var catalog = []Template{
 		Requires: []string{"node", "npm"},
 		Build:    `npm install --no-audit --no-fund --no-progress --loglevel=error "n8n@$TPL_VERSION"`,
 		Start:    `N8N_PORT=$PORT N8N_LISTEN_ADDRESS=$HOST N8N_USER_FOLDER=$VOLUME_DATA ./node_modules/.bin/n8n start`,
-		Env: []EnvVar{
-			{Key: "N8N_ENCRYPTION_KEY", Secret: true},
-			{Key: "N8N_DIAGNOSTICS_ENABLED", Value: "false"},
-			{Key: "GENERIC_TIMEZONE", Value: "America/Sao_Paulo"},
-			{Key: "N8N_PROXY_HOPS", Value: "1", When: "domain"},
-			{Key: "N8N_EDITOR_BASE_URL", Value: "https://{{domain}}/", When: "domain"},
-			{Key: "WEBHOOK_URL", Value: "https://{{domain}}/", When: "domain"},
-			{Key: "N8N_SECURE_COOKIE", Value: "false", When: "nodomain"}, // plain http by IP:port has no HTTPS for the cookie
-		},
+		Env:      n8nEnv,
 		Mounts:   []Mount{{Name: "data", Target: "data"}},
 		MemoryMB: 1024,
+		Docker: &DockerPreset{
+			Image: "n8nio/n8n:{{version}}", Version: "2.50.6", VersionHint: "uma tag da imagem n8nio/n8n, como 2.50.6",
+			Port: 5678, User: "1000:1000", HealthPath: "/healthz", Env: n8nEnv,
+			Mounts: []DockerMount{{Name: "data", Target: "/home/node/.n8n"}},
+		},
 	},
 	{
 		ID: "uptime-kuma", Name: "Uptime Kuma", Category: "Monitoramento", Icon: "monitor_heart",
@@ -43,6 +40,11 @@ var catalog = []Template{
 		Start:    `UPTIME_KUMA_PORT=$PORT UPTIME_KUMA_HOST=$HOST DATA_DIR=$VOLUME_DATA/ node server/server.js`,
 		Mounts:   []Mount{{Name: "data", Target: "data"}},
 		MemoryMB: 512,
+		Docker: &DockerPreset{
+			Image: "louislam/uptime-kuma:{{version}}", Version: "2.5.13", VersionHint: "uma tag da imagem louislam/uptime-kuma, como 2.5.13",
+			Port:   3001,
+			Mounts: []DockerMount{{Name: "data", Target: "/app/data"}},
+		},
 	},
 	{
 		ID: "gitea", Name: "Gitea", Category: "Desenvolvimento", Icon: "merge_type",
@@ -55,18 +57,216 @@ var catalog = []Template{
 		Requires: []string{"curl", "git"},
 		Build:    `sh install.sh`,
 		Start:    `sh run.sh`,
-		Env: []EnvVar{
-			{Key: "GITEA__server__DISABLE_SSH", Value: "true"},
-			{Key: "GITEA__database__DB_TYPE", Value: "sqlite3"},
-			{Key: "GITEA__server__DOMAIN", Value: "{{domain}}", When: "domain"},
-			{Key: "GITEA__server__ROOT_URL", Value: "https://{{domain}}/", When: "domain"},
-			{Key: "GITEA__security__SECRET_KEY", Secret: true},
-			{Key: "GITEA__service__DISABLE_REGISTRATION", Value: "true"},
-		},
+		Env:      giteaEnv,
 		Mounts:   []Mount{{Name: "data", Target: "data"}},
+		MemoryMB: 512,
+		Docker: &DockerPreset{
+			// The rootless image runs as uid 1000 and keeps its own app.ini under /etc/gitea.
+			Image: "gitea/gitea:{{version}}-rootless", Version: "28.3.0", VersionHint: "versão do Gitea, como 28.3.0",
+			Port: 3000, HealthPath: "/api/healthz", Env: giteaEnv,
+			Mounts: []DockerMount{{Name: "data", Target: "/var/lib/gitea"}, {Name: "config", Target: "/etc/gitea"}},
+		},
+	},
+	{
+		ID: "vaultwarden", Name: "Vaultwarden", Category: "Segurança", Icon: "key",
+		Summary:     "Gerenciador de senhas compatível com o Bitwarden, leve e próprio.",
+		Description: "Roda a imagem oficial do Vaultwarden como contêiner Docker. Os cofres ficam numa pasta de armazenamento que sobrevive a deploys.",
+		Docs:        "https://github.com/dani-garcia/vaultwarden/wiki",
+		After:       "Os aplicativos Bitwarden exigem HTTPS: use um domínio com SSL. Abra o endereço e crie a sua conta; depois, para fechar o cadastro, defina SIGNUPS_ALLOWED=false nas variáveis da aplicação e faça um deploy.",
+		Docker: &DockerPreset{
+			Image: "vaultwarden/server:{{version}}", Version: "1.37.5", VersionHint: "uma tag da imagem vaultwarden/server, como 1.37.5",
+			Port: 80, HealthPath: "/alive",
+			Env: []EnvVar{
+				{Key: "DOMAIN", Value: "https://{{domain}}", When: "domain"},
+				{Key: "WEBSOCKET_ENABLED", Value: "true"},
+			},
+			Mounts: []DockerMount{{Name: "data", Target: "/data"}},
+		},
+		MemoryMB: 256,
+	},
+	{
+		ID: "grafana", Name: "Grafana", Category: "Monitoramento", Icon: "monitoring",
+		Summary:     "Painéis e alertas para métricas, logs e bancos de dados.",
+		Description: "Roda a imagem oficial do Grafana OSS como contêiner Docker. Painéis, usuários e fontes de dados ficam numa pasta de armazenamento que sobrevive a deploys.",
+		Docs:        "https://grafana.com/docs/grafana/latest/",
+		After:       "Entre com o usuário admin; a senha gerada está na variável GF_SECURITY_ADMIN_PASSWORD da aplicação (troque-a pela tela do Grafana).",
+		Docker: &DockerPreset{
+			Image: "grafana/grafana:{{version}}", Version: "13.3.2", VersionHint: "uma tag da imagem grafana/grafana, como 13.3.2",
+			Port: 3000, User: "472", HealthPath: "/api/health",
+			Env: []EnvVar{
+				{Key: "GF_SECURITY_ADMIN_PASSWORD", Secret: true},
+				{Key: "GF_USERS_ALLOW_SIGN_UP", Value: "false"},
+				{Key: "GF_ANALYTICS_REPORTING_ENABLED", Value: "false"},
+				{Key: "GF_SERVER_ROOT_URL", Value: "https://{{domain}}/", When: "domain"},
+			},
+			Mounts: []DockerMount{{Name: "data", Target: "/var/lib/grafana"}},
+		},
+		MemoryMB: 512,
+	},
+	{
+		ID: "filebrowser", Name: "File Browser", Category: "Ferramentas", Icon: "folder",
+		Summary:     "Gerenciador de arquivos pelo navegador: envia, baixa e organiza arquivos do servidor.",
+		Description: "Roda a imagem oficial do File Browser como contêiner Docker. Ele enxerga só a pasta de armazenamento \"files\" da aplicação, não o resto do servidor.",
+		Docs:        "https://filebrowser.org/",
+		After:       "Abra o endereço da aplicação. Veja nos Logs da aplicação o usuário e a senha iniciais (se não houver, o usuário é admin) e troque a senha no primeiro acesso.",
+		Docker: &DockerPreset{
+			Image: "filebrowser/filebrowser:{{version}}", Version: "v2.63.23", VersionHint: "uma tag da imagem filebrowser/filebrowser, como v2.63.23",
+			Port: 80, HealthPath: "/health",
+			Mounts: []DockerMount{{Name: "files", Target: "/srv"}, {Name: "database", Target: "/database"}},
+		},
+		MemoryMB: 128,
+	},
+	{
+		ID: "it-tools", Name: "IT Tools", Category: "Ferramentas", Icon: "construction",
+		Summary:     "Caixa de ferramentas para desenvolvedores: conversores, geradores, hashes, JWT e mais, tudo no navegador.",
+		Description: "Roda a imagem oficial do IT Tools como contêiner Docker. É um site estático: não guarda dados.",
+		Docs:        "https://it-tools.tech/",
+		After:       "Abra o endereço da aplicação e use as ferramentas.",
+		Docker: &DockerPreset{
+			Image: "corentinth/it-tools:{{version}}", Version: "2024.10.22-7ca5933", VersionHint: "uma tag da imagem corentinth/it-tools",
+			Port: 80, HealthPath: "/",
+		},
+		MemoryMB: 64,
+	},
+	{
+		ID: "adminer", Name: "Adminer", Category: "Bancos de dados", Icon: "storage",
+		Summary:     "Interface web para PostgreSQL, MySQL/MariaDB, SQLite e outros bancos.",
+		Description: "Roda a imagem oficial do Adminer como contêiner Docker. Ele não guarda dados; você informa o servidor, o usuário e a senha do banco na tela de entrada.",
+		Docs:        "https://www.adminer.org/",
+		After:       "O Adminer não tem login próprio: proteja a aplicação com senha (Nginx) antes de abrir ao público. Para que ele alcance um banco criado no painel, acrescente nas variáveis uma referência a ele, como ADMINER_DEFAULT_SERVER=${{meubanco.HOST}}.",
+		Docker: &DockerPreset{
+			Image: "adminer:{{version}}", Version: "6.3.1-standalone", VersionHint: "uma tag da imagem adminer, como 6.3.1-standalone",
+			Port: 8080, HealthPath: "/",
+		},
+		MemoryMB: 128,
+	},
+	{
+		ID: "pgweb", Name: "pgweb", Category: "Bancos de dados", Icon: "table_chart",
+		Summary:     "Cliente web leve para PostgreSQL: navegue pelas tabelas e rode consultas.",
+		Description: "Roda a imagem oficial do pgweb como contêiner Docker. Ele não guarda dados; você informa a conexão do PostgreSQL na tela inicial.",
+		Docs:        "https://github.com/sosedoff/pgweb",
+		After:       "O pgweb não tem login próprio: proteja a aplicação com senha (Nginx) antes de abrir ao público. Para alcançar um banco criado no painel, acrescente nas variáveis uma referência a ele, como PGWEB_DATABASE_URL=${{meubanco.URL}}.",
+		Docker: &DockerPreset{
+			Image: "sosedoff/pgweb:{{version}}", Version: "0.17.0", VersionHint: "uma tag da imagem sosedoff/pgweb, como 0.17.0",
+			Port: 8081,
+		},
+		MemoryMB: 128,
+	},
+	{
+		ID: "minio", Name: "MinIO", Category: "Armazenamento", Icon: "sd_storage",
+		Summary:     "Armazenamento de objetos compatível com o S3, com console web.",
+		Description: "Roda o MinIO como contêiner Docker (imagem do quay.io). O console web fica no endereço da aplicação e os objetos numa pasta de armazenamento que sobrevive a deploys. A API S3 (porta 9000) não é publicada por padrão. O projeto MinIO não publica mais imagens novas da edição comunitária: a versão fixada aqui é a última que a imagem oficial oferece.",
+		Docs:        "https://min.io/docs/minio/container/index.html",
+		After:       "Entre no console com o usuário e a senha das variáveis MINIO_ROOT_USER e MINIO_ROOT_PASSWORD da aplicação. Para usar a API S3 de fora, publique a porta 9000 nas configurações da aplicação.",
+		Docker: &DockerPreset{
+			Image: "quay.io/minio/minio:{{version}}", Version: "RELEASE.2025-04-22T22-12-26Z", VersionHint: "uma tag da imagem quay.io/minio/minio",
+			Port: 9001, Cmd: "server /data --console-address :9001", HealthPath: "/",
+			Env: []EnvVar{
+				{Key: "MINIO_ROOT_USER", Value: "admin"},
+				{Key: "MINIO_ROOT_PASSWORD", Secret: true},
+				{Key: "MINIO_BROWSER_REDIRECT_URL", Value: "https://{{domain}}", When: "domain"},
+			},
+			Mounts: []DockerMount{{Name: "data", Target: "/data"}},
+		},
+		MemoryMB: 512,
+	},
+	{
+		ID: "umami", Name: "Umami", Category: "Monitoramento", Icon: "timeline",
+		Summary:     "Estatísticas de acesso de sites, simples e que respeitam a privacidade (alternativa ao Google Analytics).",
+		Description: "Roda a imagem oficial do Umami como contêiner Docker e cria, junto, um banco PostgreSQL em contêiner (nome <app>-pg) que a aplicação usa pela variável DATABASE_URL.",
+		Docs:        "https://umami.is/docs",
+		After:       "Aguarde o banco ficar pronto e abra o endereço da aplicação. O usuário inicial é admin e a senha é umami: troque-a no primeiro acesso.",
+		Docker: &DockerPreset{
+			Image: "ghcr.io/umami-software/umami:postgresql-v{{version}}", Version: "2.20.2", VersionHint: "versão do Umami, como 2.20.2",
+			Port: 3000, HealthPath: "/api/heartbeat",
+			Env:   []EnvVar{{Key: "APP_SECRET", Secret: true}, {Key: "DISABLE_TELEMETRY", Value: "1"}},
+			Needs: []DBNeed{{Kind: "postgres", Var: "DATABASE_URL"}},
+		},
+		MemoryMB: 512,
+	},
+	{
+		ID: "wordpress", Name: "WordPress", Category: "Sites", Icon: "language",
+		Summary:     "O sistema de sites e blogs mais usado, com o banco MariaDB incluído.",
+		Description: "Sobe o WordPress (Apache + PHP) e um MariaDB juntos, como uma pilha Docker Compose gerenciada pelo painel. Arquivos e banco ficam em pastas de armazenamento que sobrevivem a deploys. A senha do banco é gerada e fica na variável DB_PASSWORD.",
+		Docs:        "https://developer.wordpress.org/advanced-administration/before-install/howto-install/",
+		After:       "Abra o endereço da aplicação e conclua a instalação do WordPress (idioma, título do site e conta de administrador).",
+		Docker: &DockerPreset{
+			Version: "6.9", VersionHint: "uma tag da imagem wordpress, como 6.9", Port: 80, ComposeService: "wordpress",
+			Env:     []EnvVar{{Key: "DB_PASSWORD", Secret: true}, {Key: "DB_ROOT_PASSWORD", Secret: true}},
+			Compose: wordpressCompose,
+		},
+		MemoryMB: 768,
+	},
+	{
+		ID: "ghost", Name: "Ghost", Category: "Sites", Icon: "article",
+		Summary:     "Plataforma de publicação para blogs e newsletters.",
+		Description: "Roda a imagem oficial do Ghost como contêiner Docker, com o banco SQLite. Conteúdo e imagens ficam numa pasta de armazenamento que sobrevive a deploys.",
+		Docs:        "https://ghost.org/docs/",
+		After:       "Informe um domínio com SSL (o Ghost usa o endereço para montar os links). Abra /ghost no endereço da aplicação para criar a conta de administrador.",
+		Docker: &DockerPreset{
+			Image: "ghost:{{version}}-alpine", Version: "6.80.0", VersionHint: "uma tag da imagem ghost, como 6.80.0",
+			Port: 2368, HealthPath: "/ghost/api/admin/site/",
+			Env: []EnvVar{
+				{Key: "database__client", Value: "sqlite3"},
+				{Key: "database__connection__filename", Value: "/var/lib/ghost/content/data/ghost.db"},
+				{Key: "url", Value: "https://{{domain}}", When: "domain"},
+				{Key: "url", Value: "http://localhost:2368", When: "nodomain"},
+			},
+			Mounts: []DockerMount{{Name: "content", Target: "/var/lib/ghost/content"}},
+		},
 		MemoryMB: 512,
 	},
 }
+
+// n8nEnv and giteaEnv are shared by the systemd and the Docker form of the template.
+var n8nEnv = []EnvVar{
+	{Key: "N8N_ENCRYPTION_KEY", Secret: true},
+	{Key: "N8N_DIAGNOSTICS_ENABLED", Value: "false"},
+	{Key: "GENERIC_TIMEZONE", Value: "America/Sao_Paulo"},
+	{Key: "N8N_PROXY_HOPS", Value: "1", When: "domain"},
+	{Key: "N8N_EDITOR_BASE_URL", Value: "https://{{domain}}/", When: "domain"},
+	{Key: "WEBHOOK_URL", Value: "https://{{domain}}/", When: "domain"},
+	{Key: "N8N_SECURE_COOKIE", Value: "false", When: "nodomain"}, // plain http by IP:port has no HTTPS for the cookie
+}
+
+var giteaEnv = []EnvVar{
+	{Key: "GITEA__server__DISABLE_SSH", Value: "true"},
+	{Key: "GITEA__database__DB_TYPE", Value: "sqlite3"},
+	{Key: "GITEA__server__DOMAIN", Value: "{{domain}}", When: "domain"},
+	{Key: "GITEA__server__ROOT_URL", Value: "https://{{domain}}/", When: "domain"},
+	{Key: "GITEA__security__SECRET_KEY", Secret: true},
+	{Key: "GITEA__service__DISABLE_REGISTRATION", Value: "true"},
+}
+
+// wordpressCompose is the stack of the wordpress template. Variables of the app reach it through
+// ${NAME}; {{version}} is the WordPress image tag. Only the wordpress service publishes a port.
+const wordpressCompose = `services:
+  wordpress:
+    image: wordpress:{{version}}-apache
+    depends_on:
+      - db
+    ports:
+      - "80"
+    environment:
+      WORDPRESS_DB_HOST: db
+      WORDPRESS_DB_USER: wordpress
+      WORDPRESS_DB_PASSWORD: ${DB_PASSWORD}
+      WORDPRESS_DB_NAME: wordpress
+    volumes:
+      - html:/var/www/html
+  db:
+    image: mariadb:11.8
+    environment:
+      MARIADB_DATABASE: wordpress
+      MARIADB_USER: wordpress
+      MARIADB_PASSWORD: ${DB_PASSWORD}
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+    volumes:
+      - dbdata:/var/lib/mysql
+volumes:
+  html:
+  dbdata:
+`
 
 // giteaInstall downloads the release binary and refuses it unless it matches the published SHA-256.
 const giteaInstall = `set -eu

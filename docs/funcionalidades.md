@@ -76,6 +76,16 @@ Com o aplicativo do GitHub conectado, cada vez que você envia uma mudança ao r
 
 Repositórios privados também funcionam. O painel só recebe uma permissão de leitura, que expira em uma hora.
 
+## Avisos e publicação pelo CI
+
+Na tela **Integrações** você cria canais para receber um aviso quando um deploy termina ou falha, um backup não conclui, uma aplicação cai, fica sem memória ou sem saúde: Discord, Slack, Telegram, ntfy ou qualquer sistema que aceite um webhook. Cada canal pode escolher os assuntos e as aplicações que lhe interessam, tem botão de teste e pode ser desligado sem apagar. Os endereços e tokens ficam guardados cifrados e não aparecem de novo.
+
+Na aba **Configurações** de cada aplicação há a **URL de deploy**: um segredo que publica a aplicação quando recebe um `POST`, para usar no fim de um pipeline de CI (GitHub Actions, GitLab CI…). O segredo aparece uma única vez; dá para trocá-lo ou desativá-lo a qualquer momento.
+
+## Tarefas agendadas
+
+Na aba **Tarefas** de cada aplicação você agenda comandos que rodam sozinhos, no estilo cron: limpeza de arquivos, relatórios, migrações, envio de e-mails. A agenda tem cinco campos (`minuto hora dia mês dia-da-semana`; por exemplo `0 3 * * *` é todo dia às 3h, `*/15 * * * *` a cada 15 minutos) ou um atalho como `@daily`, sempre na hora do servidor. O comando roda na pasta do projeto, com as variáveis da aplicação (ou dentro do contêiner, nas apps Docker), tem um tempo limite (600 segundos por padrão; passado ele o processo é encerrado) e nunca roda duas vezes ao mesmo tempo. O histórico guarda as últimas execuções com o código de saída e o fim da saída; se uma execução falha, o painel avisa pelos canais de **Integrações**. Dá para rodar uma tarefa na hora, desligá-la sem apagar ou removê-la. Pela linha de comando: `brpanel apps jobs`, `job-add`, `job-run` e `job-remove`.
+
 ## Programas prontos
 
 Em Templates você instala programas conhecidos sem configurar nada:
@@ -83,6 +93,8 @@ Em Templates você instala programas conhecidos sem configurar nada:
 - n8n, para automatizar tarefas entre sistemas;
 - Uptime Kuma, que avisa quando um site sai do ar;
 - Gitea, para guardar os seus próprios repositórios de código.
+
+Esses três rodam como serviço do sistema ou como contêiner Docker (você escolhe ao instalar). Com o Docker instalado pelo painel, há ainda programas que só existem como contêiner: Vaultwarden (senhas), Grafana (painéis de métricas), File Browser (arquivos pelo navegador), IT Tools (ferramentas de desenvolvedor), Adminer e pgweb (bancos de dados pelo navegador), MinIO (armazenamento compatível com S3), Umami (estatísticas de sites, com um PostgreSQL criado junto), WordPress (com MariaDB) e Ghost (blogs).
 
 Cada um recebe senhas geradas na hora, um lugar protegido para guardar os dados e o endereço certo. Para atualizar, basta publicar de novo.
 
@@ -96,8 +108,67 @@ O painel cria bancos PostgreSQL, MySQL (ou MariaDB), MongoDB e Redis. Cada banco
 - Você pode olhar as tabelas e os dados direto na tela.
 - Os projetos usam o banco por uma variável. Se você trocar a senha, basta publicar o projeto de novo.
 - As cópias de segurança são manuais ou agendadas, com opção de baixar e de restaurar.
+- **No servidor ou em contêiner Docker.** Ao criar o banco você escolhe como ele roda. Em contêiner (os quatro motores; o MySQL roda como MariaDB oficial) não é preciso instalar nada no servidor, só ter o Docker rodando; você pode escolher a versão da imagem. O banco reinicia sozinho com o servidor e tem rede própria: só os projetos que citam o banco enxergam o contêiner dele. O resto (senha, cópias, tabelas, acesso externo) funciona igual. Atenção: com acesso externo ligado, o firewall do servidor (UFW) não bloqueia a porta de um banco em contêiner.
 
 ![Criação de banco de dados](img/07-novo-banco-postgres.png)
+
+## Docker (opcional)
+
+A tela **Docker** do menu mostra se o Docker está instalado e rodando (versão, buildx, compose, contêineres e imagens) e avisa o que merece atenção, como um Docker anterior ao 28 ou o `live-restore` desligado. O Docker só é necessário para apps e bancos em contêiner; o resto do painel funciona sem ele.
+
+- **Instalar o Docker**: o botão instala o Docker Engine pelo repositório oficial da Docker (Ubuntu e Debian), conferindo a impressão digital da chave antes de confiar nela. Se já existe um Docker, o botão vira "Usar o Docker existente": ele só confere versão e plugins e diz o que falta. O painel nunca remove pacotes nem mexe no grupo `docker`.
+- **Registros**: salve o login de ghcr.io, Docker Hub ou de um registro privado. A senha fica criptografada e nunca volta para a tela nem para a CLI.
+- **Configuração**: ajustes do painel para o Docker (socket, versões guardadas, tempos, limpeza) e o `daemon.json`: o painel só acrescenta o que falta (`live-restore`, rotação de logs, limite de arquivos, uma faixa de rede privada livre, o espelho `mirror.gcr.io` se você marcar), mostra as mudanças antes, valida com `dockerd --validate` e guarda uma cópia do arquivo antigo.
+
+- **Contêineres, Imagens, Volumes e Redes**: tabelas do que existe no Docker, inclusive o que não é do painel. Parar, iniciar e remover vale só para o que é de fora: contêineres, volumes e redes de apps e bancos do painel e as imagens `brpanel/…` (as versões usadas para reverter) são geridos pela página do app ou do banco. A tela nunca mostra variáveis de ambiente, comandos nem rótulos dos contêineres.
+- **Portas abertas para a internet** (Visão geral): lista os contêineres, do painel ou não, que publicam porta em todas as interfaces, e o estado do UFW. O Docker publica no iptables antes do UFW, então o firewall não protege essas portas: publique só em `127.0.0.1` ou restrinja pela cadeia `DOCKER-USER`.
+- **Limpeza**: uso de disco (guardado por 1 minuto; o botão mede de novo) e "Limpar agora" por escopo: imagens sem nome, cache de build, contêineres parados do painel e, à parte, imagens que nenhum contêiner usa e volumes sem uso (com confirmação). O painel faz a limpeza objeto por objeto: **nunca** apaga uma imagem `brpanel/…` nem uma imagem que uma versão guardada usa, nem contêineres de bancos, nem volumes de apps. Recusa durante um deploy. A limpeza automática (Configuração: diária ou semanal) faz só o escopo seguro do que tem mais de N horas, nunca mexe em volumes, espera deploys e, com pouco espaço em disco (menos de 10% ou 2 GiB livres), roda na hora e avisa. Rodar `docker system prune -a` por fora do painel apaga as versões de reversão dos apps.
+- **Eventos de contêiner**: o painel acompanha o fluxo de eventos do Docker e registra `oom` (sem memória), `crash` (saiu com erro sem ter sido parado) e `unhealthy`. Como o Docker nunca reinicia sozinho um contêiner que falha no teste de saúde, o painel espera 60 s, confere de novo e, se continuar sem responder, reinicia (no máximo 3 vezes por hora, esperando o dobro a cada vez); depois disso só avisa. Só age em contêineres do painel que têm teste de saúde.
+
+Pela linha de comando: `brpanel docker status`, `docker install --wait`, `docker registry-list`, `docker registry-add`, `docker registry-remove`, `docker ps [--all]`, `docker images`, `docker df [--refresh]` e `docker prune --images --cache --containers --all-images --volumes --yes`.
+
+### Apps em Docker: uma imagem pronta, sem parada na troca
+
+Ao criar uma aplicação, escolha **Docker** em vez de **Nativo (systemd)** (a escolha não muda depois). Informe a imagem (`nginx:1.27`, `ghcr.io/dono/app:v1`), a porta em que o app escuta **dentro** do contêiner e, se a imagem for privada, o registro cadastrado. O painel baixa a imagem, sobe o contêiner (publicado só em `127.0.0.1`, o Nginx é a porta de entrada) e confere se ele está de pé antes de tocar no site.
+
+- **Troca sem parada (bluegreen, o padrão)**: a versão nova sobe numa segunda faixa de portas ao lado da antiga, precisa passar na verificação de saúde (a porta responde dentro do contêiner, ou o caminho HTTP escolhido devolve 2xx/3xx, e o `HEALTHCHECK` da imagem, se houver) e só então o Nginx passa a apontar para ela; a antiga fica no ar alguns segundos para terminar as requisições e some. Se a nova não ficar saudável, a antiga continua no ar e o deploy falha com o log do contêiner. Por isso um app Docker **reserva o dobro de portas** e, com porta, exige domínio. Sem domínio, ou quando você prefere gastar menos memória, use **recreate**: troca no lugar e, se a versão nova falhar, volta sozinho para a anterior.
+- **Versões**: cada deploy é uma versão (`v1`, `v2`…) com a imagem guardada como `brpanel/<app>:rN` e uma cópia da configuração; o painel mantém as últimas 5 (ajuste em Docker > Configuração).
+- **Versões e rollback**: a aba **Versões** do app lista cada versão (hora, motivo, commit, imagem). **Reverter** sobe de novo a imagem antiga ao lado da atual, sem baixar nem construir nada, com as variáveis e os limites que ela tinha; a versão atual só sai do ar depois que a antiga fica saudável (se não ficar, nada muda). A configuração do app não é alterada: o próximo deploy usa a configuração de hoje. **Remover** apaga a imagem de uma versão; versões além das guardadas ou sem imagem não podem voltar. Pela CLI: `brpanel apps releases NOME` e `brpanel apps rollback NOME [VERSAO] --yes`.
+- **Console**: a aba **Console** roda um comando dentro do contêiner (`ls /app`, `node scripts/migrar.js`) e mostra a saída, até 100 s e 256 KiB; passou do tempo, o processo é encerrado. Não é um terminal interativo. "Sem shell" executa as palavras direto, para imagens sem `sh`. Pela CLI: `brpanel apps exec NOME -- 'comando'` (sai com erro se o código não for 0). Cada uso fica no histórico, com valores `CHAVE=valor` e senhas em URLs mascarados.
+- **Instâncias**: várias instâncias e o ajuste automático funcionam como nos apps nativos, sem deploy; o número máximo vem da reserva de portas feita ao criar (aumente-o e faça um deploy).
+- **Proteção por padrão**: o contêiner roda sem privilégios extras (sem `privileged`, sem socket do Docker, `no-new-privileges`, capabilities reduzidas ao que as imagens oficiais precisam, limite de processos, logs com rotação), com memória e CPU nos limites que você definir. Em "Troca de versão e proteção" dá para endurecer (estrita), afrouxar (permissiva), liberar capabilities da lista permitida e deixar o sistema de arquivos só leitura.
+- **Armazenamento**: o destino é um caminho absoluto dentro do contêiner; as pastas ficam em `volumes/<app>` no servidor, entram nos backups e pertencem ao usuário que a imagem usa. Uma pasta do servidor nunca pode ser `/`, `/etc`, o socket do Docker ou os dados do painel.
+- **Depois de reiniciar o servidor ou o painel**, o painel confere os contêineres e recria os que sumiram (um app parado por você continua parado). Excluir o app remove contêineres, imagens e rede.
+
+Pela CLI: `brpanel apps create --runtime docker --image nginx:1.27 --name site --domain site.example.com --container-port 80 --wait`; veja as opções `--strategy`, `--health-path`, `--hardening`, `--cap-add` e `--read-only` em `brpanel help apps create`. Histórico e reversão de versões chegam nos próximos pacotes.
+
+### Apps em Docker construídos de um Dockerfile
+
+Em **Docker: Dockerfile** o painel baixa o repositório, constrói a imagem do seu `Dockerfile` e a coloca no ar com a mesma troca sem parada. Dá para escolher o caminho do Dockerfile, o contexto, o estágio final (`--target`), a plataforma, argumentos de build e se as imagens base são buscadas de novo a cada build (imagens `latest` ou sem versão sempre são). Também dá para **colar o Dockerfile** no painel, sem repositório (o contexto fica vazio).
+
+- **Segredos de build**: marque variáveis do app como "segredos de build" e use `RUN --mount=type=secret,id=NOME ...` no Dockerfile. O valor chega ao build pelo BuildKit: não entra na imagem, no `docker history`, na linha de comando nem no log do deploy. **Argumentos de build** (`ARG`) ficam visíveis no histórico da imagem; por isso nomes com SENHA, SECRET, TOKEN ou KEY são recusados.
+- **Um build por vez** (ajuste em Docker > Configuração), com conferência de espaço em disco e aviso de pouca memória; "sem memória" e o limite de downloads do Docker Hub viram mensagens claras. Um registro privado cadastrado serve também para as imagens base.
+- **Gráficos**: CPU e memória dos contêineres aparecem como os dos apps nativos, somando as instâncias.
+
+### Detecção automática gera o Dockerfile
+
+Em **Docker: automático** o repositório não precisa ter Dockerfile: o painel reconhece o tipo do projeto, escreve o Dockerfile e constrói a imagem, com a mesma troca sem parada dos outros apps Docker. A tela mostra no log o tipo detectado e a porta no contêiner (se você deixar em branco, ela vem do tipo: 3000 para Node e Ruby, 8000 para Python e PHP, 8080 para Go, Rust e sites estáticos). O app continua lendo `$PORT` e `$HOST`. Se o projeto precisar de algo que a detecção não sabe, mude para a origem **Dockerfile** e escreva o seu.
+
+- **Node.js** (npm, pnpm, yarn, bun): o painel copia só `package.json` e o lockfile antes do código, para o cache das dependências sobreviver a mudanças no código. A versão vem de `.nvmrc`/`.node-version` ou `engines.node` (padrão 22). Em monorepo, a instalação roda na raiz do workspace. Projetos Vite ou Create React App viram um site estático.
+- **Go**, **Rust** (com workspace Cargo), **Python** (venv; instala gunicorn ou uvicorn se faltar), **Ruby** (Rails compila os assets), **PHP** (servidor embutido, Composer) e **site estático** (Nginx sem privilégios).
+- **Comandos opcionais**: "Comando para iniciar" (roda dentro do contêiner) e, só para Node.js, "Comando de build". `Procfile` e `brpanel.json` também valem. Em branco, tudo vem dos arquivos do projeto a cada deploy.
+- **Um `.dockerignore` padrão** (sem `.git`, `.env`, `node_modules`...) é usado quando o repositório não tem o seu.
+
+### Apps Docker Compose
+
+Em **Docker: compose** você aponta um arquivo compose do repositório (ou cola o texto no formulário) e o painel roda a pilha inteira como um app: um domínio, uma versão no ar, o mesmo rollback.
+
+- **Conferência por lista de permitidos**: o painel resolve o arquivo (`docker compose config`) e só roda o que reconhece como seguro. Recusa `privileged`, `use_api_socket`, `post_start`/`pre_stop`, `pid`/`devices`/`cgroup_parent`, rede `host`, `volumes_from` de contêiner, binds de pastas do servidor, redes e volumes `external`, `build` por URL, `ssh`, `cache_to`, `tags`, `include`/`extends` remotos e qualquer chave que o painel não conhece. Cada regra tem uma mensagem própria e o deploy lista todos os problemas de uma vez.
+- **O que roda é a cópia conferida**, não o seu arquivo. Os serviços ganham limite de memória (512 MB se o arquivo não disser; o serviço de entrada usa o limite do app) e de processos, `init`, `no-new-privileges`, `cap_drop ALL` com as capabilities do preset, logs rotacionados e rótulos do painel.
+- **Portas**: as `ports:` do arquivo são ignoradas (com aviso); só o serviço de entrada (`--compose-service`/`--compose-port`, ou o único serviço que declara uma porta) é publicado, em `127.0.0.1`, e o Nginx faz o resto.
+- **Dados**: volumes nomeados viram pastas em `volumes/<app>/<nome>` e aparecem em Armazenamento, com backup e restauração do painel. Binds do repositório só valem somente leitura (arquivos de configuração). Limite: o Docker não copia o conteúdo da imagem para um volume vazio, como faz com volumes nomeados comuns.
+- **Variáveis**: as variáveis do app (com `${{banco.VAR}}`) alimentam a interpolação do arquivo (`${VAR}`) por um arquivo `.env` 0600; `BRPANEL_PORT` traz a porta do serviço de entrada. Variáveis `COMPOSE_*`, `DOCKER_*` e `BUILDX_*` não são repassadas.
+- **Deploy**: `pull`, `build`, `up --wait` e a mesma checagem do serviço de entrada dos outros apps Docker. Um serviço que reinicia em loop faz o deploy falhar e a versão anterior volta sozinha. Só o que mudou é recriado.
 
 ## Gráficos de uso
 
@@ -116,6 +187,10 @@ Dá para ligar o ajuste automático: você define um mínimo, um máximo e quant
 ## Arquivos que não se perdem
 
 A cada publicação, o código do projeto é trocado por inteiro. Por isso existe a aba Armazenamento, para o que precisa ficar: fotos enviadas pelos usuários, arquivos de dados, configurações. Você escolhe a pasta, e ela passa a ser a mesma em todas as publicações. Há cópias de segurança manuais ou agendadas, com até sete guardadas por pasta.
+
+### Cópia dos backups num bucket S3
+
+Na tela **Integrações** você cadastra um destino S3 (AWS S3, MinIO, Backblaze B2, Cloudflare R2, Wasabi…) com o endereço, o bucket e as chaves de acesso, e confere com **Testar**. Depois, na aba de armazenamento de cada aplicação (e na aba Backups de cada banco), escolha esse destino em **Cópia no S3**: a cada backup, manual ou agendado, o arquivo também é enviado ao bucket, que guarda só os mais recentes de cada volume ou banco (14 por padrão, configurável). O backup local não muda: se o envio falhar, ele fica no servidor e você recebe um aviso. Para recuperar, **Ver backups no S3** lista o que está no bucket e **Baixar para o servidor** traz o arquivo de volta para a lista local, de onde ele é restaurado como qualquer outro. A cópia cobre as pastas de armazenamento criadas pelo painel (e os volumes nomeados de um compose, que o painel converte em pastas), mas não os volumes anônimos que algumas imagens declaram.
 
 ## Controle por linha de comando e por inteligência artificial
 

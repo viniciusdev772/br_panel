@@ -1,8 +1,8 @@
 {{define "content"}}
 <div class="page-head"><h1>Templates</h1></div>
 <div class="card"><div class="card-body">
-  <p>Aplicações prontas para instalar com um clique, <b>sem Docker</b>: o painel baixa o programa oficial, prepara e roda como serviço do sistema, com Nginx e SSL se você informar um domínio. Os dados ficam numa pasta de armazenamento que sobrevive a atualizações.</p>
-  <p class="muted">Precisa de outra coisa? <a href="/apps/new">Publique qualquer repositório Git</a>.</p>
+  <p>Aplicações prontas para instalar com um clique: o painel baixa o programa oficial e o roda como serviço do sistema ou, quando o programa tem receita, como contêiner <b>Docker</b>, com Nginx e SSL se você informar um domínio. Os dados ficam numa pasta de armazenamento que sobrevive a atualizações.</p>
+  <p class="muted">Precisa de outra coisa? <a href="/apps/new">Publique qualquer repositório Git ou imagem Docker</a>.</p>
 </div></div>
 <div class="tpl-grid">
   {{range .Tpls}}
@@ -11,6 +11,7 @@
     <div class="card-body">
       <div class="tpl-top"><span class="tpl-icon"><md-icon>{{.Icon}}</md-icon></span><div><strong>{{.Name}}</strong><span class="muted tpl-cat">{{.Category}}</span></div></div>
       <p>{{.Summary}}</p>
+      {{if .HasDocker}}<p><span class="chip">Docker</span>{{if .HasSystemd}} <span class="chip">systemd</span>{{end}}</p>{{end}}
       <span class="tpl-go">Instalar <md-icon>arrow_forward</md-icon></span>
     </div>
   </a>

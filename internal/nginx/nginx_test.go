@@ -135,3 +135,17 @@ func TestRenderVhostRateLimitAndGzip(t *testing.T) {
 		t.Errorf("burst mínimo de 20:\n%s", low)
 	}
 }
+
+// The panel's vhost does not log the deploy URLs (the secret is in the path); app vhosts have no
+// such block.
+func TestPanelVhostHasQuietDeployLocation(t *testing.T) {
+	panel := renderVhost(Site{Key: "_panel", Domain: "painel.exemplo.com", Upstream: "127.0.0.1:8080"}, testEnv("/var/www/acme", true))
+	i := strings.Index(panel, "location ^~ /hooks/deploy/ {\n        access_log off;")
+	if i < 0 || !strings.Contains(panel[i:], "proxy_pass http://127.0.0.1:8080;") {
+		t.Fatalf("faltou o bloco sem log para /hooks/deploy/:\n%s", panel)
+	}
+	app := renderVhost(Site{Key: "web", Domain: "app.exemplo.com", Upstream: "127.0.0.1:3000"}, testEnv("/var/www/acme", true))
+	if strings.Contains(app, "/hooks/deploy/") || strings.Contains(app, "access_log off") {
+		t.Error("só o vhost do painel tem o bloco de deploy")
+	}
+}

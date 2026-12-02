@@ -27,6 +27,9 @@ type detectResponse struct {
 	Env      []detect.EnvVar `json:"env_vars,omitempty"` // variables the code reads: set them after creating the app
 	Error    string          `json:"error,omitempty"`
 	AI       bool            `json:"ai,omitempty"` // the commands came from the AI assisted detection
+	// Docker suggests running the project in a container when the repository brings its own
+	// Dockerfile or Compose file.
+	Docker *dockerHint `json:"docker,omitempty"`
 }
 
 // handleDetect powers the "Detectar automaticamente" button of the new-app form.
@@ -84,9 +87,9 @@ func (s *Server) handleDetect(w http.ResponseWriter, r *http.Request) {
 	case useAI:
 		s.replyDetectAI(r.Context(), reply, provider, res, name, root)
 	case res.Det == nil:
-		reply(http.StatusOK, detectResponse{Name: name, Root: root, Apps: res.Apps, Error: "não reconheci o tipo do projeto; informe os comandos manualmente"})
+		reply(http.StatusOK, detectResponse{Name: name, Root: root, Apps: res.Apps, Docker: hintDocker(res), Error: "não reconheci o tipo do projeto; informe os comandos manualmente"})
 	default:
-		reply(http.StatusOK, detectResponse{Detection: res.Det, Name: name, Root: root, Apps: res.Apps, Missing: res.Missing, Monorepo: res.Monorepo, Env: res.Env})
+		reply(http.StatusOK, detectResponse{Detection: res.Det, Name: name, Root: root, Apps: res.Apps, Missing: res.Missing, Monorepo: res.Monorepo, Env: res.Env, Docker: hintDocker(res)})
 	}
 }
 
@@ -123,4 +126,33 @@ func writeJSONStatus(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// dockerHint is the "run it in Docker" suggestion of the detection.
+type dockerHint struct {
+	Runtime string `json:"runtime"`        // always "docker"
+	Source  string `json:"source"`         // dockerfile | compose
+	File    string `json:"file,omitempty"` // the file found at the top of the project folder
+	Message string `json:"message"`
+}
+
+// hintDocker suggests runtime=docker when the repository carries a Dockerfile or a Compose file;
+// a Dockerfile wins when both exist. It adds the same sentence to the detection notes, which the
+// form already shows.
+func hintDocker(res deploy.RepoDetection) *dockerHint {
+	var h *dockerHint
+	switch {
+	case res.Dockerfile != "":
+		h = &dockerHint{Runtime: "docker", Source: "dockerfile", File: res.Dockerfile,
+			Message: "O repositório tem um Dockerfile: crie a aplicação em Docker com a origem Dockerfile para construir a imagem dele."}
+	case res.Compose != "":
+		h = &dockerHint{Runtime: "docker", Source: "compose", File: res.Compose,
+			Message: "O repositório tem um arquivo " + res.Compose + ": ele descreve uma pilha Docker Compose."}
+	default:
+		return nil
+	}
+	if res.Det != nil {
+		res.Det.Notes = append(res.Det.Notes, h.Message)
+	}
+	return h
 }

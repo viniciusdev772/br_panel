@@ -12,9 +12,9 @@
   var icon = function (name) { return '<md-icon>' + name + '</md-icon>'; };
 
   // A destructive form asks first, in a dialog instead of window.confirm.
-  var dlg = $('#confirm-dialog'), pendingForm = null;
+  var dlg = $('#confirm-dialog'), pendingForm = null, bindConfirm = function () { };
   if (dlg) {
-    $$('form[data-confirm]').forEach(function (f) {
+    bindConfirm = function (f) {
       f.addEventListener('submit', function (e) {
         if (f.dataset.confirmed) { return; }
         e.preventDefault();
@@ -22,7 +22,8 @@
         $('#confirm-text').textContent = f.getAttribute('data-confirm');
         dlg.show();
       });
-    });
+    };
+    $$('form[data-confirm]').forEach(bindConfirm);
     $('#confirm-cancel').addEventListener('click', function () { pendingForm = null; dlg.close(); });
     $('#confirm-ok').addEventListener('click', function () {
       var f = pendingForm;
@@ -367,6 +368,37 @@
     setInterval(function () { refresh(serviceLog, false).catch(function () {}); }, 10000);
   }
 
+  // ---- app page: console (one command, output streamed as text) ----
+  var consoleForm = $('#console-form');
+  if (consoleForm) {
+    var consoleOut = $('#console-out'), consoleBtn = $('#console-run'), consoleBusy = false;
+    consoleForm.addEventListener('submit', function (e) {
+      e.preventDefault();
+      if (consoleBusy) { return; }
+      consoleBusy = true;
+      consoleBtn.disabled = true;
+      consoleOut.hidden = false;
+      consoleOut.textContent = '';
+      var fail = function (msg) { consoleOut.textContent += '\n' + msg + '\n'; };
+      fetch(consoleForm.action, { method: 'POST', credentials: 'same-origin', body: new URLSearchParams(new FormData(consoleForm)) })
+        .then(function (r) {
+          if (!r.body || !r.body.getReader) { return r.text().then(function (t) { consoleOut.textContent = t; }); }
+          var reader = r.body.getReader(), dec = new TextDecoder();
+          var pump = function () {
+            return reader.read().then(function (res) {
+              if (res.done) { return; }
+              consoleOut.textContent += dec.decode(res.value, { stream: true });
+              consoleOut.scrollTop = consoleOut.scrollHeight;
+              return pump();
+            });
+          };
+          return pump();
+        })
+        .catch(function () { fail('Erro de conexão com o painel.'); })
+        .then(function () { consoleBusy = false; consoleBtn.disabled = false; });
+    });
+  }
+
   // ---- full logs (tab on apps and databases) ----
   var tools = $('#logtools');
   if (tools) {
@@ -489,6 +521,129 @@
       }).catch(function () { setTimeout(poll, 4000); });
     };
     if (inst.dataset.running === 'true') { poll(); }
+  }
+
+  // ---- docker page: follow the install job ----
+  var dbox = $('#docker-box');
+  if (dbox) {
+    var dlog = $('#docker-log'), dpoll = function () {
+      getJSON('/api/docker?log=1').then(function (s) {
+        var i = s.install || {};
+        if (i.log) { dlog.hidden = false; dlog.textContent = i.log; dlog.scrollTop = dlog.scrollHeight; }
+        if (i.running) { setTimeout(dpoll, 2000); } else if (dbox.dataset.running === 'true') { location.href = '/docker'; }
+      }).catch(function () { setTimeout(dpoll, 4000); });
+    };
+    if (dbox.dataset.running === 'true') { dpoll(); }
+  }
+
+  // ---- docker page: containers, images, volumes, networks, disk usage, exposed ports ----
+  var dko = $('#dk-objects');
+  if (dko && dko.dataset.running === 'true') {
+    var dkCsrf = dko.dataset.csrf, dkLoaded = {};
+    var dkBytes = function (n) {
+      if (n < 0) { return '—'; }
+      var u = ['B', 'kB', 'MB', 'GB', 'TB'], i = 0;
+      while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+      return (i === 0 ? n : n.toFixed(1)) + ' ' + u[i];
+    };
+    var dkAgo = function (unix) {
+      var s = Math.max(0, Date.now() / 1000 - unix);
+      if (s < 3600) { return Math.round(s / 60) + ' min'; }
+      if (s < 86400) { return Math.round(s / 3600) + ' h'; }
+      return Math.round(s / 86400) + ' d';
+    };
+    var dkForm = function (kind, id, action, label, ico, confirmText, danger) {
+      return '<form method="post" action="/docker/' + kind + '/' + encodeURIComponent(id) + '/' + action + '"' +
+        (confirmText ? ' data-confirm="' + esc(confirmText).replace(/"/g, '&quot;') + '"' : '') + '>' +
+        '<input type="hidden" name="csrf" value="' + esc(dkCsrf) + '">' +
+        '<md-text-button type="submit" class="' + (danger ? 'danger' : '') + '"><md-icon slot="icon">' + ico + '</md-icon>' + label + '</md-text-button></form>';
+    };
+    var dkTable = function (el, head, rows, empty) {
+      if (!rows.length) { el.innerHTML = '<p class="muted">' + empty + '</p>'; return; }
+      el.innerHTML = '<table class="dk-table"><thead><tr>' + head.map(function (h) { return '<th>' + h + '</th>'; }).join('') + '</tr></thead><tbody>' +
+        rows.map(function (r) { return '<tr>' + r.map(function (c) { return '<td>' + c + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table>';
+      $$('form[data-confirm]', el).forEach(bindConfirm);
+    };
+    var dkFail = function (el) { return function (e) { el.innerHTML = '<p class="muted">Não consegui ler o Docker: ' + esc(String(e.message || e)) + '</p>'; }; };
+    var dkPorts = function (ports) {
+      return (ports || []).map(function (p) {
+        return '<code>' + esc((p.host_ip || '*') + ':' + p.host_port + '→' + p.container_port + '/' + p.proto) + '</code>' + (p.public ? ' <span class="chip chip--warn">pública</span>' : '');
+      }).join('<br>') || '<span class="muted">—</span>';
+    };
+    var dkLoad = {
+      conteineres: function () {
+        var el = $('#dk-containers');
+        getJSON('/api/docker/containers').then(function (l) {
+          dkTable(el, ['Nome', 'Imagem', 'Estado', 'Portas', ''], l.map(function (c) {
+            var act = '';
+            if (c.managed) { act = '<span class="muted">' + (c.kind === 'db' ? 'banco ' : c.kind === 'job' ? 'tarefa de ' : 'app ') + esc(c.owner) + '</span>'; }
+            else {
+              act = (c.state === 'running' ? dkForm('containers', c.id, 'stop', 'Parar', 'stop') : dkForm('containers', c.id, 'start', 'Iniciar', 'play_arrow')) +
+                dkForm('containers', c.id, 'remove', 'Remover', 'delete', 'Remover o contêiner ' + c.name + '?', true);
+            }
+            return ['<strong>' + esc(c.name) + '</strong>', '<code>' + esc(c.image) + '</code>', '<span class="chip ' + (c.state === 'running' ? 'chip--active' : '') + '">' + esc(c.state) + '</span> <span class="muted">' + esc(c.status) + '</span>', dkPorts(c.ports), '<div class="dk-act">' + act + '</div>'];
+          }), 'Nenhum contêiner.');
+        }).catch(dkFail(el));
+      },
+      imagens: function () {
+        var el = $('#dk-images');
+        getJSON('/api/docker/images').then(function (l) {
+          dkTable(el, ['Imagem', 'Tamanho', 'Criada', 'Em uso', ''], l.map(function (i) {
+            var name = i.tags.length ? i.tags.map(function (t) { return '<code>' + esc(t) + '</code>'; }).join('<br>') : '<span class="muted">sem nome</span> <code>' + esc(i.id) + '</code>';
+            var act = i.protected ? '<span class="muted">versão de app</span>' : (i.containers > 0 ? '' : dkForm('images', i.id, 'remove', 'Remover', 'delete', 'Remover a imagem ' + (i.tags[0] || i.id) + '?', true));
+            return [name, dkBytes(i.size), 'há ' + dkAgo(i.created), i.containers > 0 ? i.containers : '—', '<div class="dk-act">' + act + '</div>'];
+          }), 'Nenhuma imagem.');
+        }).catch(dkFail(el));
+      },
+      volumes: function () {
+        var el = $('#dk-volumes');
+        getJSON('/api/docker/volumes').then(function (l) {
+          dkTable(el, ['Volume', 'Tamanho', 'Dono', ''], l.map(function (v) {
+            var act = v.owner ? '' : (v.in_use ? '<span class="muted">em uso</span>' : dkForm('volumes', v.name, 'remove', 'Remover', 'delete', 'Remover o volume ' + v.name + '? Os dados são perdidos.', true));
+            return ['<code>' + esc(v.name) + '</code>', dkBytes(v.size), v.owner ? 'app ' + esc(v.owner) : '<span class="muted">—</span>', '<div class="dk-act">' + act + '</div>'];
+          }), 'Nenhum volume do Docker (os dados dos apps ficam em pastas do painel).');
+        }).catch(dkFail(el));
+      },
+      redes: function () {
+        var el = $('#dk-networks');
+        getJSON('/api/docker/networks').then(function (l) {
+          dkTable(el, ['Rede', 'Faixa', 'Contêineres', ''], l.map(function (n) {
+            var builtin = n.name === 'bridge' || n.name === 'host' || n.name === 'none';
+            var act = (n.managed || builtin) ? '<span class="muted">' + (builtin ? 'do Docker' : 'do painel') + '</span>' : dkForm('networks', n.id, 'remove', 'Remover', 'delete', 'Remover a rede ' + n.name + '?', true);
+            return ['<strong>' + esc(n.name) + '</strong>' + (n.internal ? ' <span class="chip">interna</span>' : ''), '<code>' + esc(n.subnet || '—') + '</code>', n.containers, '<div class="dk-act">' + act + '</div>'];
+          }), 'Nenhuma rede.');
+        }).catch(dkFail(el));
+      },
+      limpeza: function (refresh) {
+        var el = $('#dk-df');
+        getJSON('/api/docker/df' + (refresh ? '?refresh=1' : '')).then(function (d) {
+          var free = d.disk_total_bytes ? dkBytes(d.disk_free_bytes) + ' livres de ' + dkBytes(d.disk_total_bytes) : '—';
+          el.innerHTML = '<dt>Imagens</dt><dd>' + dkBytes(d.images_bytes) + ' <span class="muted">(' + d.images + ')</span></dd>' +
+            '<dt>Volumes</dt><dd>' + dkBytes(d.volumes_bytes) + ' <span class="muted">(' + d.volumes + ')</span></dd>' +
+            '<dt>Cache de build</dt><dd>' + dkBytes(d.build_cache_bytes) + '</dd>' +
+            '<dt>Disco</dt><dd>' + free + '</dd>' +
+            '<dt>Última limpeza</dt><dd>' + (d.last_prune ? 'há ' + dkAgo(d.last_prune) + ' · ' + esc(d.last_prune_message) : 'nunca') + '</dd>';
+        }).catch(function (e) { el.innerHTML = '<dt>Uso de disco</dt><dd class="muted">' + esc(String(e.message || e)) + '</dd>'; });
+      }
+    };
+    var dkExposure = function () {
+      var el = $('#dk-exposure');
+      if (!el) { return; }
+      getJSON('/api/docker/exposure').then(function (x) {
+        if (!x.ports.length) { el.innerHTML = '<p class="muted">Nenhum contêiner publica porta para a internet. Firewall UFW: ' + esc(x.ufw) + '.</p>'; return; }
+        dkTable(el, ['Contêiner', 'Dono', 'Porta'], x.ports.map(function (p) {
+          return ['<strong>' + esc(p.container) + '</strong>', p.source === 'painel' ? esc(p.owner) : '<span class="muted">fora do painel</span>', '<code>' + p.port.host_port + '/' + esc(p.port.proto) + '</code>'];
+        }), '');
+        el.insertAdjacentHTML('beforeend', '<div class="banner warn"><md-icon>warning</md-icon><div>' + esc(x.warning) + '</div></div>');
+      }).catch(dkFail(el));
+    };
+    window.addEventListener('tabshown', function (e) {
+      var name = e.detail;
+      if (name === 'geral' && !dkLoaded.geral) { dkLoaded.geral = true; dkExposure(); }
+      if (dkLoad[name] && !dkLoaded[name]) { dkLoaded[name] = true; dkLoad[name](); }
+    });
+    var dkRefresh = $('#dk-df-refresh');
+    if (dkRefresh) { dkRefresh.addEventListener('click', function () { dkLoad.limpeza(true); }); }
   }
 
   // ---- app form: one step at a time (without JS every step is visible) ----

@@ -1,12 +1,16 @@
 package server
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/viniciusdev772/br_panel/internal/cli"
+	"github.com/viniciusdev772/br_panel/internal/dbengine"
 	"github.com/viniciusdev772/br_panel/internal/store"
 	"github.com/viniciusdev772/br_panel/internal/templates"
 	"github.com/viniciusdev772/br_panel/internal/validate"
@@ -14,11 +18,33 @@ import (
 
 func templateInfo(t templates.Template) cli.TemplateInfo {
 	kind := "arquivos do painel"
-	if t.Repo != "" {
+	switch {
+	case !t.HasSystemd():
+		kind = "imagem Docker"
+		if t.Docker.Compose != "" {
+			kind = "pilha Docker Compose"
+		}
+	case t.Repo != "":
 		kind = "repositório Git"
 	}
-	return cli.TemplateInfo{ID: t.ID, Name: t.Name, Category: t.Category, Summary: t.Summary, Description: t.Description,
-		Version: t.Version, VersionHint: t.VersionHint, Needs: t.Requires, Docs: t.Docs, After: t.After, Source: kind, MemoryMB: t.MemoryMB}
+	if t.HasSystemd() && t.HasDocker() {
+		kind += " ou imagem Docker"
+	}
+	version := t.DefaultVersion(t.DefaultRuntime())
+	hint := t.VersionHintFor(t.DefaultRuntime())
+	info := cli.TemplateInfo{ID: t.ID, Name: t.Name, Category: t.Category, Summary: t.Summary, Description: t.Description,
+		Version: version, VersionHint: hint, Needs: t.Requires, Docs: t.Docs, After: t.After, Source: kind, MemoryMB: t.MemoryMB,
+		Runtimes: t.Runtimes()}
+	if t.HasDocker() {
+		info.DockerVersion = t.Docker.Version
+		for _, n := range t.Docker.Needs {
+			info.Databases = append(info.Databases, n.Kind)
+		}
+	}
+	if !t.HasSystemd() {
+		info.Needs = nil
+	}
+	return info
 }
 
 func (s *Server) handleAPITemplates(w http.ResponseWriter, r *http.Request) {
@@ -44,8 +70,61 @@ func (s *Server) templateFor(w http.ResponseWriter, r *http.Request) (templates.
 
 func (s *Server) handleTemplateForm(w http.ResponseWriter, r *http.Request) {
 	if t, ok := s.templateFor(w, r); ok {
-		s.render(w, r, "template", page{Title: t.Name, Tpl: t, Form: map[string]string{"name": s.freeName(t.ID), "version": t.Version}})
+		s.render(w, r, "template", page{Title: t.Name, Tpl: t, Form: map[string]string{"name": s.freeName(t.ID), "runtime": t.DefaultRuntime()}})
 	}
+}
+
+// dockerReady refuses a container install early, with the same advice the Docker page gives.
+func (s *Server) dockerReady() error {
+	if s.dep.Docker == nil {
+		return errors.New("o Docker não está instalado ou não está rodando: abra Docker no menu para instalar")
+	}
+	cl := s.dep.Docker()
+	if cl == nil {
+		return errors.New("o Docker não está instalado ou não está rodando: abra Docker no menu para instalar")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	if _, err := cl.Ping(ctx); err != nil {
+		return errors.New("o Docker não está instalado ou não está rodando: abra Docker no menu para instalar")
+	}
+	return nil
+}
+
+// dockerSpecOf turns the container half of a plan into the app's spec. The strategy is recreate
+// without a domain (there is no Nginx to switch versions) and for compose stacks.
+func dockerSpecOf(dp *templates.DockerPlan, domain string) (store.DockerSpec, error) {
+	caps, err := validate.Caps(dp.Caps)
+	if err != nil {
+		return store.DockerSpec{}, err
+	}
+	spec := store.DockerSpec{Source: "image", Image: dp.Image, ContainerPort: dp.Port, Command: dp.Cmd, User: dp.User,
+		HealthPath: dp.HealthPath, CapAdd: caps}
+	if dp.Compose != "" {
+		spec = store.DockerSpec{Source: "compose", ComposeInline: dp.Compose, ComposeService: dp.ComposeService, ComposePort: dp.Port,
+			Strategy: store.DockerStrategyRecreate}
+	} else if domain == "" {
+		spec.Strategy = store.DockerStrategyRecreate
+	}
+	return spec, nil
+}
+
+// validateDockerPlan applies the checks of the app form to a plan's container half.
+func validateDockerPlan(name string, dp *templates.DockerPlan, spec store.DockerSpec) error {
+	var errs []error
+	if dp.Image != "" {
+		errs = append(errs, validate.ImageRef(dp.Image, name))
+	}
+	errs = append(errs, validate.ContainerPort(spec.ContainerPort+spec.ComposePort), validate.DockerUser(spec.User),
+		validate.HealthPath(spec.HealthPath), validate.DockerStrategy(spec.Strategy))
+	if spec.Command != "" {
+		_, err := validate.CommandWords(spec.Command)
+		errs = append(errs, err)
+	}
+	if spec.Source == "compose" && (len(spec.ComposeInline) > maxComposeInline || !composeServiceRe.MatchString(spec.ComposeService)) {
+		errs = append(errs, errors.New("receita compose inválida"))
+	}
+	return errors.Join(errs...)
 }
 
 // handleTemplateInstall creates an app from a template and starts its first deploy. It applies the
@@ -60,6 +139,7 @@ func (s *Server) handleTemplateInstall(w http.ResponseWriter, r *http.Request) {
 		"name":    strings.TrimSpace(r.PostFormValue("name")),
 		"domain":  strings.ToLower(strings.TrimSpace(r.PostFormValue("domain"))),
 		"version": strings.TrimSpace(r.PostFormValue("version")),
+		"runtime": strings.TrimSpace(r.PostFormValue("runtime")),
 	}
 	if form["name"] == "" {
 		form["name"] = s.freeName(t.ID)
@@ -69,17 +149,17 @@ func (s *Server) handleTemplateInstall(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, "template", page{Title: t.Name, Tpl: t, Form: form, Error: err.Error()})
 	}
 
-	plan, err := t.Instantiate(templates.Input{Name: form["name"], Domain: form["domain"], Version: form["version"]})
+	plan, err := t.Instantiate(templates.Input{Name: form["name"], Domain: form["domain"], Version: form["version"], Runtime: form["runtime"]})
 	if err == nil {
 		err = errors.Join(validate.Name(form["name"]), validate.Domain(form["domain"]))
 	}
 	a := store.App{Name: form["name"], Repo: plan.Repo, Branch: plan.Branch, BuildCmd: plan.Build, StartCmd: plan.Start,
 		Domain: form["domain"], Env: plan.Env, Replicas: 1}
-	if err == nil {
-		err = errors.Join(validate.Repo(a.Repo), validate.Branch(a.Branch), validate.Command("Comando de build", a.BuildCmd, false),
-			validate.Command("Comando de início", a.StartCmd, true))
-		_, perr := validate.ParseEnv(a.Env)
-		err = errors.Join(err, perr)
+	var mounts []store.Mount
+	if err == nil && plan.Runtime == templates.RuntimeDocker {
+		err = s.planDocker(&a, plan, &mounts)
+	} else if err == nil {
+		err = s.planSystemd(&a, plan, &mounts)
 	}
 	if err == nil {
 		_, appTaken := s.store.Get(a.Name)
@@ -91,14 +171,19 @@ func (s *Server) handleTemplateInstall(w http.ResponseWriter, r *http.Request) {
 			err = errors.New("domínio já usado por outra aplicação")
 		}
 	}
-	if err == nil {
-		if a.Port = s.dep.PickPortRange("", 1); a.Port == 0 {
-			err = errors.New("não há porta livre para a aplicação")
+	if err == nil && plan.Docker != nil {
+		for _, n := range plan.Docker.Needs {
+			if _, taken := s.store.Get(n.Name); taken {
+				err = fmt.Errorf("já existe uma aplicação ou banco chamado %s: escolha outro nome para a instalação", n.Name)
+			} else if _, taken := s.store.GetDatabase(n.Name); taken {
+				err = fmt.Errorf("já existe um banco chamado %s: escolha outro nome para a instalação", n.Name)
+			}
+			err = errors.Join(err, validate.Name(n.Name))
 		}
 	}
-	for _, m := range plan.Mounts {
-		if err == nil {
-			err = validate.Mount(store.MountVolume, m.Name, "", m.Target, "", s.dep.DataDir)
+	if err == nil {
+		if a.Port = s.dep.PickPortRange("", a.Slots()); a.Port == 0 {
+			err = errors.New("não há porta livre para a aplicação")
 		}
 	}
 	if err != nil {
@@ -109,15 +194,130 @@ func (s *Server) handleTemplateInstall(w http.ResponseWriter, r *http.Request) {
 		fail(errors.New("não consegui salvar: " + err.Error()))
 		return
 	}
-	for _, m := range plan.Mounts {
-		if _, err := s.store.AddMount(store.Mount{App: a.Name, Name: m.Name, Kind: store.MountVolume, Target: m.Target}); err != nil {
+	for _, m := range mounts {
+		m.App = a.Name
+		if _, err := s.store.AddMount(m); err != nil {
 			_ = s.store.Delete(a.Name) // never leave a half-made app that would lose its data on the first deploy
 			fail(errors.New("não consegui criar o armazenamento: " + err.Error()))
 			return
 		}
 	}
+	var dbs []string
+	if plan.Docker != nil {
+		for _, n := range plan.Docker.Needs {
+			if _, err := s.dbm.CreateWith(n.Name, dbengine.Kind(n.Kind), dbengine.CreateOpts{Runtime: store.RuntimeDocker}); err != nil {
+				for _, name := range dbs {
+					_ = s.dbm.Delete(name)
+				}
+				_ = s.store.Delete(a.Name)
+				fail(errors.New("não consegui criar o banco " + n.Name + ": " + err.Error()))
+				return
+			}
+			dbs = append(dbs, n.Name)
+		}
+	}
 	s.store.SetKind(a.Name, "Template: "+t.Name)
 	s.store.AddEvent("app", a.Name, "Aplicação criada a partir do template "+t.Name)
-	s.dep.Start(a.Name, "template "+t.Name)
+	if len(dbs) == 0 {
+		s.dep.Start(a.Name, "template "+t.Name)
+	} else {
+		go s.startWhenDBsReady(a.Name, dbs, "template "+t.Name)
+	}
 	http.Redirect(w, r, "/apps/"+a.Name+"?msg="+url.QueryEscape(t.Name+" instalando em segundo plano. "+t.After), http.StatusSeeOther)
+}
+
+// planSystemd validates the systemd half of a plan like the app form would.
+func (s *Server) planSystemd(a *store.App, plan templates.Plan, mounts *[]store.Mount) error {
+	err := errors.Join(validate.Repo(a.Repo), validate.Branch(a.Branch), validate.Command("Comando de build", a.BuildCmd, false),
+		validate.Command("Comando de início", a.StartCmd, true))
+	_, perr := validate.ParseEnv(a.Env)
+	err = errors.Join(err, perr)
+	for _, m := range plan.Mounts {
+		if err == nil {
+			err = validate.Mount(store.MountVolume, m.Name, "", m.Target, "", s.dep.DataDir)
+		}
+		*mounts = append(*mounts, store.Mount{Name: m.Name, Kind: store.MountVolume, Target: m.Target})
+	}
+	return err
+}
+
+// planDocker fills the container fields of the app and lists its storage, with the checks of the
+// docker form. It also refuses early when the daemon is not there.
+func (s *Server) planDocker(a *store.App, plan templates.Plan, mounts *[]store.Mount) error {
+	dp := plan.Docker
+	a.Runtime, a.Branch, a.Repo, a.BuildCmd, a.StartCmd = store.RuntimeDocker, "main", "", "", ""
+	spec, err := dockerSpecOf(dp, a.Domain)
+	if err != nil {
+		return err
+	}
+	if err := errors.Join(validateDockerPlan(a.Name, dp, spec), validate.Name(a.Name)); err != nil {
+		return err
+	}
+	if _, err := validate.ParseEnv(a.Env); err != nil {
+		return err
+	}
+	spec.Stride = 1
+	a.Docker = spec
+	for _, m := range dp.Mounts {
+		sm := store.Mount{Name: m.Name, Kind: store.MountVolume, Target: m.Target}
+		if m.Content != "" {
+			sm.Kind, sm.Content = store.MountFile, m.Content
+		}
+		if err := validateDockerMount(sm, s.dep.DataDir); err != nil {
+			return err
+		}
+		*mounts = append(*mounts, sm)
+	}
+	return s.dockerReady()
+}
+
+// startWhenDBsReady starts the first deploy once the databases of a template are provisioned (the
+// app needs them to answer); a database that failed or is slow does not hold the deploy forever:
+// it then starts anyway and the log shows why the app cannot reach the database.
+func (s *Server) startWhenDBsReady(app string, dbs []string, reason string) {
+	deadline := time.Now().Add(10 * time.Minute)
+	reported := map[string]bool{}
+	for time.Now().Before(deadline) {
+		pending := false
+		for _, name := range dbs {
+			d, ok := s.store.GetDatabase(name)
+			if !ok {
+				return // deleted meanwhile
+			}
+			switch d.Status {
+			case store.DBReady:
+			case store.DBFailed:
+				if !reported[name] {
+					reported[name] = true
+					s.store.AddEvent("app", app, "O banco "+name+" falhou ao ser criado: veja o log do banco")
+				}
+			default:
+				pending = true
+			}
+		}
+		if !pending {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	if _, ok := s.store.Get(app); ok {
+		s.dep.Start(app, reason)
+	}
+}
+
+// tplHasVersion reports whether the install form offers a version field.
+func tplHasVersion(t templates.Template) bool {
+	return t.Version != "" || (t.Docker != nil && t.Docker.Version != "")
+}
+
+// tplVersionHint describes the default version of each runtime for the install form.
+func tplVersionHint(t templates.Template) string {
+	var parts []string
+	if t.Version != "" {
+		parts = append(parts, "systemd: "+t.Version+" ("+t.VersionHint+")")
+	}
+	if t.Docker != nil && t.Docker.Version != "" {
+		parts = append(parts, "Docker: "+t.Docker.Version+" ("+t.Docker.VersionHint+")")
+	}
+	return strings.Join(parts, "; ")
 }

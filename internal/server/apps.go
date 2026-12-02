@@ -15,7 +15,6 @@ import (
 	"github.com/viniciusdev772/br_panel/internal/githubapp"
 	"github.com/viniciusdev772/br_panel/internal/nginx"
 	"github.com/viniciusdev772/br_panel/internal/store"
-	"github.com/viniciusdev772/br_panel/internal/systemd"
 	"github.com/viniciusdev772/br_panel/internal/validate"
 )
 
@@ -25,10 +24,25 @@ func (s *Server) handleApps(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleNewForm(w http.ResponseWriter, r *http.Request) {
-	s.render(w, r, "app_form", page{Title: "Nova aplicação", App: store.App{Branch: "main"}, HasKey: s.githubApp() != nil})
+	a := store.App{Branch: "main"}
+	if r.URL.Query().Get("runtime") == "docker" {
+		a.Runtime = store.RuntimeDocker
+		a.Docker = store.DockerSpec{Source: "image"}
+		if src := r.URL.Query().Get("source"); src == "dockerfile" || src == "auto" || src == "compose" {
+			a.Docker.Source = src
+		}
+	}
+	s.render(w, r, "app_form", page{Title: "Nova aplicação", App: a, HasKey: s.githubApp() != nil})
 }
 
 func appFromForm(r *http.Request, name string) (store.App, error) {
+	return appFromFormFor(r, name, nil)
+}
+
+// appFromFormFor reads an app from the posted form. For an edit old is the stored app: the
+// runtime never changes after creation (a posted runtime is ignored) and a docker app's stored
+// spec is the base the posted fields overlay.
+func appFromFormFor(r *http.Request, name string, old *store.App) (store.App, error) {
 	num := func(k string) int { n, _ := strconv.Atoi(strings.TrimSpace(r.PostFormValue(k))); return n }
 	port, replicas := num("port"), num("replicas")
 	if replicas == 0 {
@@ -60,8 +74,30 @@ func appFromForm(r *http.Request, name string) (store.App, error) {
 	if a.Branch == "" {
 		a.Branch = "main"
 	}
+	if old != nil {
+		a.Runtime = old.Runtime
+	} else {
+		rt, err := runtimeOf(r)
+		if err != nil {
+			return a, err
+		}
+		a.Runtime = rt
+	}
+	if a.IsDocker() {
+		// Validated first: the spec decides whether a repository is needed at all.
+		if err := r.ParseForm(); err != nil {
+			return a, err
+		}
+		if err := applyDockerForm(&formReader{f: r.PostForm}, &a, old); err != nil {
+			return a, err
+		}
+	}
+	repoErr := validate.Repo(a.Repo)
+	if a.IsDocker() && !a.Docker.NeedsRepo() && a.Repo == "" {
+		repoErr = nil // an image has no repository
+	}
 	for _, err := range []error{
-		validate.Name(a.Name), validate.Repo(a.Repo), validate.Branch(a.Branch),
+		validate.Name(a.Name), repoErr, validate.Branch(a.Branch),
 		validate.Command("Comando de build", a.BuildCmd, false),
 		validate.Command("Comando de início", a.StartCmd, false),
 		validate.Port(a.Port), validate.Domain(a.Domain),
@@ -103,9 +139,16 @@ func (s *Server) domainTaken(domain, except string) bool {
 func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(r.PostFormValue("name"))
 	if name == "" {
-		name = deploy.SuggestName(strings.TrimSpace(r.PostFormValue("repo")))
+		if img := strings.TrimSpace(r.PostFormValue("image")); img != "" && strings.TrimSpace(r.PostFormValue("repo")) == "" {
+			name = nameFromImage(img)
+		} else {
+			name = deploy.SuggestName(strings.TrimSpace(r.PostFormValue("repo")))
+		}
 	}
 	a, err := appFromForm(r, name)
+	if err == nil {
+		err = s.checkDockerRefs(a)
+	}
 	if err == nil {
 		if _, exists := s.store.Get(a.Name); exists {
 			err = errors.New("já existe uma aplicação com esse nome")
@@ -123,7 +166,7 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.Port == 0 {
-		a.Port = s.dep.PickPortRange("", a.Replicas)
+		a.Port = s.dep.PickPortRange("", a.Slots())
 	}
 	if err := s.store.Create(a); err != nil {
 		http.Error(w, "erro ao salvar", http.StatusInternalServerError)
@@ -148,12 +191,30 @@ func (s *Server) appFor(w http.ResponseWriter, r *http.Request) (store.App, bool
 
 func (s *Server) handleApp(w http.ResponseWriter, r *http.Request) {
 	if a, ok := s.appFor(w, r); ok {
-		missing, optional := s.dep.MissingEnv(a)
-		s.render(w, r, "app", page{Title: a.Name, App: a, EnvMissing: missing, EnvOptional: optional, PortNote: s.dep.PortNote(a.Name), Mono: s.dep.RepoScan(a.Name), State: systemd.StateUnits(systemd.ReplicaUnits(a.Name, a.Replicas)), Info: systemd.InfoAll(systemd.ReplicaUnits(a.Name, a.Replicas)),
-			SSL: a.Domain != "" && nginx.FromSettings(s.settings()).HasCert(a.Domain), VarGroups: s.varGroups(), Bdg: appBadge(a.Kind),
-			Mounts: s.store.ListMounts(a.Name), VolumeBackups: s.dep.VolumeBackups(a.Name),
-			VolumeSchedule: s.store.VolumeBackup(a.Name), VolumeBusy: s.dep.VolumeBusy(a.Name)})
+		p := s.appPage(a)
+		s.addTargetInfo(&p, r, "app", a.Name)
+		s.render(w, r, "app", p)
 	}
+}
+
+// appPage is everything the app page shows; handlers that answer a POST with the page itself
+// (a secret shown once) start from it.
+func (s *Server) appPage(a store.App) page {
+	missing, optional := s.dep.MissingEnv(a)
+	st := s.dep.Status(a)
+	seq := 0
+	var releases []store.Release
+	if a.IsDocker() {
+		if rel, ok := s.store.ActiveRelease(a.Name); ok {
+			seq = rel.Seq
+		}
+		releases = s.store.ListReleases(a.Name, 50)
+	}
+	return page{Title: a.Name, App: a, ActiveSeq: seq, Releases: releases, EnvMissing: missing, EnvOptional: optional, PortNote: s.dep.PortNote(a.Name), Mono: s.dep.RepoScan(a.Name), State: st.State, Info: st.Info,
+		SSL: a.Domain != "" && nginx.FromSettings(s.settings()).HasCert(a.Domain), VarGroups: s.varGroups(), Bdg: appBadge(a.Kind),
+		Mounts: s.store.ListMounts(a.Name), VolumeBackups: s.dep.VolumeBackups(a.Name),
+		VolumeSchedule: s.store.VolumeBackup(a.Name), VolumeBusy: s.dep.VolumeBusy(a.Name),
+		HookOn: s.store.HasDeployToken(a.Name), Jobs: s.jobViews(a)}
 }
 
 func (s *Server) handleEditForm(w http.ResponseWriter, r *http.Request) {
@@ -167,7 +228,20 @@ func (s *Server) handleEdit(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	a, err := appFromForm(r, old.Name)
+	a, err := appFromFormFor(r, old.Name, &old)
+	if err == nil && old.IsDocker() {
+		// The reservation of a docker app is fixed once it has a live release: its containers hold
+		// those ports, and a deploy only moves between the two blocks.
+		if a.Port == 0 {
+			a.Port = old.Port
+		}
+		if a.Port != old.Port && old.ActiveRelease > 0 {
+			err = errors.New("a porta de um app Docker não muda depois do primeiro deploy (as portas ficam reservadas para a troca sem parada)")
+		}
+		if err == nil {
+			err = s.checkDockerRefs(a)
+		}
+	}
 	if err == nil && s.domainTaken(a.Domain, a.Name) {
 		err = errors.New("domínio já usado por outra aplicação")
 	}
@@ -185,7 +259,7 @@ func (s *Server) handleEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.Port == 0 {
-		a.Port = s.dep.PickPortRange(a.Name, a.Replicas)
+		a.Port = s.dep.PickPortRange(a.Name, a.Slots())
 	}
 	if err := s.store.UpdateConfig(a); err != nil {
 		http.Error(w, "erro ao salvar", http.StatusInternalServerError)
@@ -221,7 +295,7 @@ func (s *Server) handleLog(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Disposition", `attachment; filename="`+a.Name+"-"+kind+`.log"`)
 	}
 	if kind == "service" {
-		_, _ = w.Write([]byte(systemd.JournalUnits(systemd.ReplicaUnits(a.Name, a.Replicas), lines)))
+		_, _ = w.Write([]byte(s.dep.Logs(a, lines)))
 		return
 	}
 	_, _ = w.Write([]byte(deploy.LastLines(deploy.TailFile(s.dep.Paths.LogFile(a.Name), 512<<10), lines)))
@@ -272,7 +346,7 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 		}
 		fallthrough
 	case "start", "stop":
-		if out, err := systemd.Ctl(append([]string{action}, systemd.ReplicaUnits(a.Name, a.Replicas)...)...); err != nil {
+		if out, err := s.dep.Control(a, action); err != nil {
 			msg = "Falha: " + out
 		} else {
 			msg = "Ação executada: " + action
@@ -281,7 +355,12 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 		mo := store.Mount{App: a.Name, Name: strings.TrimSpace(r.PostFormValue("mount_name")), Kind: r.PostFormValue("mount_kind"),
 			Source: strings.TrimSpace(r.PostFormValue("mount_source")), Target: strings.TrimSpace(r.PostFormValue("mount_target")),
 			Content: strings.ReplaceAll(r.PostFormValue("mount_content"), "\r\n", "\n")}
-		err := validate.Mount(mo.Kind, mo.Name, mo.Source, mo.Target, mo.Content, s.dep.DataDir)
+		var err error
+		if a.IsDocker() {
+			err = validateDockerMount(mo, s.dep.DataDir)
+		} else {
+			err = validate.Mount(mo.Kind, mo.Name, mo.Source, mo.Target, mo.Content, s.dep.DataDir)
+		}
 		if err == nil && len(s.store.ListMounts(a.Name)) >= validate.MaxMounts {
 			err = fmt.Errorf("o limite é de %d armazenamentos por aplicação", validate.MaxMounts)
 		}
