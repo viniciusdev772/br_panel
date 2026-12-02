@@ -84,7 +84,8 @@ if [ ! -f "$UNIT" ]; then
 	cat >"$UNIT" <<'EOF'
 [Unit]
 Description=BR Panel
-After=network.target
+After=network.target docker.service
+Wants=docker.service
 
 [Service]
 ExecStart=/usr/local/bin/brpanel -data /var/lib/brpanel -addr :8080

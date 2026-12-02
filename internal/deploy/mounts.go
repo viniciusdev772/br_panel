@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/viniciusdev772/br_panel/internal/store"
-	"github.com/viniciusdev772/br_panel/internal/systemd"
 	"github.com/viniciusdev772/br_panel/internal/validate"
 	"github.com/viniciusdev772/br_panel/internal/volume"
 )
@@ -355,23 +354,23 @@ func (d *Deployer) restoreVolume(ctx context.Context, app, vol, backup string, l
 		}
 	}
 	a, _ := d.Store.Get(app)
-	units := systemd.ReplicaUnits(app, a.Replicas)
-	_, _ = systemd.Ctl(append([]string{"stop"}, units...)...)
+	a.Name = app
+	_ = d.StopForMaintenance(a) // best effort, like before: the swap below still has to be attempted
 	fmt.Fprintln(log, "instâncias paradas para trocar a pasta")
 	old := dir + ".old"
 	_ = os.RemoveAll(old)
 	if err := os.Rename(dir, old); err != nil && !os.IsNotExist(err) {
 		_ = os.RemoveAll(tmp)
-		_, _ = systemd.Ctl(append([]string{"start"}, units...)...)
+		_ = d.StartAfter(a)
 		return err
 	}
 	if err := os.Rename(tmp, dir); err != nil {
 		_ = os.Rename(old, dir)
-		_, _ = systemd.Ctl(append([]string{"start"}, units...)...)
+		_ = d.StartAfter(a)
 		return err
 	}
 	_ = os.RemoveAll(old)
-	_, err = systemd.Ctl(append([]string{"start"}, units...)...)
+	err = d.StartAfter(a)
 	fmt.Fprintln(log, "instâncias iniciadas de novo")
 	return err
 }

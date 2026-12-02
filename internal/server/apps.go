@@ -15,7 +15,6 @@ import (
 	"github.com/viniciusdev772/br_panel/internal/githubapp"
 	"github.com/viniciusdev772/br_panel/internal/nginx"
 	"github.com/viniciusdev772/br_panel/internal/store"
-	"github.com/viniciusdev772/br_panel/internal/systemd"
 	"github.com/viniciusdev772/br_panel/internal/validate"
 )
 
@@ -123,7 +122,7 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.Port == 0 {
-		a.Port = s.dep.PickPortRange("", a.Replicas)
+		a.Port = s.dep.PickPortRange("", a.Slots())
 	}
 	if err := s.store.Create(a); err != nil {
 		http.Error(w, "erro ao salvar", http.StatusInternalServerError)
@@ -149,7 +148,8 @@ func (s *Server) appFor(w http.ResponseWriter, r *http.Request) (store.App, bool
 func (s *Server) handleApp(w http.ResponseWriter, r *http.Request) {
 	if a, ok := s.appFor(w, r); ok {
 		missing, optional := s.dep.MissingEnv(a)
-		s.render(w, r, "app", page{Title: a.Name, App: a, EnvMissing: missing, EnvOptional: optional, PortNote: s.dep.PortNote(a.Name), Mono: s.dep.RepoScan(a.Name), State: systemd.StateUnits(systemd.ReplicaUnits(a.Name, a.Replicas)), Info: systemd.InfoAll(systemd.ReplicaUnits(a.Name, a.Replicas)),
+		st := s.dep.Status(a)
+		s.render(w, r, "app", page{Title: a.Name, App: a, EnvMissing: missing, EnvOptional: optional, PortNote: s.dep.PortNote(a.Name), Mono: s.dep.RepoScan(a.Name), State: st.State, Info: st.Info,
 			SSL: a.Domain != "" && nginx.FromSettings(s.settings()).HasCert(a.Domain), VarGroups: s.varGroups(), Bdg: appBadge(a.Kind),
 			Mounts: s.store.ListMounts(a.Name), VolumeBackups: s.dep.VolumeBackups(a.Name),
 			VolumeSchedule: s.store.VolumeBackup(a.Name), VolumeBusy: s.dep.VolumeBusy(a.Name)})
@@ -185,7 +185,7 @@ func (s *Server) handleEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.Port == 0 {
-		a.Port = s.dep.PickPortRange(a.Name, a.Replicas)
+		a.Port = s.dep.PickPortRange(a.Name, a.Slots())
 	}
 	if err := s.store.UpdateConfig(a); err != nil {
 		http.Error(w, "erro ao salvar", http.StatusInternalServerError)
@@ -221,7 +221,7 @@ func (s *Server) handleLog(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Disposition", `attachment; filename="`+a.Name+"-"+kind+`.log"`)
 	}
 	if kind == "service" {
-		_, _ = w.Write([]byte(systemd.JournalUnits(systemd.ReplicaUnits(a.Name, a.Replicas), lines)))
+		_, _ = w.Write([]byte(s.dep.Logs(a, lines)))
 		return
 	}
 	_, _ = w.Write([]byte(deploy.LastLines(deploy.TailFile(s.dep.Paths.LogFile(a.Name), 512<<10), lines)))
@@ -272,7 +272,7 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 		}
 		fallthrough
 	case "start", "stop":
-		if out, err := systemd.Ctl(append([]string{action}, systemd.ReplicaUnits(a.Name, a.Replicas)...)...); err != nil {
+		if out, err := s.dep.Control(a, action); err != nil {
 			msg = "Falha: " + out
 		} else {
 			msg = "Ação executada: " + action

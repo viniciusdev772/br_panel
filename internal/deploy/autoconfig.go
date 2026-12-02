@@ -56,8 +56,10 @@ func (d *Deployer) PickPort(except string) int { return d.PickPortRange(except, 
 func (d *Deployer) PickPortRange(except string, n int) int {
 	used := d.Store.UsedPorts()
 	if self, ok := d.Store.Get(except); ok { // its own ports are free to reuse
-		for k := 0; k < self.Slots(); k++ {
-			delete(used, self.Port+k)
+		for _, r := range self.ReservedRanges() {
+			for p := r[0]; p <= r[1]; p++ {
+				delete(used, p)
+			}
 		}
 	}
 	n = max(n, 1)
@@ -79,9 +81,10 @@ func (d *Deployer) PickPortRange(except string, n int) int {
 	return 0
 }
 
-// PortConflict explains why the instance ports of a (Port .. Port+Replicas-1) cannot be used, or
-// returns "" when they are free of other apps and databases. Ports already listening are not
-// checked: they may be this app's own running instances.
+// PortConflict explains why the ports an app reserves (Port .. Port+Slots-1, and its live block
+// when that lies outside) cannot be used, or returns "" when they are free of other apps and
+// databases. Ports already listening are not checked: they may be this app's own running
+// instances.
 func (d *Deployer) PortConflict(a store.App) string {
 	if a.Port == 0 {
 		return ""
@@ -91,12 +94,17 @@ func (d *Deployer) PortConflict(a store.App) string {
 		return fmt.Sprintf("as %d instâncias não cabem a partir da porta %d (o limite é 65535)", a.Slots(), a.Port)
 	}
 	for _, o := range d.Store.List() {
-		if o.Name != a.Name && o.Port <= last && a.Port <= o.Port+o.Slots()-1 {
-			return fmt.Sprintf("as portas %d a %d colidem com as da aplicação %q (%d a %d)", a.Port, last, o.Name, o.Port, o.Port+o.Slots()-1)
+		if o.Name == a.Name {
+			continue
+		}
+		for _, r := range o.ReservedRanges() {
+			if a.Overlaps(r[0], r[1]) {
+				return fmt.Sprintf("as portas %d a %d colidem com as da aplicação %q (%d a %d)", a.Port, last, o.Name, r[0], r[1])
+			}
 		}
 	}
 	for _, db := range d.Store.ListDatabases() {
-		if db.Port >= a.Port && db.Port <= last {
+		if a.CoversPort(db.Port) {
 			return fmt.Sprintf("a porta %d é do banco %q e cai entre as portas das instâncias (%d a %d)", db.Port, db.Name, a.Port, last)
 		}
 	}

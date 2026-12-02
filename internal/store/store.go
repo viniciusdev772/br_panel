@@ -10,10 +10,13 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite" // pure-Go SQLite driver, registers "sqlite"
 
+	"github.com/viniciusdev772/br_panel/internal/secretbox"
 	"github.com/viniciusdev772/br_panel/internal/settings"
 )
 
@@ -49,6 +52,16 @@ type App struct {
 	Kind       string    // detected project type, e.g. "Node.js (npm)"; informational
 	Status     string
 	LastDeploy time.Time
+
+	// Runtime is RuntimeSystemd ("") or RuntimeDocker; written by Create only, never by UpdateConfig.
+	Runtime string
+	Docker  DockerSpec // docker apps only; see DockerSpec
+	// PortOff, ActiveN and ActiveRelease describe the live containers of a docker app (offset of
+	// the live port block from Port, instances in it, and the id of the active release). Only
+	// ActivateRelease writes them, like status and scale_at.
+	PortOff       int
+	ActiveN       int
+	ActiveRelease int64
 }
 
 // AutoScale is the target tracking configuration of an app, modeled on AWS Application Auto
@@ -87,16 +100,6 @@ func (s AutoScale) InCD() time.Duration {
 	return time.Duration(s.InCooldown) * time.Second
 }
 
-// Slots is how many consecutive ports the app reserves: its running instances, or the autoscale
-// maximum when that is larger, so growing never runs into another app's port.
-func (a App) Slots() int {
-	n := max(a.Replicas, 1)
-	if a.AutoScale.Enabled {
-		n = max(n, a.AutoScale.Max)
-	}
-	return n
-}
-
 func (a App) autoscaleJSON() string {
 	if a.AutoScale == (AutoScale{}) {
 		return ""
@@ -104,9 +107,6 @@ func (a App) autoscaleJSON() string {
 	b, _ := json.Marshal(a.AutoScale)
 	return string(b)
 }
-
-// LastPort is the port of the last instance (Port when there is a single one).
-func (a App) LastPort() int { return a.Port + max(a.Replicas, 1) - 1 }
 
 // PortField is the port as shown in the form: empty when automatic.
 func (a App) PortField() string {
@@ -209,10 +209,56 @@ CREATE TABLE api_tokens (
 `, `
 ALTER TABLE apps ADD COLUMN root_dir TEXT NOT NULL DEFAULT '';
 ALTER TABLE apps ADD COLUMN watch_paths TEXT NOT NULL DEFAULT '';
+`, `
+ALTER TABLE apps ADD COLUMN runtime TEXT NOT NULL DEFAULT '';
+ALTER TABLE apps ADD COLUMN docker TEXT NOT NULL DEFAULT '';
+ALTER TABLE apps ADD COLUMN port_off INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE apps ADD COLUMN active_n INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE apps ADD COLUMN active_release INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE databases ADD COLUMN runtime TEXT NOT NULL DEFAULT '';
+ALTER TABLE databases ADD COLUMN image TEXT NOT NULL DEFAULT '';
+ALTER TABLE events ADD COLUMN topic TEXT NOT NULL DEFAULT '';
+ALTER TABLE events ADD COLUMN level TEXT NOT NULL DEFAULT '';
+CREATE TABLE releases (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	app        TEXT NOT NULL,
+	seq        INTEGER NOT NULL,
+	created    INTEGER NOT NULL,
+	finished   INTEGER NOT NULL DEFAULT 0,
+	reason     TEXT NOT NULL DEFAULT '',
+	commit_sha TEXT NOT NULL DEFAULT '',
+	commit_msg TEXT NOT NULL DEFAULT '',
+	image      TEXT NOT NULL DEFAULT '',
+	image_id   TEXT NOT NULL DEFAULT '',
+	status     TEXT NOT NULL DEFAULT 'building',
+	port_off   INTEGER NOT NULL DEFAULT 0,
+	stride     INTEGER NOT NULL DEFAULT 0,
+	instances  INTEGER NOT NULL DEFAULT 0,
+	owner      TEXT NOT NULL DEFAULT '',
+	snapshot   TEXT NOT NULL DEFAULT '',
+	error      TEXT NOT NULL DEFAULT '',
+	UNIQUE (app, seq)
+);
+CREATE INDEX releases_app ON releases (app, seq DESC);
+CREATE TABLE registries (
+	id       INTEGER PRIMARY KEY AUTOINCREMENT,
+	name     TEXT NOT NULL UNIQUE,
+	server   TEXT NOT NULL,
+	username TEXT NOT NULL,
+	password TEXT NOT NULL,
+	created  INTEGER NOT NULL
+);
 `}
 
 // Store is the panel's SQLite database: settings and apps.
-type Store struct{ db *sql.DB }
+type Store struct {
+	db  *sql.DB
+	box atomic.Pointer[secretbox.Box] // seals registry passwords and release env; nil until UseKey
+
+	subMu  sync.RWMutex
+	subs   []chan Event // one queue per Subscribe, see AddEventT
+	closed bool
+}
 
 // Open opens (creating, 0600) the database at path and applies migrations.
 func Open(path string) (*Store, error) {
@@ -246,11 +292,26 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	// A deploy interrupted by a restart can never finish.
-	_, err = db.Exec(`UPDATE apps SET status = ? WHERE status = ?`, StatusFailed, StatusDeploying)
-	return s, err
+	if _, err = db.Exec(`UPDATE apps SET status = ? WHERE status = ?`, StatusFailed, StatusDeploying); err != nil {
+		return s, err
+	}
+	// Same for a release being built: the restart killed the build.
+	s.SweepBuilding(time.Now())
+	return s, nil
 }
 
-func (s *Store) Close() error { return s.db.Close() }
+// Close stops the event subscribers and closes the database.
+func (s *Store) Close() error {
+	s.subMu.Lock()
+	if !s.closed {
+		s.closed = true
+		for _, c := range s.subs {
+			close(c)
+		}
+	}
+	s.subMu.Unlock()
+	return s.db.Close()
+}
 
 func (s *Store) migrate() error {
 	var v int
@@ -278,16 +339,20 @@ func (s *Store) migrate() error {
 	return nil
 }
 
-const appCols = `name, repo, branch, build_cmd, start_cmd, port, domain, auto_deploy, env, kind, status, last_deploy, replicas, memory_mb, cpu_percent, rate_limit, autoscale, scale_at, web, root_dir, watch_paths`
+const appCols = `name, repo, branch, build_cmd, start_cmd, port, domain, auto_deploy, env, kind, status, last_deploy, replicas, memory_mb, cpu_percent, rate_limit, autoscale, scale_at, web, root_dir, watch_paths, runtime, docker, port_off, active_n, active_release`
 
 type rowScanner interface{ Scan(...any) error }
 
 func scanApp(r rowScanner) (App, error) {
 	var a App
 	var auto, last, scaled int64
-	var as, web string
-	err := r.Scan(&a.Name, &a.Repo, &a.Branch, &a.BuildCmd, &a.StartCmd, &a.Port, &a.Domain, &auto, &a.Env, &a.Kind, &a.Status, &last, &a.Replicas, &a.MemoryMB, &a.CPUPercent, &a.RateLimit, &as, &scaled, &web, &a.RootDir, &a.WatchPaths)
+	var as, web, dk string
+	err := r.Scan(&a.Name, &a.Repo, &a.Branch, &a.BuildCmd, &a.StartCmd, &a.Port, &a.Domain, &auto, &a.Env, &a.Kind, &a.Status, &last, &a.Replicas, &a.MemoryMB, &a.CPUPercent, &a.RateLimit, &as, &scaled, &web, &a.RootDir, &a.WatchPaths,
+		&a.Runtime, &dk, &a.PortOff, &a.ActiveN, &a.ActiveRelease)
 	a.AutoDeploy = auto != 0
+	if dk != "" {
+		_ = json.Unmarshal([]byte(dk), &a.Docker) // a damaged value just means an empty spec
+	}
 	if as != "" {
 		_ = json.Unmarshal([]byte(as), &a.AutoScale) // a damaged value just means autoscaling off
 	}
@@ -339,19 +404,20 @@ func (s *Store) Create(a App) error {
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM databases WHERE name = ?`, a.Name).Scan(&taken); err == nil && taken > 0 {
 		return ErrExists // apps and databases share one namespace (variable references use the name)
 	}
-	_, err := s.db.Exec(`INSERT INTO apps (name, repo, branch, build_cmd, start_cmd, port, domain, auto_deploy, env, replicas, memory_mb, cpu_percent, rate_limit, autoscale, root_dir, watch_paths, status, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		a.Name, a.Repo, a.Branch, a.BuildCmd, a.StartCmd, a.Port, a.Domain, b2i(a.AutoDeploy), a.Env, max(a.Replicas, 1), a.MemoryMB, a.CPUPercent, a.RateLimit, a.autoscaleJSON(), a.RootDir, a.WatchPaths, StatusIdle, time.Now().Unix())
+	_, err := s.db.Exec(`INSERT INTO apps (name, repo, branch, build_cmd, start_cmd, port, domain, auto_deploy, env, replicas, memory_mb, cpu_percent, rate_limit, autoscale, root_dir, watch_paths, runtime, docker, status, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		a.Name, a.Repo, a.Branch, a.BuildCmd, a.StartCmd, a.Port, a.Domain, b2i(a.AutoDeploy), a.Env, max(a.Replicas, 1), a.MemoryMB, a.CPUPercent, a.RateLimit, a.autoscaleJSON(), a.RootDir, a.WatchPaths, a.Runtime, a.dockerJSON(), StatusIdle, time.Now().Unix())
 	if isConstraint(err) {
 		return ErrExists
 	}
 	return err
 }
 
-// UpdateConfig changes an app's settings without touching its deploy status.
+// UpdateConfig changes an app's settings without touching its deploy status, its runtime or the
+// state of its live containers (port_off, active_n, active_release).
 func (s *Store) UpdateConfig(a App) error {
-	_, err := s.db.Exec(`UPDATE apps SET repo=?, branch=?, build_cmd=?, start_cmd=?, port=?, domain=?, auto_deploy=?, env=?, replicas=?, memory_mb=?, cpu_percent=?, rate_limit=?, autoscale=?, root_dir=?, watch_paths=? WHERE name=?`,
-		a.Repo, a.Branch, a.BuildCmd, a.StartCmd, a.Port, a.Domain, b2i(a.AutoDeploy), a.Env, max(a.Replicas, 1), a.MemoryMB, a.CPUPercent, a.RateLimit, a.autoscaleJSON(), a.RootDir, a.WatchPaths, a.Name)
+	_, err := s.db.Exec(`UPDATE apps SET repo=?, branch=?, build_cmd=?, start_cmd=?, port=?, domain=?, auto_deploy=?, env=?, replicas=?, memory_mb=?, cpu_percent=?, rate_limit=?, autoscale=?, root_dir=?, watch_paths=?, docker=? WHERE name=?`,
+		a.Repo, a.Branch, a.BuildCmd, a.StartCmd, a.Port, a.Domain, b2i(a.AutoDeploy), a.Env, max(a.Replicas, 1), a.MemoryMB, a.CPUPercent, a.RateLimit, a.autoscaleJSON(), a.RootDir, a.WatchPaths, a.dockerJSON(), a.Name)
 	if isConstraint(err) {
 		return ErrExists
 	}
@@ -375,6 +441,9 @@ func (s *Store) Delete(name string) error {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM mounts WHERE app = ?`, name); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM releases WHERE app = ?`, name); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM apps WHERE name = ?`, name); err != nil {
@@ -588,14 +657,16 @@ type Database struct {
 	Status         string
 	BackupSchedule string // off | daily | weekly
 	CreatedAt      time.Time
+	Runtime        string // RuntimeSystemd ("") or RuntimeDocker
+	Image          string // docker databases: the image the container runs
 }
 
-const dbCols = `name, kind, port, username, password, dbname, public, status, backup_schedule, created_at`
+const dbCols = `name, kind, port, username, password, dbname, public, status, backup_schedule, created_at, runtime, image`
 
 func scanDB(r rowScanner) (Database, error) {
 	var d Database
 	var pub, created int64
-	err := r.Scan(&d.Name, &d.Kind, &d.Port, &d.Username, &d.Password, &d.DBName, &pub, &d.Status, &d.BackupSchedule, &created)
+	err := r.Scan(&d.Name, &d.Kind, &d.Port, &d.Username, &d.Password, &d.DBName, &pub, &d.Status, &d.BackupSchedule, &created, &d.Runtime, &d.Image)
 	d.Public = pub != 0
 	d.CreatedAt = time.Unix(created, 0)
 	return d, err
@@ -615,8 +686,8 @@ func (s *Store) CreateDatabase(d Database) error {
 	if n > 0 {
 		return ErrExists
 	}
-	_, err = tx.Exec(`INSERT INTO databases (`+dbCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		d.Name, d.Kind, d.Port, d.Username, d.Password, d.DBName, b2i(d.Public), DBProvisioning, "off", time.Now().Unix())
+	_, err = tx.Exec(`INSERT INTO databases (`+dbCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		d.Name, d.Kind, d.Port, d.Username, d.Password, d.DBName, b2i(d.Public), DBProvisioning, "off", time.Now().Unix(), d.Runtime, d.Image)
 	if isConstraint(err) {
 		return ErrExists
 	}
@@ -681,12 +752,15 @@ func (s *Store) DeleteDatabase(name string) error {
 	return tx.Commit()
 }
 
-// UsedPorts returns every port reserved by an app (all its instance slots) or a database.
+// UsedPorts returns every port reserved by an app (all its instance slots, plus a live block that
+// lies outside them) or a database.
 func (s *Store) UsedPorts() map[int]bool {
 	used := map[int]bool{}
 	for _, a := range s.List() {
-		for k := 0; k < a.Slots(); k++ {
-			used[a.Port+k] = true
+		for _, r := range a.ReservedRanges() {
+			for p := r[0]; p <= r[1]; p++ {
+				used[p] = true
+			}
 		}
 	}
 	rows, err := s.db.Query(`SELECT port FROM databases`)
@@ -711,17 +785,78 @@ type Event struct {
 	Kind     string    `json:"kind"` // deploy, database, backup, app
 	Resource string    `json:"resource"`
 	Message  string    `json:"message"`
+	Topic    string    `json:"topic,omitempty"` // what a notification channel subscribes to (deploy_ok, backup_fail, ...); "" = feed only
+	Level    string    `json:"level,omitempty"` // info | warn | error
 }
 
-// AddEvent appends to the activity feed (keeping the latest 500).
+// Event topics, the vocabulary notification channels subscribe to.
+const (
+	TopicDeployOK   = "deploy_ok"
+	TopicDeployFail = "deploy_fail"
+	TopicRollback   = "rollback"
+	TopicBackupFail = "backup_fail"
+	TopicBackupOK   = "backup_ok"
+	TopicUnhealthy  = "unhealthy"
+	TopicOOM        = "oom"
+	TopicCrash      = "crash"
+	TopicJobFail    = "job_fail"
+	TopicDiskLow    = "disk_low"
+)
+
+// subQueue is how many events a subscriber may have waiting before new ones are dropped for it.
+const subQueue = 256
+
+// AddEvent appends to the activity feed (keeping the latest 500). It is AddEventT without a topic.
 func (s *Store) AddEvent(kind, resource, message string) {
-	_, _ = s.db.Exec(`INSERT INTO events (ts, kind, resource, message) VALUES (?, ?, ?, ?)`, time.Now().Unix(), kind, resource, message)
+	s.AddEventT("", "", kind, resource, message)
+}
+
+// AddEventT is AddEvent with a topic and a level. After the insert every subscriber gets the
+// event on its own queue: a slow subscriber never blocks the caller, it only misses events once
+// its queue is full.
+func (s *Store) AddEventT(topic, level, kind, resource, message string) {
+	now := time.Now()
+	_, _ = s.db.Exec(`INSERT INTO events (ts, kind, resource, message, topic, level) VALUES (?, ?, ?, ?, ?, ?)`, now.Unix(), kind, resource, message, topic, level)
 	_, _ = s.db.Exec(`DELETE FROM events WHERE id <= (SELECT MAX(id) FROM events) - 500`)
+	ev := Event{TS: now, Kind: kind, Resource: resource, Message: message, Topic: topic, Level: level}
+	s.subMu.RLock()
+	defer s.subMu.RUnlock()
+	if s.closed {
+		return
+	}
+	for _, c := range s.subs {
+		select {
+		case c <- ev:
+		default:
+		}
+	}
+}
+
+// Subscribe registers fn to be called, in order and on its own goroutine, for every event added
+// from now on. A panic in fn is recovered and does not stop later events. The goroutine ends when
+// the store is closed.
+func (s *Store) Subscribe(fn func(Event)) {
+	c := make(chan Event, subQueue)
+	s.subMu.Lock()
+	if s.closed {
+		s.subMu.Unlock()
+		return
+	}
+	s.subs = append(s.subs, c)
+	s.subMu.Unlock()
+	go func() {
+		for ev := range c {
+			func() {
+				defer func() { _ = recover() }() // a subscriber must not take the panel down
+				fn(ev)
+			}()
+		}
+	}()
 }
 
 // Events returns the newest events first.
 func (s *Store) Events(limit int) []Event {
-	rows, err := s.db.Query(`SELECT ts, kind, resource, message FROM events ORDER BY id DESC LIMIT ?`, limit)
+	rows, err := s.db.Query(`SELECT ts, kind, resource, message, topic, level FROM events ORDER BY id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil
 	}
@@ -730,7 +865,7 @@ func (s *Store) Events(limit int) []Event {
 	for rows.Next() {
 		var e Event
 		var ts int64
-		if rows.Scan(&ts, &e.Kind, &e.Resource, &e.Message) == nil {
+		if rows.Scan(&ts, &e.Kind, &e.Resource, &e.Message, &e.Topic, &e.Level) == nil {
 			e.TS = time.Unix(ts, 0)
 			out = append(out, e)
 		}

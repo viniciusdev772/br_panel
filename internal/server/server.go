@@ -27,6 +27,7 @@ import (
 	"github.com/viniciusdev772/br_panel/internal/githubapp"
 	"github.com/viniciusdev772/br_panel/internal/monitor"
 	"github.com/viniciusdev772/br_panel/internal/nodeenv"
+	"github.com/viniciusdev772/br_panel/internal/secretbox"
 	"github.com/viniciusdev772/br_panel/internal/settings"
 	"github.com/viniciusdev772/br_panel/internal/store"
 	"github.com/viniciusdev772/br_panel/internal/sysinfo"
@@ -78,6 +79,13 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The key seals registry passwords and the environment saved with releases. It is opened here,
+	// not in cmd/brpanel, so that every Server (tests included) has one.
+	box, err := secretbox.Open(cfg.DataDir)
+	if err != nil {
+		return nil, fmt.Errorf("chave de criptografia: %w", err)
+	}
+	st.UseKey(box)
 	s := &Server{cfg: cfg, store: st, auth: auth.New()}
 	s.auth.Persist(st) // sessions survive a restart (every panel update restarts it)
 	s.dep = deploy.New(st, cfg.DataDir, s.settings, s.githubApp)

@@ -69,6 +69,13 @@ Pacotes de `internal/` nunca importam `server`. A regra completa está em `.clau
 ### Deploy (`deploy.Deployer.Start`)
 `BeginDeploy` (compare-and-set no SQLite) → `git clone/fetch --depth 1` (com token do GitHub App só para o git, se houver) → `autoConfigure` (apenas se o comando de início está vazio; grava build/start/porta detectados) → build via `sh -c` → env file + unit → `systemctl daemon-reload/enable/restart` → DNS na Cloudflare (se há token) → vhost Nginx e certificado (se há domínio) → `FinishDeploy`. Um push durante o deploy marca "pendente" e dispara mais um deploy ao final.
 
+### Runtime do app (`deploy/backend.go`)
+O que depende de *como o app roda* fica atrás da interface `backend` (`build`, `activate`, `scale`, `restart`, `control`, `status`, `logs`, `remove`, `published`), com uma implementação por runtime: `systemdBackend` (`systemd_backend.go`, o código de sempre) e `dockerBackend` (esqueleto; os contêineres chegam nos pacotes seguintes). `Deployer.backendFor(app)` escolhe pelo `store.App.Runtime` (`""` = systemd; imutável depois da criação). Fora do pacote `deploy`, ninguém chama `systemd.*` para apps: `server` usa a fachada `Deployer.Status/State/Logs/Control/Restart/Scale/StopForMaintenance/StartAfter/Exec`. Cada app tem um mutex (`lockApp`) que serializa ativação, escala, reinício e controle; `Scale` recusa enquanto um deploy segura o app.
+
+Portas: `App.Port` é o início da reserva; `Slots()` portas por app (réplicas, ou o máximo do autoscale; apps Docker blue/green reservam o dobro). `port_off` e `active_n` guardam o bloco vivo, `InstancePort(k)` dá a porta de cada instância e `ReservedRanges()` alimenta `PortConflict`, `PickPortRange` e `UsedPorts`.
+
+Banco (migração 11): colunas `runtime`, `docker`, `port_off`, `active_n`, `active_release` em `apps`; `runtime`, `image` em `databases`; `topic`, `level` em `events`; tabelas `releases` (histórico de releases, ambiente selado com `secretbox`) e `registries` (senha selada). `Store.AddEventT` grava o evento com tópico/nível e avisa os assinantes de `Store.Subscribe` (fila própria por assinante, nunca bloqueia).
+
 ### Webhook do GitHub
 `POST /webhooks/github` → confere `X-Hub-Signature-256` → evento `push` em `refs/heads/<branch>` → apps com deploy automático cujo repositório (sem diferenciar maiúsculas) e branch coincidem → `Deployer.Start`.
 

@@ -60,12 +60,11 @@ func (s *Server) serveCLI(ctx context.Context) {
 // ---- JSON read routes (also used by the CLI) ----
 
 func (s *Server) appInfo(a store.App) cli.AppInfo {
-	units := systemd.ReplicaUnits(a.Name, a.Replicas)
 	info := cli.AppInfo{
 		Name: a.Name, Repo: a.Repo, Branch: a.Branch, RootDir: a.RootDir, WatchPaths: a.WatchPaths, BuildCmd: a.BuildCmd, StartCmd: a.StartCmd, Port: a.Port,
 		Domain: a.Domain, AutoDeploy: a.AutoDeploy, Env: a.Env, Replicas: a.Replicas, MemoryMB: a.MemoryMB,
 		CPUPercent: a.CPUPercent, RateLimit: a.RateLimit, Kind: a.Kind, Status: a.Status,
-		State: systemd.StateUnits(units), Deploying: a.Deploying(),
+		State: s.dep.State(a), Deploying: a.Deploying(),
 		Domains: []cli.DomainInfo{}, AuthUsers: []string{},
 		Maintenance: a.Web.Maintenance, MaintTitle: a.Web.MaintTitle, MaintText: a.Web.MaintText,
 		UploadMB: a.Web.MaxBodyMB, ReadTimeout: a.Web.ReadTimeout,
