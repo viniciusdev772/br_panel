@@ -114,6 +114,19 @@ type TemplateInfo struct {
 	DockerVersion string `json:"docker_version,omitempty"`
 	// Databases are the container databases an install creates along (postgres…).
 	Databases []string `json:"databases,omitempty"`
+	// Fields are the questions the install asks (answer with --field KEY=VALUE).
+	Fields []TemplateField `json:"fields,omitempty"`
+	// NeedsDomain is true when the app only works behind a domain with SSL.
+	NeedsDomain bool `json:"needs_domain,omitempty"`
+}
+
+// TemplateField is one question of a template install.
+type TemplateField struct {
+	Key     string `json:"key"`
+	Label   string `json:"label"`
+	Kind    string `json:"kind"`
+	Default string `json:"default,omitempty"`
+	Hint    string `json:"hint,omitempty"`
 }
 
 // CacheInfo is the JSON the panel serves at /api/cache: the shared build cache.

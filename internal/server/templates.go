@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,7 +35,10 @@ func templateInfo(t templates.Template) cli.TemplateInfo {
 	hint := t.VersionHintFor(t.DefaultRuntime())
 	info := cli.TemplateInfo{ID: t.ID, Name: t.Name, Category: t.Category, Summary: t.Summary, Description: t.Description,
 		Version: version, VersionHint: hint, Needs: t.Requires, Docs: t.Docs, After: t.After, Source: kind, MemoryMB: t.MemoryMB,
-		Runtimes: t.Runtimes()}
+		Runtimes: t.Runtimes(), NeedsDomain: t.NeedsDomain}
+	for _, f := range t.Fields {
+		info.Fields = append(info.Fields, cli.TemplateField{Key: f.Key, Label: f.Label, Kind: f.KindOf(), Default: f.Default, Hint: f.Hint})
+	}
 	if t.HasDocker() {
 		info.DockerVersion = t.Docker.Version
 		for _, n := range t.Docker.Needs {
@@ -70,7 +74,8 @@ func (s *Server) templateFor(w http.ResponseWriter, r *http.Request) (templates.
 
 func (s *Server) handleTemplateForm(w http.ResponseWriter, r *http.Request) {
 	if t, ok := s.templateFor(w, r); ok {
-		s.render(w, r, "template", page{Title: t.Name, Tpl: t, Form: map[string]string{"name": s.freeName(t.ID), "runtime": t.DefaultRuntime()}})
+		form := map[string]string{"name": s.freeName(t.ID), "runtime": t.DefaultRuntime()}
+		s.render(w, r, "template", page{Title: t.Name, Tpl: t, Form: form, TplFields: s.tplFieldViews(t, form)})
 	}
 }
 
@@ -146,7 +151,7 @@ func (s *Server) handleTemplateInstall(w http.ResponseWriter, r *http.Request) {
 	}
 	fail := func(err error) {
 		w.WriteHeader(http.StatusUnprocessableEntity)
-		s.render(w, r, "template", page{Title: t.Name, Tpl: t, Form: form, Error: err.Error()})
+		s.render(w, r, "template", page{Title: t.Name, Tpl: t, Form: form, TplFields: s.tplFieldViews(t, form), Error: err.Error()})
 	}
 
 	domains := map[string]string{}
@@ -155,7 +160,11 @@ func (s *Server) handleTemplateInstall(w http.ResponseWriter, r *http.Request) {
 		form[f] = strings.ToLower(strings.TrimSpace(r.PostFormValue(f)))
 		domains[e.ID] = form[f]
 	}
-	plan, err := t.Instantiate(templates.Input{Name: form["name"], Domain: form["domain"], Version: form["version"], Runtime: form["runtime"], Domains: domains})
+	answers, err := s.readTemplateFields(r, t, form)
+	var plan templates.Plan
+	if err == nil {
+		plan, err = t.Instantiate(templates.Input{Name: form["name"], Domain: form["domain"], Version: form["version"], Runtime: form["runtime"], Domains: domains, Fields: answers})
+	}
 	if err == nil {
 		err = errors.Join(validate.Name(form["name"]), validate.Domain(form["domain"]))
 	}
@@ -378,4 +387,82 @@ func (s *Server) checkEndpointDomains(app, main string, eps []templates.PlanEndp
 		seen[e.Domain] = true
 	}
 	return nil
+}
+
+// fieldView is one question of a template's install form, as the page shows it.
+type fieldView struct {
+	templates.Field
+	Name    string // form field name
+	Value   string // text and database: the current answer
+	Checked bool   // bool: the current answer
+	Options []string
+}
+
+// fieldName is the form field of a template question.
+func fieldName(f templates.Field) string { return "field_" + f.Key }
+
+// tplFieldViews builds the questions of t with the answers in form (the defaults when empty).
+// Passwords are never written back into the page.
+func (s *Server) tplFieldViews(t templates.Template, form map[string]string) []fieldView {
+	var out []fieldView
+	for _, f := range t.Fields {
+		v := fieldView{Field: f, Name: fieldName(f)}
+		ans, given := form[v.Name]
+		switch f.KindOf() {
+		case templates.FieldBool:
+			v.Checked = f.On()
+			if given {
+				v.Checked = ans == "true"
+			}
+		case templates.FieldPassword:
+		case templates.FieldDatabase:
+			v.Value = ans
+			for _, d := range s.store.ListDatabases() {
+				if slices.Contains(f.DBKinds, d.Kind) {
+					v.Options = append(v.Options, d.Name)
+				}
+			}
+		default:
+			v.Value = f.Default
+			if given {
+				v.Value = ans
+			}
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+// readTemplateFields reads the answers of the install form into form (for a page shown again)
+// and returns them by variable. A browser form marks itself with "fields_form", so an unchecked
+// box means false there; the CLI sends only what it was given and the rest takes the default.
+func (s *Server) readTemplateFields(r *http.Request, t templates.Template, form map[string]string) (map[string]string, error) {
+	browser := r.PostFormValue("fields_form") != ""
+	answers := map[string]string{}
+	for _, f := range t.Fields {
+		name := fieldName(f)
+		_, sent := r.PostForm[name]
+		v := strings.TrimSpace(r.PostFormValue(name))
+		switch f.KindOf() {
+		case templates.FieldBool:
+			if !sent && !browser {
+				continue
+			}
+			v = fmt.Sprint(v == "on" || v == "true" || v == "1")
+		case templates.FieldDatabase:
+			if v != "" {
+				d, ok := s.store.GetDatabase(v)
+				if !ok || !slices.Contains(f.DBKinds, d.Kind) {
+					return nil, fmt.Errorf("%s: o banco %q não existe ou não é de um tipo aceito (%s)", f.Label, v, strings.Join(f.DBKinds, ", "))
+				}
+			}
+		}
+		if f.KindOf() != templates.FieldPassword {
+			form[name] = v
+		}
+		if sent || f.KindOf() == templates.FieldBool {
+			answers[f.Key] = v
+		}
+	}
+	return answers, nil
 }

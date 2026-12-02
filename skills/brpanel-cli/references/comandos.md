@@ -155,7 +155,7 @@ serviço: não há `--replicas` nem autoscale. Se a versão nova não subir, a a
 |---|---|---|---|
 | `templates list` | Lista os templates (n8n, Uptime Kuma, Gitea, Vaultwarden, Grafana, WordPress…) e como cada um roda | | `brpanel templates list` |
 | `templates show ID` | O que instala, o que precisa e o que fazer depois | | `brpanel templates show n8n` |
-| `templates install ID` | Instala como app nova | `--name NOME`, `--domain DOMINIO`, `--version VERSAO`, `--api-domain DOMINIO` (MinIO: domínio da API S3), `--runtime systemd|docker`, `--wait`, `--timeout SEGUNDOS` | `brpanel templates install vaultwarden --domain senhas.example.com --runtime docker --wait` · `brpanel templates install minio --domain minio.example.com --api-domain s3.example.com --wait` |
+| `templates install ID` | Instala como app nova | `--name NOME`, `--domain DOMINIO`, `--version VERSAO`, `--api-domain DOMINIO` (MinIO: domínio da API S3), `--field CHAVE=VALOR` (respostas do template; repita), `--runtime systemd|docker`, `--wait`, `--timeout SEGUNDOS` | `brpanel templates install vaultwarden --domain senhas.example.com --runtime docker --wait` · `brpanel templates install minio --domain minio.example.com --api-domain s3.example.com --wait` · `brpanel templates install grafana --field GF_SECURITY_ADMIN_USER=ana --wait` |
 
 ## Acesso remoto e tokens
 

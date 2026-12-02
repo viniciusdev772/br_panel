@@ -478,3 +478,9 @@ md-select-option, md-menu-item { --md-menu-item-label-text-font: var(--font); }
 .port-map > div { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); }
 .port-map md-icon { flex: none; color: var(--accent); }
 @media (max-width: 600px) { .access-row { grid-template-columns: 1fr; } .access-row > md-text-button { justify-self: start; } }
+.access-sub { margin: 12px 0 4px; font-size: .95rem; font-weight: 500; }
+.access .kv { margin-bottom: 4px; }
+.field-hint { margin: -4px 0 8px 40px; font-size: 13px; }
+.tpl-filters { display: grid; gap: 12px; margin-top: 16px; }
+.tpl-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.tpl-none { margin-top: 16px; }

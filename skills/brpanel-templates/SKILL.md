@@ -38,6 +38,11 @@ armazenamento que **sobrevive a deploys**.
    - `--name` troca o nome (padrão = id do template). Nome livre: se `n8n` já existe, use outro.
    - `--version` fixa a versão (a padrão aparece em `templates show`).
    - `--runtime docker` roda como contêiner (precisa do Docker instalado: `brpanel docker status`). Os templates só Docker (Vaultwarden, Grafana, File Browser, IT Tools, Adminer, pgweb, MinIO, Umami, WordPress, Ghost) já usam Docker sem a opção; n8n, Uptime Kuma e Gitea rodam em systemd por padrão e em Docker com a opção.
+   - `--field CHAVE=VALOR` responde as perguntas do template (usuário, senha, banco, cadastro aberto),
+     listadas em `templates show` na seção `Perguntas`. Repita para várias. Sem a opção vale o
+     padrão; senha em branco é gerada pelo painel. Ex.:
+     `brpanel templates install grafana --field GF_SECURITY_ADMIN_USER=ana --wait`.
+   - Templates marcados com `Precisa de domínio` (Vaultwarden, Ghost) recusam a instalação sem `--domain`.
    - Atalho: `brpanel install gitea --name git --wait`.
 
 4. A resposta traz **`PRÓXIMO PASSO:`**. Repasse esse texto à pessoa (em geral: abrir o endereço e
@@ -58,14 +63,15 @@ armazenamento que **sobrevive a deploys**.
 | `n8n` | Precisa de uns **1 GB de memória livre** na instalação. Os webhooks já saem com `https://` quando há domínio. |
 | `uptime-kuma` | Baixa de um repositório Git; precisa de `git`, `node` e `npm`. |
 | `gitea` | Usa SQLite e fica sem SSH; clone por HTTPS. Precisa de `curl` e `git`. O binário é conferido por SHA-256. |
-| `vaultwarden` | Docker. Os apps Bitwarden exigem HTTPS: use `--domain`. Depois de criar a conta, feche o cadastro com `SIGNUPS_ALLOWED=false` nas variáveis. |
-| `grafana` | Docker. Usuário `admin`; a senha gerada está na variável `GF_SECURITY_ADMIN_PASSWORD` (`brpanel apps show`). |
+| `vaultwarden` | Docker. Os apps Bitwarden exigem HTTPS: `--domain` é obrigatório. Depois de criar a conta, feche o cadastro com `--field SIGNUPS_ALLOWED=false` (ou nas variáveis). |
+| `grafana` | Docker. Usuário (`GF_SECURITY_ADMIN_USER`, padrão `admin`) e senha (`GF_SECURITY_ADMIN_PASSWORD`, gerada) aparecem em **Como acessar** na página da app. Só valem no primeiro início. |
 | `filebrowser`, `it-tools` | Docker. File Browser: a senha inicial aparece nos logs da app. |
-| `adminer`, `pgweb` | Docker. **Sem login próprio**: proteja com senha (Nginx) antes de expor. Para alcançar um banco do painel, ponha uma referência `${{banco.HOST}}` / `${{banco.URL}}` nas variáveis (veja `templates show`). |
-| `minio` | Docker. Console no endereço da app; a API S3 (porta 9000) não é publicada. Usuário/senha em `MINIO_ROOT_USER`/`MINIO_ROOT_PASSWORD`. |
+| `adminer` | Docker. **Sem login próprio**: proteja com senha (Nginx) antes de expor. `--field ADMINER_DEFAULT_SERVER=NOME_DO_BANCO` já preenche o servidor de um banco PostgreSQL/MySQL do painel. |
+| `pgweb` | Docker. Pede login (`PGWEB_AUTH_USER`/`PGWEB_AUTH_PASS`, mostrados em **Como acessar**). `--field PGWEB_DATABASE_URL=NOME_DO_BANCO` conecta direto a um PostgreSQL do painel. |
+| `minio` | Docker. Console no domínio da app; API S3 no `--api-domain` (é o endpoint dos SDKs). Usuário/senha em `MINIO_ROOT_USER`/`MINIO_ROOT_PASSWORD` (aceitam `--field`). |
 | `umami` | Docker. Cria junto um PostgreSQL em contêiner (`NOME-pg`); o deploy começa quando o banco fica pronto. Login inicial `admin`/`umami`: trocar. |
 | `wordpress` | Docker Compose (WordPress + MariaDB). Senhas do banco em `DB_PASSWORD`/`DB_ROOT_PASSWORD`. |
-| `ghost` | Docker, SQLite. Use `--domain` com SSL; o painel de administração fica em `/ghost`. |
+| `ghost` | Docker, SQLite. `--domain` é obrigatório (o Ghost grava o endereço nos links); o painel de administração fica em `/ghost`. |
 
 Se faltar Node, o painel o instala sozinho com o nvm. Outros programas que faltem (`curl`, `git`):
 peça à pessoa para instalar no servidor.

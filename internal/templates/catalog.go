@@ -11,6 +11,11 @@ var catalog = []Template{
 		Description: "Instala o n8n a partir do pacote npm oficial e o roda como serviço. Os fluxos, credenciais e o banco SQLite ficam numa pasta de armazenamento que sobrevive a deploys. Um novo deploy atualiza para a versão escolhida (por padrão, a mais recente).",
 		Docs:        "https://docs.n8n.io/",
 		After:       "Abra o endereço da aplicação e crie a conta de administrador: o primeiro acesso define o dono. Com domínio e SSL os webhooks já saem com o endereço certo.",
+		MainLabel:   "Editor de fluxos",
+		MainUse:     "Webhooks de produção: {{url}}/webhook/… (os de teste ficam em {{url}}/webhook-test/…).",
+		Fields: []Field{{Key: "GENERIC_TIMEZONE", Label: "Fuso horário", Default: "America/Sao_Paulo", Min: 3,
+			Hint: "Usado pelos gatilhos de agenda (Schedule Trigger). Ex.: America/Sao_Paulo, America/Manaus, America/Fortaleza ou UTC."}},
+		Credentials: []Credential{{Label: "Chave de criptografia (guarde: sem ela as credenciais salvas no n8n não abrem em outra instalação)", Key: "N8N_ENCRYPTION_KEY", Secret: true}},
 		Version:     "latest", VersionHint: "latest ou um número, como 2.45.7",
 		Files: map[string]string{
 			"package.json": "{\n  \"name\": \"n8n-instance\",\n  \"private\": true,\n  \"version\": \"1.0.0\"\n}\n",
@@ -33,6 +38,8 @@ var catalog = []Template{
 		Description: "Baixa a versão escolhida do repositório oficial, instala as dependências e roda o servidor. O banco e as configurações ficam numa pasta de armazenamento que sobrevive a deploys.",
 		Docs:        "https://github.com/louislam/uptime-kuma/wiki",
 		After:       "Abra o endereço da aplicação e crie o usuário administrador no primeiro acesso.",
+		MainLabel:   "Painel de monitoramento",
+		MainUse:     "As páginas de status públicas ficam em {{url}}/status/<nome-da-página>.",
 		Repo:        "https://github.com/louislam/uptime-kuma.git",
 		Version:     "2.5.9", VersionHint: "uma tag do repositório, como 2.5.9",
 		Requires: []string{"node", "npm", "git"},
@@ -52,7 +59,11 @@ var catalog = []Template{
 		Description: "Baixa o binário oficial do Gitea (com a soma SHA-256 publicada, conferida antes de usar), usa SQLite e guarda repositórios e configuração numa pasta de armazenamento. O acesso por SSH do Gitea fica desligado: clone por HTTPS.",
 		Docs:        "https://docs.gitea.com/",
 		After:       "Abra o endereço da aplicação e conclua a instalação inicial (o banco SQLite já vem escolhido); crie a conta de administrador nessa tela.",
-		Version:     "28.3.0", VersionHint: "versão do Gitea, como 28.3.0",
+		MainLabel:   "Site do Gitea",
+		MainUse:     "Clone por HTTPS: {{url}}/<usuário>/<repositório>.git (o acesso por SSH fica desligado).",
+		Fields: []Field{{Key: "GITEA__service__DISABLE_REGISTRATION", Label: "Fechar o cadastro de novos usuários", Kind: FieldBool, Default: "true",
+			Hint: "Ligado, só o administrador cria contas. Desligue para qualquer pessoa poder se cadastrar."}},
+		Version: "28.3.0", VersionHint: "versão do Gitea, como 28.3.0",
 		Files:    map[string]string{"install.sh": giteaInstall, "run.sh": giteaRun},
 		Requires: []string{"curl", "git"},
 		Build:    `sh install.sh`,
@@ -72,7 +83,13 @@ var catalog = []Template{
 		Summary:     "Gerenciador de senhas compatível com o Bitwarden, leve e próprio.",
 		Description: "Roda a imagem oficial do Vaultwarden como contêiner Docker. Os cofres ficam numa pasta de armazenamento que sobrevive a deploys.",
 		Docs:        "https://github.com/dani-garcia/vaultwarden/wiki",
-		After:       "Os aplicativos Bitwarden exigem HTTPS: use um domínio com SSL. Abra o endereço e crie a sua conta; depois, para fechar o cadastro, defina SIGNUPS_ALLOWED=false nas variáveis da aplicação e faça um deploy.",
+		After:       "Abra o endereço e crie a sua conta. Depois, para ninguém mais se cadastrar, troque SIGNUPS_ALLOWED para false na aba Variáveis e faça um deploy.",
+		DomainHint:  "Obrigatório: os aplicativos e extensões do Bitwarden só aceitam servidor com HTTPS. Ex.: senhas.exemplo.com.br",
+		NeedsDomain: true,
+		MainLabel:   "Cofre web",
+		MainUse:     "Nos aplicativos e extensões do Bitwarden, escolha \"auto-hospedado\" e informe {{url}} como endereço do servidor.",
+		Fields: []Field{{Key: "SIGNUPS_ALLOWED", Label: "Permitir criar contas novas", Kind: FieldBool, Default: "true",
+			Hint: "Deixe ligado para criar a sua conta; depois desligue (aba Variáveis) para ninguém mais se cadastrar."}},
 		Docker: &DockerPreset{
 			Image: "vaultwarden/server:{{version}}", Version: "1.37.5", VersionHint: "uma tag da imagem vaultwarden/server, como 1.37.5",
 			Port: 80, HealthPath: "/alive",
@@ -89,12 +106,18 @@ var catalog = []Template{
 		Summary:     "Painéis e alertas para métricas, logs e bancos de dados.",
 		Description: "Roda a imagem oficial do Grafana OSS como contêiner Docker. Painéis, usuários e fontes de dados ficam numa pasta de armazenamento que sobrevive a deploys.",
 		Docs:        "https://grafana.com/docs/grafana/latest/",
-		After:       "Entre com o usuário admin; a senha gerada está na variável GF_SECURITY_ADMIN_PASSWORD da aplicação (troque-a pela tela do Grafana).",
+		After:       "Entre com o usuário e a senha mostrados em Como acessar. Eles só valem na primeira vez que o Grafana sobe: depois, troque a senha pela tela do Grafana (mudar a variável não muda mais a senha).",
+		MainLabel:   "Painel do Grafana",
+		Fields: []Field{
+			{Key: "GF_SECURITY_ADMIN_USER", Label: "Usuário administrador", Default: "admin", Min: 3},
+			{Key: "GF_SECURITY_ADMIN_PASSWORD", Label: "Senha do administrador", Kind: FieldPassword, Min: 8,
+				Hint: "Em branco, o painel gera uma senha forte (ela aparece em Como acessar)."},
+		},
+		Credentials: []Credential{{Label: "Usuário", Key: "GF_SECURITY_ADMIN_USER"}, {Label: "Senha", Key: "GF_SECURITY_ADMIN_PASSWORD", Secret: true}},
 		Docker: &DockerPreset{
 			Image: "grafana/grafana:{{version}}", Version: "13.3.2", VersionHint: "uma tag da imagem grafana/grafana, como 13.3.2",
 			Port: 3000, User: "472", HealthPath: "/api/health",
 			Env: []EnvVar{
-				{Key: "GF_SECURITY_ADMIN_PASSWORD", Secret: true},
 				{Key: "GF_USERS_ALLOW_SIGN_UP", Value: "false"},
 				{Key: "GF_ANALYTICS_REPORTING_ENABLED", Value: "false"},
 				{Key: "GF_SERVER_ROOT_URL", Value: "https://{{domain}}/", When: "domain"},
@@ -109,6 +132,8 @@ var catalog = []Template{
 		Description: "Roda a imagem oficial do File Browser como contêiner Docker. Ele enxerga só a pasta de armazenamento \"files\" da aplicação, não o resto do servidor.",
 		Docs:        "https://filebrowser.org/",
 		After:       "Abra o endereço da aplicação. Veja nos Logs da aplicação o usuário e a senha iniciais (se não houver, o usuário é admin) e troque a senha no primeiro acesso.",
+		MainLabel:   "Gerenciador de arquivos",
+		MainUse:     "Os arquivos ficam na pasta de armazenamento \"files\" (aba Armazenamento), que também entra nos backups.",
 		Docker: &DockerPreset{
 			Image: "filebrowser/filebrowser:{{version}}", Version: "v2.63.23", VersionHint: "uma tag da imagem filebrowser/filebrowser, como v2.63.23",
 			Port: 80, HealthPath: "/health",
@@ -122,6 +147,7 @@ var catalog = []Template{
 		Description: "Roda a imagem oficial do IT Tools como contêiner Docker. É um site estático: não guarda dados.",
 		Docs:        "https://it-tools.tech/",
 		After:       "Abra o endereço da aplicação e use as ferramentas.",
+		MainLabel:   "Ferramentas",
 		Docker: &DockerPreset{
 			Image: "corentinth/it-tools:{{version}}", Version: "2024.10.22-7ca5933", VersionHint: "uma tag da imagem corentinth/it-tools",
 			Port: 80, HealthPath: "/",
@@ -131,9 +157,13 @@ var catalog = []Template{
 	{
 		ID: "adminer", Name: "Adminer", Category: "Bancos de dados", Icon: "storage",
 		Summary:     "Interface web para PostgreSQL, MySQL/MariaDB, SQLite e outros bancos.",
-		Description: "Roda a imagem oficial do Adminer como contêiner Docker. Ele não guarda dados; você informa o servidor, o usuário e a senha do banco na tela de entrada.",
+		Description: "Roda a imagem oficial do Adminer como contêiner Docker. Ele não guarda dados; você informa o servidor (ou já o escolhe na instalação), o usuário e a senha do banco na tela de entrada.",
 		Docs:        "https://www.adminer.org/",
-		After:       "O Adminer não tem login próprio: proteja a aplicação com senha (Nginx) antes de abrir ao público. Para que ele alcance um banco criado no painel, acrescente nas variáveis uma referência a ele, como ADMINER_DEFAULT_SERVER=${{meubanco.HOST}}.",
+		After:       "Na tela de entrada, escolha o sistema (PostgreSQL ou MySQL) e use o usuário, a senha e o nome do banco que aparecem na página do banco no painel. O Adminer em si não tem senha: proteja-o com a Senha para entrar da aba Site.",
+		MainLabel:   "Painel do Adminer",
+		Fields: []Field{{Key: "ADMINER_DEFAULT_SERVER", Label: "Banco do painel que ele abre (opcional)", Kind: FieldDatabase,
+			DBKinds: []string{"postgres", "mysql"}, Format: "${{{{db}}.HOST}}:${{{{db}}.PORT}}",
+			Hint: "Preenche o servidor na tela de entrada com o endereço certo desse banco (que muda conforme ele roda em systemd ou em Docker)."}},
 		Docker: &DockerPreset{
 			Image: "adminer:{{version}}", Version: "6.3.1-standalone", VersionHint: "uma tag da imagem adminer, como 6.3.1-standalone",
 			// The image's own command listens on [::]:8080, which fails where IPv6 is off.
@@ -144,9 +174,19 @@ var catalog = []Template{
 	{
 		ID: "pgweb", Name: "pgweb", Category: "Bancos de dados", Icon: "table_chart",
 		Summary:     "Cliente web leve para PostgreSQL: navegue pelas tabelas e rode consultas.",
-		Description: "Roda a imagem oficial do pgweb como contêiner Docker. Ele não guarda dados; você informa a conexão do PostgreSQL na tela inicial.",
+		Description: "Roda a imagem oficial do pgweb como contêiner Docker, com usuário e senha. Ele não guarda dados: abre um banco PostgreSQL do painel escolhido na instalação ou a conexão que você informar na tela inicial.",
 		Docs:        "https://github.com/sosedoff/pgweb",
-		After:       "O pgweb não tem login próprio: proteja a aplicação com senha (Nginx) antes de abrir ao público. Para alcançar um banco criado no painel, acrescente nas variáveis uma referência a ele, como PGWEB_DATABASE_URL=${{meubanco.URL}}.",
+		After:       "Entre com o usuário e a senha mostrados em Como acessar. Com um banco escolhido, o pgweb já abre conectado a ele; sem banco, informe a conexão na tela inicial.",
+		MainLabel:   "Painel do pgweb",
+		Fields: []Field{
+			{Key: "PGWEB_DATABASE_URL", Label: "Banco PostgreSQL do painel que ele abre (opcional)", Kind: FieldDatabase,
+				DBKinds: []string{"postgres"}, Format: "${{{{db}}.URL}}?sslmode=disable",
+				Hint: "O pgweb conecta sozinho nesse banco (e só inicia com ele ligado). Em branco, você informa a conexão na tela inicial."},
+			{Key: "PGWEB_AUTH_USER", Label: "Usuário para entrar no pgweb", Default: "admin", Min: 3},
+			{Key: "PGWEB_AUTH_PASS", Label: "Senha para entrar no pgweb", Kind: FieldPassword, Min: 8,
+				Hint: "Em branco, o painel gera uma senha forte. Sem login, quem abrir o endereço entraria direto no banco."},
+		},
+		Credentials: []Credential{{Label: "Usuário", Key: "PGWEB_AUTH_USER"}, {Label: "Senha", Key: "PGWEB_AUTH_PASS", Secret: true}},
 		Docker: &DockerPreset{
 			Image: "sosedoff/pgweb:{{version}}", Version: "0.17.0", VersionHint: "uma tag da imagem sosedoff/pgweb, como 0.17.0",
 			Port: 8081,
@@ -161,13 +201,17 @@ var catalog = []Template{
 		DomainLabel: "Domínio do console (opcional)",
 		DomainHint:  "Onde você abre o painel web do MinIO no navegador, por exemplo minio.exemplo.com.br.",
 		MainLabel:   "Console web",
-		After:       "Entre no console com o usuário e a senha das variáveis MINIO_ROOT_USER e MINIO_ROOT_PASSWORD (aba Variáveis). Nos SDKs, use o domínio da API como endpoint e uma chave de acesso criada no console (Access Keys).",
+		After:       "Entre no console com o usuário e a senha mostrados em Como acessar. Nos SDKs, use o domínio da API como endpoint e uma chave de acesso criada no console (Access Keys), em vez do usuário administrador.",
+		Fields: []Field{
+			{Key: "MINIO_ROOT_USER", Label: "Usuário administrador", Default: "admin", Min: 3},
+			{Key: "MINIO_ROOT_PASSWORD", Label: "Senha do administrador", Kind: FieldPassword, Min: 8,
+				Hint: "Em branco, o painel gera uma senha forte (ela aparece em Como acessar)."},
+		},
+		Credentials: []Credential{{Label: "Usuário", Key: "MINIO_ROOT_USER"}, {Label: "Senha", Key: "MINIO_ROOT_PASSWORD", Secret: true}},
 		Docker: &DockerPreset{
 			Image: "pgsty/minio:{{version}}", Version: "RELEASE.2026-08-04T00-00-00Z", VersionHint: "uma tag da imagem pgsty/minio, como RELEASE.2026-08-04T00-00-00Z",
 			Port: 9001, Cmd: "server /data --console-address :9001", HealthPath: "/",
 			Env: []EnvVar{
-				{Key: "MINIO_ROOT_USER", Value: "admin"},
-				{Key: "MINIO_ROOT_PASSWORD", Secret: true},
 				{Key: "MINIO_BROWSER_REDIRECT_URL", Value: "https://{{domain}}", When: "domain"},
 			},
 			Mounts: []DockerMount{{Name: "data", Target: "/data"}},
@@ -184,7 +228,10 @@ var catalog = []Template{
 		Summary:     "Estatísticas de acesso de sites, simples e que respeitam a privacidade (alternativa ao Google Analytics).",
 		Description: "Roda a imagem oficial do Umami como contêiner Docker e cria, junto, um banco PostgreSQL em contêiner (nome <app>-pg) que a aplicação usa pela variável DATABASE_URL.",
 		Docs:        "https://umami.is/docs",
-		After:       "Aguarde o banco ficar pronto e abra o endereço da aplicação. O usuário inicial é admin e a senha é umami: troque-a no primeiro acesso.",
+		After:       "Aguarde o banco ficar pronto, entre com o usuário e a senha iniciais e troque a senha no primeiro acesso (Configurações > Perfil). Depois cadastre o site em Configurações > Sites para ter o código de rastreio.",
+		MainLabel:   "Painel do Umami",
+		MainUse:     "No site que vai medir, cole <script defer src=\"{{url}}/script.js\" data-website-id=\"…\"></script> (o id aparece em Configurações > Sites).",
+		Credentials: []Credential{{Label: "Usuário inicial", Value: "admin"}, {Label: "Senha inicial (troque no primeiro acesso)", Value: "umami"}},
 		Docker: &DockerPreset{
 			Image: "ghcr.io/umami-software/umami:postgresql-v{{version}}", Version: "2.20.2", VersionHint: "versão do Umami, como 2.20.2",
 			Port: 3000, HealthPath: "/api/heartbeat",
@@ -199,6 +246,8 @@ var catalog = []Template{
 		Description: "Sobe o WordPress (Apache + PHP) e um MariaDB juntos, como uma pilha Docker Compose gerenciada pelo painel. Arquivos e banco ficam em pastas de armazenamento que sobrevivem a deploys. A senha do banco é gerada e fica na variável DB_PASSWORD.",
 		Docs:        "https://developer.wordpress.org/advanced-administration/before-install/howto-install/",
 		After:       "Abra o endereço da aplicação e conclua a instalação do WordPress (idioma, título do site e conta de administrador).",
+		MainLabel:   "Site",
+		MainUse:     "Painel de administração: {{url}}/wp-admin. Para enviar temas e plugins grandes, aumente o tamanho máximo de upload na aba Site.",
 		Docker: &DockerPreset{
 			Version: "6.9", VersionHint: "uma tag da imagem wordpress, como 6.9", Port: 80, ComposeService: "wordpress",
 			Env:     []EnvVar{{Key: "DB_PASSWORD", Secret: true}, {Key: "DB_ROOT_PASSWORD", Secret: true}},
@@ -211,7 +260,11 @@ var catalog = []Template{
 		Summary:     "Plataforma de publicação para blogs e newsletters.",
 		Description: "Roda a imagem oficial do Ghost como contêiner Docker, com o banco SQLite. Conteúdo e imagens ficam numa pasta de armazenamento que sobrevive a deploys.",
 		Docs:        "https://ghost.org/docs/",
-		After:       "Informe um domínio com SSL (o Ghost usa o endereço para montar os links). Abra /ghost no endereço da aplicação para criar a conta de administrador.",
+		After:       "Abra /ghost no endereço da aplicação para criar a conta de administrador.",
+		DomainHint:  "Obrigatório: o Ghost monta todos os links do site e dos e-mails com esse endereço. Ex.: blog.exemplo.com.br",
+		NeedsDomain: true,
+		MainLabel:   "Site",
+		MainUse:     "Painel de administração: {{url}}/ghost.",
 		Docker: &DockerPreset{
 			Image: "ghost:{{version}}-alpine", Version: "6.80.0", VersionHint: "uma tag da imagem ghost, como 6.80.0",
 			Port: 2368, HealthPath: "/ghost/api/admin/site/",
@@ -219,7 +272,6 @@ var catalog = []Template{
 				{Key: "database__client", Value: "sqlite3"},
 				{Key: "database__connection__filename", Value: "/var/lib/ghost/content/data/ghost.db"},
 				{Key: "url", Value: "https://{{domain}}", When: "domain"},
-				{Key: "url", Value: "http://localhost:2368", When: "nodomain"},
 				// Ghost binds "::" by default and stops with Code -97 (EAFNOSUPPORT) where IPv6 is off.
 				{Key: "server__host", Value: "0.0.0.0"},
 			},
@@ -233,7 +285,6 @@ var catalog = []Template{
 var n8nEnv = []EnvVar{
 	{Key: "N8N_ENCRYPTION_KEY", Secret: true},
 	{Key: "N8N_DIAGNOSTICS_ENABLED", Value: "false"},
-	{Key: "GENERIC_TIMEZONE", Value: "America/Sao_Paulo"},
 	{Key: "N8N_PROXY_HOPS", Value: "1", When: "domain"},
 	{Key: "N8N_EDITOR_BASE_URL", Value: "https://{{domain}}/", When: "domain"},
 	{Key: "WEBHOOK_URL", Value: "https://{{domain}}/", When: "domain"},
@@ -251,7 +302,6 @@ var giteaEnv = []EnvVar{
 	{Key: "GITEA__server__DOMAIN", Value: "{{domain}}", When: "domain"},
 	{Key: "GITEA__server__ROOT_URL", Value: "https://{{domain}}/", When: "domain"},
 	{Key: "GITEA__security__SECRET_KEY", Secret: true},
-	{Key: "GITEA__service__DISABLE_REGISTRATION", Value: "true"},
 }
 
 // wordpressCompose is the stack of the wordpress template. Variables of the app reach it through

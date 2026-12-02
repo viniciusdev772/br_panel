@@ -257,7 +257,10 @@ func TestInstantiateRuntimes(t *testing.T) {
 	if _, err := vw.Instantiate(Input{Name: "x", Runtime: RuntimeSystemd}); err == nil || !strings.Contains(err.Error(), "Docker") {
 		t.Errorf("vaultwarden em systemd: %v", err)
 	}
-	if v, err := vw.Instantiate(Input{Name: "x"}); err != nil || v.Runtime != RuntimeDocker || !strings.Contains(v.Docker.Image, ":1.") {
+	if _, err := vw.Instantiate(Input{Name: "x"}); err == nil || !strings.Contains(err.Error(), "domínio") {
+		t.Errorf("vaultwarden sem domínio: %v", err)
+	}
+	if v, err := vw.Instantiate(Input{Name: "x", Domain: "senhas.example.com"}); err != nil || v.Runtime != RuntimeDocker || !strings.Contains(v.Docker.Image, ":1.") {
 		t.Errorf("padrão: %+v %v", v, err)
 	}
 	um, _ := Get("umami")

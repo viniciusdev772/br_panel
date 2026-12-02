@@ -228,6 +228,7 @@ func (s *Server) loadTemplates() error {
 		"publishLines":   publishLines,
 		"tplVersionHint": tplVersionHint,
 		"tplHasVersion":  tplHasVersion,
+		"tplCategories":  templates.Categories,
 	}
 	for _, page := range []string{"login", "apps", "app_form", "app", "github", "github_create", "github_done", "settings", "database", "database_new", "cli", "templates", "template", "ai", "docker", "integrations"} {
 		t, err := template.New("").Funcs(funcs).ParseFS(web.FS, "templates/layout.html", "templates/"+page+".html")
@@ -382,6 +383,8 @@ type page struct {
 	SSL           bool
 	Access        []accessLink // "Como acessar" card of the app page
 	Guide         string       // what to do with an app installed from a template
+	Creds         []credView   // logins of an app installed from a template
+	TplFields     []fieldView  // template install form: the questions of the template
 	GH            ghStatus
 
 	Bdg badge

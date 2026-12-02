@@ -53,7 +53,26 @@ func cmdTemplatesShow(x *call) error {
 			{"roda como:", dash(strings.Join(t.Runtimes, ", "))}, {"versão padrão:", dash(t.Version)}, {"versão padrão (docker):", dash(t.DockerVersion)},
 			{"banco criado junto:", dash(strings.Join(t.Databases, ", "))}, {"precisa de:", dash(strings.Join(t.Needs, ", "))},
 			{"memória sugerida (MB):", fmt.Sprint(t.MemoryMB)}, {"documentação:", dash(t.Docs)}})
-		fmt.Fprintf(x.out, "\n%s\n\nDepois de instalar: %s\nInstalar: brpanel templates install %s --domain SEU.DOMINIO--wait\n", t.Description, t.After, t.ID)
+		fmt.Fprintf(x.out, "\n%s\n", t.Description)
+		if t.NeedsDomain {
+			fmt.Fprintln(x.out, "\nPrecisa de domínio: informe --domain (o painel emite o SSL).")
+		}
+		if len(t.Fields) > 0 {
+			fmt.Fprintln(x.out, "\nPerguntas (responda com --field CHAVE=VALOR; em branco usa o padrão):")
+			rows := [][]string{}
+			for _, f := range t.Fields {
+				def := f.Default
+				switch {
+				case f.Kind == "password" && def == "":
+					def = "gerada pelo painel"
+				case f.Kind == "database":
+					def = "nome de um banco do painel"
+				}
+				rows = append(rows, []string{"  " + f.Key, f.Label, "(" + dash(def) + ")"})
+			}
+			table(x.out, rows)
+		}
+		fmt.Fprintf(x.out, "\nDepois de instalar: %s\nInstalar: brpanel templates install %s --domain SEU.DOMINIO --wait\n", t.After, t.ID)
 		return nil
 	}
 	return fail(fmt.Sprintf("template %q não existe", x.pos[0]), "DICA: templates disponíveis: "+strings.Join(ids, ", "), "DICA: veja a lista com: brpanel templates list")
@@ -62,6 +81,13 @@ func cmdTemplatesShow(x *call) error {
 func cmdTemplatesInstall(x *call) error {
 	id := strings.ToLower(x.pos[0])
 	form := url.Values{"name": {x.s("name")}, "domain": {x.s("domain")}, "version": {x.s("version")}, "runtime": {x.s("runtime")}, "domain_api": {x.s("api-domain")}}
+	for _, kv := range x.list("field") {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok || k == "" {
+			return usageErr(x.cmd, "use --field CHAVE=VALOR (veja as chaves com: brpanel templates show "+id+")")
+		}
+		form.Set("field_"+k, v)
+	}
 	msg, loc, err := x.c.act("POST", "/templates/"+url.PathEscape(id), form)
 	if err != nil {
 		if strings.HasPrefix(err.Error(), "não encontrado") {
