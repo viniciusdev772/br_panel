@@ -112,6 +112,16 @@ diante; 100 = uma CPU), `--rate-limit REQ_S` (0 = desligado), `--auto-deploy` / 
 | `cache prune` | Apaga o que ninguém usa há N dias (recusa se há deploy rodando) | `--days DIAS` (0 a 3650, padrão 30) | `brpanel cache prune --days 7` |
 | `cache clear` | Esvazia todo o cache; o próximo build baixa tudo de novo | `--yes` obrigatório | `brpanel cache clear --yes` |
 
+## Docker
+
+| Comando | Para quê | Opções | Exemplo |
+|---|---|---|---|
+| `docker status` | Estado do Docker (instalado, rodando, versão, buildx, compose, contagens) e avisos; o Docker é opcional | | `brpanel docker status` |
+| `docker install` | Instala o Docker Engine (Ubuntu/Debian) ou confere o que já existe; nunca remove pacotes | `--wait` | `brpanel docker install --wait` |
+| `docker registry-list` | Registros de imagens salvos (a senha nunca aparece) | | `brpanel docker registry-list` |
+| `docker registry-add NOME` | Salva o login de um registro; senha lida da entrada padrão | `--server HOST`, `--user USUARIO`, `--password-stdin` | `printf '%s' 'token-de-exemplo' \| brpanel docker registry-add ghcr --server ghcr.io --user meu-usuario --password-stdin` |
+| `docker registry-remove NOME` | Remove um registro (recusa se um app o usa) | `--yes` obrigatório | `brpanel docker registry-remove ghcr --yes` |
+
 ## Avançado
 
 | Comando | Para quê | Opções | Exemplo |

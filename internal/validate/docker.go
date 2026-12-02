@@ -493,3 +493,13 @@ func DockerHardening(s string) error {
 	}
 	return nil
 }
+
+var registryNameRe = regexp.MustCompile(`^[a-z][a-z0-9-]{1,31}$`)
+
+// RegistryName validates the panel's own label of a registry login.
+func RegistryName(n string) error {
+	if !registryNameRe.MatchString(n) {
+		return errors.New("nome do registro inválido: use 2-32 caracteres (a-z, 0-9 e -), começando com letra")
+	}
+	return nil
+}

@@ -440,7 +440,7 @@ func CheckSystem() []Check {
 		{Name: "runuser", OK: have("runuser"), Hint: "apt install util-linux", Optional: true},
 		{Name: "nginx", OK: have("nginx"), Hint: "apt install nginx — necessário para domínios", Optional: true},
 		{Name: "certbot", OK: have("certbot"), Hint: "apt install certbot — necessário para SSL automático", Optional: true},
-		{Name: "docker", OK: have("docker"), Hint: "opcional: necessário só para apps e bancos em contêiner; instale o Docker Engine", Optional: true},
+		{Name: "docker", OK: have("docker"), Hint: "opcional: necessário só para apps e bancos em contêiner; instale na aba Docker do painel", Optional: true},
 	}
 }
 

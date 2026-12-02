@@ -424,3 +424,16 @@ func TestDockerEnums(t *testing.T) {
 		}
 	}
 }
+
+func TestRegistryName(t *testing.T) {
+	for _, ok := range []string{"ghcr", "meu-hub", "a1"} {
+		if err := RegistryName(ok); err != nil {
+			t.Errorf("%q: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"", "a", "1abc", "Ghcr", "a_b", "a b", "../x", strings.Repeat("a", 33), "a;b"} {
+		if err := RegistryName(bad); err == nil {
+			t.Errorf("%q deveria falhar", bad)
+		}
+	}
+}

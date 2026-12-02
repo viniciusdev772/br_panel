@@ -104,3 +104,41 @@ type CacheItem struct {
 	Label string `json:"label"`
 	Bytes int64  `json:"bytes"`
 }
+
+// DockerInfo is the JSON the panel serves at /api/docker: the state of the Docker Engine the
+// panel can use, the install job and the registry logins (without passwords).
+type DockerInfo struct {
+	Installed         bool           `json:"installed"`
+	Running           bool           `json:"running"`
+	Socket            string         `json:"socket"`
+	Version           string         `json:"version"`
+	APIVersion        string         `json:"api_version"`
+	StorageDriver     string         `json:"storage_driver"`
+	CgroupVersion     string         `json:"cgroup_version"`
+	LiveRestore       bool           `json:"live_restore"`
+	Containers        int            `json:"containers"`
+	ContainersRunning int            `json:"containers_running"`
+	Images            int            `json:"images"`
+	Buildx            string         `json:"buildx"`
+	Compose           string         `json:"compose"`
+	BlockMetadata     bool           `json:"block_metadata"`
+	Install           DockerInstall  `json:"install"`
+	Registries        []RegistryInfo `json:"registries"`
+	Warnings          []string       `json:"warnings"`
+}
+
+// DockerInstall is the state of the background Docker install job.
+type DockerInstall struct {
+	Running bool   `json:"running"`
+	Error   string `json:"error"`
+	Log     string `json:"log,omitempty"`
+}
+
+// RegistryInfo is a registry login. The password is never part of any response.
+type RegistryInfo struct {
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
+	Server   string `json:"server"`
+	Username string `json:"username"`
+	Used     int    `json:"used"` // apps that pull from it
+}

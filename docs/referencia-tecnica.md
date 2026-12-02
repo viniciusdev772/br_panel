@@ -322,9 +322,9 @@ nova execução ao final.
 
 O painel está ganhando um segundo runtime por app e por banco, o **Docker**, ao lado do systemd (decisões em
 [ADR 0008](adr/0008-docker-e-systemd.md)). Os pacotes de trabalho chegam em ordem; esta seção descreve só o que
-já existe. **Nada disso muda o comportamento de apps e bancos atuais** e ainda não há tela nem comando novo.
+já existe. **Nada disso muda o comportamento de apps e bancos atuais.**
 
-**Configurações `docker_*`** (ficam na tabela `settings`; a tela `/docker`, que as edita, vem em um pacote seguinte).
+**Configurações `docker_*`** (ficam na tabela `settings`; a aba Configuração da tela `/docker` as edita).
 Valor vazio vale o padrão; um valor presente fora da faixa é recusado.
 
 | Chave | Padrão | Faixa / significado |
@@ -351,6 +351,40 @@ atalhos, servidor de registro, sub-rede privada e as listas de origem/estratégi
 `execx.RunOpts` (diretório, ambiente explícito, stdin e saída capturada) e, em `internal/volume`,
 `ArchiveNumeric`/`ExtractNumeric`/`ChownTreeIDs`, que mantêm o uid/gid numérico dos arquivos de um volume (apps
 Docker pertencem ao usuário da imagem, não a um usuário do servidor).
+
+### Tela Docker, instalador e daemon.json
+
+A tela `/docker` (`internal/server/docker.go`, `web/templates/docker.html`) tem três abas: Visão geral, Registros e
+Configuração. Aqui o painel **não** cria nenhum app ou banco em contêiner ainda.
+
+- **`GET /api/docker`** (`cli.DockerInfo`): instalado, rodando, versões (Engine, API, buildx, compose), driver de
+  armazenamento, cgroup, live-restore, contagens, estado da instalação, registros (id, nome, servidor, usuário,
+  quantos apps usam; **nunca a senha**) e avisos. Sem o socket, devolve `installed: false` e o aviso "Docker não
+  instalado". Docker anterior ao 28 avisa que portas publicadas em `127.0.0.1` ainda podem ser alcançadas pela rede
+  local, e abaixo do 28.3.3 recomenda atualizar (número vindo das notas de versão do Docker; confira antes de
+  prometer o isolamento em documentação pública).
+- **Instalador** (`docker.Installer`, em segundo plano, log em `<dados>/logs/docker-install.log`): se há um
+  `docker` ou um socket que responde, só confere versão (mínimo 20.10), buildx e compose e relata o que falta. Senão,
+  em Ubuntu/Debian (e derivados por `ID_LIKE`): `apt-get update`, `ca-certificates curl`, baixa a chave de
+  `download.docker.com`, **confere a impressão digital** `9DC8 5822 9FC7 DD38 854A E2D8 8D81 803C 0EBF CD88` (aborta
+  e apaga a chave se diferir), grava `/etc/apt/sources.list.d/docker.sources` (deb822), instala
+  `docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin`, grava o `daemon.json` e roda
+  `systemctl enable --now docker`. Pacotes em conflito (`docker.io`, `containerd`, `podman-docker`…) interrompem a
+  instalação com a explicação; **nunca há `apt-get remove`**.
+- **`daemon.json`** (`docker.MergeDaemonConfig`): só **acrescenta** chaves ausentes (`live-restore`, `log-driver
+  local` com `max-size 10m`/`max-file 3`, `default-ulimits nofile 65536`, `builder.gc`, opcionalmente
+  `default-address-pools` com o primeiro `/16` de `10.200.0.0/16` a `10.239.0.0/16` que não colide com rotas ou
+  interfaces do servidor, e `registry-mirrors` com `mirror.gcr.io`). Nunca troca o que o admin definiu; JSON inválido
+  é erro e o arquivo fica intacto. Aplicar = cópia `daemon.json.brpanel-<data>`, `dockerd --validate` num arquivo
+  temporário e só então grava (0644). Só `live-restore`, `registry-mirrors`, `insecure-registries`, `labels`, `debug`
+  e poucas outras chaves recarregam com SIGHUP; as demais ficam "pendentes até a próxima reinicialização do Docker",
+  que tem botão próprio com confirmação (com `live-restore` ligado os contêineres sobrevivem).
+- **Bloqueio de metadados** (`docker_block_metadata`): uma unit oneshot `brpanel-docker-metadata.service` mantém uma
+  regra `DOCKER-USER` que descarta o tráfego para `169.254.169.254`; falhas viram aviso.
+- **Registros**: nome `[a-z][a-z0-9-]{1,31}`, servidor só host (`validate.RegistryHost`), senha selada com `secretbox`.
+  Apagar é recusado enquanto um app usa o registro.
+- **CLI**: `docker status`, `docker install [--wait]`, `docker registry-list`, `docker registry-add NOME --server
+  --user --password-stdin`, `docker registry-remove NOME --yes`.
 
 ## Segurança
 

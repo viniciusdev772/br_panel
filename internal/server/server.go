@@ -49,6 +49,7 @@ type Server struct {
 	cfg    Config
 	dep    *deploy.Deployer
 	dbm    *dbengine.Manager
+	dk     dockerOps // Docker page: install job and host actions
 	node   *nodeenv.Installer
 	store  *store.Store
 	auth   *auth.Auth
@@ -92,6 +93,7 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 	s.node = nodeenv.New(filepath.Join(cfg.DataDir, "nvm"), func() string { return s.settings().AppUser }, func() string { return s.settings().NodeVersion })
 	s.dep.Node = s.node
 	s.dbm = dbengine.New(st, cfg.DataDir, s.settings)
+	s.initDockerOps()
 	s.dummyHash, _ = settings.HashPassword(auth.RandomToken(16))
 	if err := s.applySettings(set); err != nil {
 		return nil, err
@@ -201,7 +203,7 @@ func (s *Server) loadTemplates() error {
 		"join":  strings.Join,
 		"split": strings.Split,
 	}
-	for _, page := range []string{"login", "apps", "app_form", "app", "github", "github_create", "github_done", "settings", "database", "database_new", "cli", "templates", "template", "ai"} {
+	for _, page := range []string{"login", "apps", "app_form", "app", "github", "github_create", "github_done", "settings", "database", "database_new", "cli", "templates", "template", "ai", "docker"} {
 		t, err := template.New("").Funcs(funcs).ParseFS(web.FS, "templates/layout.html", "templates/"+page+".html")
 		if err != nil {
 			return err
@@ -221,6 +223,14 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /setup", s.handleSetup)
 	mux.HandleFunc("GET /settings", s.protected(s.handleSettingsForm))
 	mux.HandleFunc("POST /settings", s.protected(s.handleSettings))
+	mux.HandleFunc("GET /docker", s.protected(s.handleDocker))
+	mux.HandleFunc("GET /api/docker", s.protected(s.handleAPIDocker))
+	mux.HandleFunc("POST /docker/install", s.protected(s.handleDockerInstall))
+	mux.HandleFunc("GET /docker/install/log", s.protected(s.handleDockerInstallLog))
+	mux.HandleFunc("POST /docker/settings", s.protected(s.handleDockerSettings))
+	mux.HandleFunc("POST /docker/daemon", s.protected(s.handleDockerDaemon))
+	mux.HandleFunc("POST /docker/registries", s.protected(s.handleDockerRegistryAdd))
+	mux.HandleFunc("POST /docker/registries/{id}/delete", s.protected(s.handleDockerRegistryDelete))
 	mux.HandleFunc("GET /ai", s.protected(s.handleAIPage))
 	mux.HandleFunc("POST /ai/chat", s.protected(s.handleAIChat))
 	mux.HandleFunc("GET /api/cache", s.protected(s.handleAPICache))
@@ -295,22 +305,25 @@ func securityHeaders(next http.Handler) http.Handler {
 }
 
 type page struct {
-	Title   string
-	Nav     string // active top-bar tab: arch | settings | github
-	Authed  bool
-	CSRF    string
-	Flash   string
-	Error   string
-	Apps    []store.App
-	App     store.App
-	States  map[string]string
-	State   string
-	Info    systemd.ServiceInfo
-	Host    sysinfo.HostStats
-	Latest  map[string]store.Point
-	Editing bool
-	SSL     bool
-	GH      ghStatus
+	Title         string
+	Nav           string // active top-bar tab: arch | settings | github
+	Authed        bool
+	Docker        cli.DockerInfo // /docker page
+	DockerTab     string
+	DockerPreview dockerPreview
+	CSRF          string
+	Flash         string
+	Error         string
+	Apps          []store.App
+	App           store.App
+	States        map[string]string
+	State         string
+	Info          systemd.ServiceInfo
+	Host          sysinfo.HostStats
+	Latest        map[string]store.Point
+	Editing       bool
+	SSL           bool
+	GH            ghStatus
 
 	Bdg badge
 

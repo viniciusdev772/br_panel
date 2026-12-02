@@ -491,6 +491,19 @@
     if (inst.dataset.running === 'true') { poll(); }
   }
 
+  // ---- docker page: follow the install job ----
+  var dbox = $('#docker-box');
+  if (dbox) {
+    var dlog = $('#docker-log'), dpoll = function () {
+      getJSON('/api/docker?log=1').then(function (s) {
+        var i = s.install || {};
+        if (i.log) { dlog.hidden = false; dlog.textContent = i.log; dlog.scrollTop = dlog.scrollHeight; }
+        if (i.running) { setTimeout(dpoll, 2000); } else if (dbox.dataset.running === 'true') { location.href = '/docker'; }
+      }).catch(function () { setTimeout(dpoll, 4000); });
+    };
+    if (dbox.dataset.running === 'true') { dpoll(); }
+  }
+
   // ---- app form: one step at a time (without JS every step is visible) ----
   var wiz = $('#app-wizard');
   if (wiz) {

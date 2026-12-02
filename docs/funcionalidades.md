@@ -99,6 +99,16 @@ O painel cria bancos PostgreSQL, MySQL (ou MariaDB), MongoDB e Redis. Cada banco
 
 ![Criação de banco de dados](img/07-novo-banco-postgres.png)
 
+## Docker (opcional)
+
+A tela **Docker** do menu mostra se o Docker está instalado e rodando (versão, buildx, compose, contêineres e imagens) e avisa o que merece atenção, como um Docker anterior ao 28 ou o `live-restore` desligado. O Docker só é necessário para apps e bancos em contêiner; o resto do painel funciona sem ele.
+
+- **Instalar o Docker**: o botão instala o Docker Engine pelo repositório oficial da Docker (Ubuntu e Debian), conferindo a impressão digital da chave antes de confiar nela. Se já existe um Docker, o botão vira "Usar o Docker existente": ele só confere versão e plugins e diz o que falta. O painel nunca remove pacotes nem mexe no grupo `docker`.
+- **Registros**: salve o login de ghcr.io, Docker Hub ou de um registro privado. A senha fica criptografada e nunca volta para a tela nem para a CLI.
+- **Configuração**: ajustes do painel para o Docker (socket, versões guardadas, tempos, limpeza) e o `daemon.json`: o painel só acrescenta o que falta (`live-restore`, rotação de logs, limite de arquivos, uma faixa de rede privada livre, o espelho `mirror.gcr.io` se você marcar), mostra as mudanças antes, valida com `dockerd --validate` e guarda uma cópia do arquivo antigo.
+
+Pela linha de comando: `brpanel docker status`, `docker install --wait`, `docker registry-list`, `docker registry-add` e `docker registry-remove`.
+
 ## Gráficos de uso
 
 O painel mede o processador e a memória de cada projeto a cada 15 segundos e guarda 24 horas. A página do projeto mostra os gráficos de 1, 6 e 24 horas. Você vê rápido qual projeto está pesado e em que horário.
