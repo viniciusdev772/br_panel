@@ -35,6 +35,7 @@ type Settings struct {
 
 	PanelDomain string
 	AcmeEmail   string
+	PublicIP    string // public IPv4 for the automatic sslip.io addresses; empty = detected
 	AppUser     string
 	DBUser      string // unprivileged system user that runs managed databases
 
@@ -113,7 +114,7 @@ func Default() Settings {
 func (s *Settings) Fields() map[string]*string {
 	return map[string]*string{
 		"admin_user": &s.AdminUser, "admin_hash": &s.AdminHash,
-		"panel_domain": &s.PanelDomain, "acme_email": &s.AcmeEmail, "app_user": &s.AppUser, "db_user": &s.DBUser,
+		"panel_domain": &s.PanelDomain, "acme_email": &s.AcmeEmail, "public_ip": &s.PublicIP, "app_user": &s.AppUser, "db_user": &s.DBUser,
 		"nginx_dir": &s.NginxDir, "acme_root": &s.AcmeRoot, "cert_dir": &s.CertDir, "unit_dir": &s.UnitDir,
 		"github_app_id": &s.GitHubAppID, "github_key": &s.GitHubKey, "github_webhook_secret": &s.GitHubWebhookSecret, "github_app_slug": &s.GitHubAppSlug,
 		"cloudflare_token": &s.CloudflareToken, "node_version": &s.NodeVersion, "cloudflare_email": &s.CloudflareEmail,
@@ -263,6 +264,9 @@ func validateAbsDir(label, p string) error {
 func Validate(s Settings) error {
 	if err := validate.Domain(s.PanelDomain); err != nil {
 		return fmt.Errorf("domínio do painel: %w", err)
+	}
+	if err := validate.PublicIPv4(s.PublicIP); err != nil {
+		return err
 	}
 	if s.AcmeEmail != "" {
 		a, err := mail.ParseAddress(s.AcmeEmail)

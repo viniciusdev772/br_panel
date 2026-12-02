@@ -149,6 +149,9 @@ func readSettingsForm(r *http.Request, cur settings.Settings, setup bool) settin
 	set := cur
 	set.PanelDomain = strings.ToLower(v("panel_domain"))
 	set.AcmeEmail = v("acme_email")
+	if r.PostForm.Has("public_ip") {
+		set.PublicIP = v("public_ip")
+	}
 	set.AppUser = v("app_user")
 	if !setup && r.PostForm.Has("node_version") {
 		if set.NodeVersion = v("node_version"); set.NodeVersion == "" {

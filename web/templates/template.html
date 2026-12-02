@@ -29,8 +29,10 @@
   </div>
   {{end}}
   {{template "field" dict "name" "domain" "label" (or .Tpl.DomainLabel (and .Tpl.NeedsDomain "Domínio") "Domínio (opcional)") "required" .Tpl.NeedsDomain "value" (index .Form "domain") "autocomplete" "off" "hint" (or .Tpl.DomainHint "Por exemplo app.exemplo.com.br, com o DNS apontando para este servidor: o painel configura o Nginx e o SSL. Sem domínio, a aplicação abre pela porta do servidor.")}}
+  {{if not .Tpl.NeedsHTTPS}}{{template "autodomain" dict "field" "domain"}}{{end}}
   {{range .Tpl.Endpoints}}
   {{template "field" dict "name" (printf "domain_%s" .ID) "label" (printf "Domínio: %s (opcional)" .Label) "value" (index $.Form (printf "domain_%s" .ID)) "autocomplete" "off" "hint" .Hint}}
+  {{template "autodomain" dict "field" (printf "domain_%s" .ID) "suffix" (printf "-%s" .ID)}}
   {{end}}
   {{if .Tpl.Endpoints}}<p class="muted">Dá para adicionar ou trocar esses domínios depois, na aba <strong>Site</strong> da aplicação.</p>{{end}}
 

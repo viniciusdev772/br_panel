@@ -737,6 +737,9 @@ func (d *Deployer) removeSurplusInstances(ctx context.Context, log io.Writer, a 
 // ensureDNS points the domain at this server through Cloudflare, before certbot runs
 // (the HTTP-01 challenge needs the record). Failures only warn: DNS may be managed elsewhere.
 func (d *Deployer) ensureDNS(ctx context.Context, log io.Writer, domain string) {
+	if validate.IsAutoDomain(domain) {
+		return // sslip.io answers for itself; it is not a zone of the account
+	}
 	cf := cloudflare.New(d.Settings().CloudflareEmail, d.Settings().CloudflareToken)
 	if cf == nil {
 		return

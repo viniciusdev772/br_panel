@@ -747,6 +747,20 @@
     syncDomain();
   }
 
+  // ---- automatic address: name.<ip>.sslip.io in the domain field ----
+  $$('[data-auto-domain]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var form = btn.closest('form');
+      var target = form && form.querySelector('[name="' + btn.dataset.field + '"]');
+      if (!target) { return; }
+      var name = '';
+      form.querySelectorAll('[name="name"]').forEach(function (f) { name = name || (f.value || '').trim().toLowerCase(); });
+      // Without a name yet the server builds the address from the name it picks ("auto").
+      target.value = name ? name + (btn.dataset.suffix || '') + '.' + btn.dataset.autoDomain : 'auto';
+      target.focus();
+    });
+  });
+
   // ---- new app form: auto detection ----
   var detectBtn = $('#detect-btn');
   if (detectBtn) {

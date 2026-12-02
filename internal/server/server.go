@@ -22,6 +22,7 @@ import (
 	"github.com/viniciusdev772/br_panel/internal/autoscale"
 	"github.com/viniciusdev772/br_panel/internal/buildcache"
 	"github.com/viniciusdev772/br_panel/internal/cli"
+	"github.com/viniciusdev772/br_panel/internal/cloudflare"
 	"github.com/viniciusdev772/br_panel/internal/dbengine"
 	"github.com/viniciusdev772/br_panel/internal/deploy"
 	"github.com/viniciusdev772/br_panel/internal/detect"
@@ -76,6 +77,7 @@ type Server struct {
 
 	hookFails *auth.Auth // lockout counter of the deploy URLs, apart from the login one
 	notifyQ   chan store.Event
+	detectIP  func() (string, error) // the interface IPv4 when public; tests replace it
 }
 
 // New builds a Server on top of an open store, loading the saved settings.
@@ -91,7 +93,7 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 		return nil, fmt.Errorf("chave de criptografia: %w", err)
 	}
 	st.UseKey(box)
-	s := &Server{cfg: cfg, store: st, auth: auth.New(), hookFails: auth.New(), notifyQ: make(chan store.Event, notifyQueue)}
+	s := &Server{cfg: cfg, store: st, auth: auth.New(), hookFails: auth.New(), notifyQ: make(chan store.Event, notifyQueue), detectIP: cloudflare.ServerIP}
 	s.auth.Persist(st) // sessions survive a restart (every panel update restarts it)
 	s.dep = deploy.New(st, cfg.DataDir, s.settings, s.githubApp)
 	s.node = nodeenv.New(filepath.Join(cfg.DataDir, "nvm"), func() string { return s.settings().AppUser }, func() string { return s.settings().NodeVersion })
@@ -229,6 +231,8 @@ func (s *Server) loadTemplates() error {
 		"tplVersionHint": tplVersionHint,
 		"tplHasVersion":  tplHasVersion,
 		"tplCategories":  templates.Categories,
+		"autoBase":       s.autoBase,
+		"publicIP":       s.publicIP,
 	}
 	for _, page := range []string{"login", "apps", "app_form", "app", "github", "github_create", "github_done", "settings", "database", "database_new", "cli", "templates", "template", "ai", "docker", "integrations"} {
 		t, err := template.New("").Funcs(funcs).ParseFS(web.FS, "templates/layout.html", "templates/"+page+".html")

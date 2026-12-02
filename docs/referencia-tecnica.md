@@ -374,6 +374,12 @@ Requer `nginx` e `certbot` e o DNS apontando para o servidor. Ao informar um **d
 Antes de pedir o certificado, o painel espera o DNS aparecer nos resolvedores públicos (até 2 min) e repete o certbot até 3 vezes. Se mesmo assim a emissão falhar, o site continua em HTTP e o próximo deploy tenta de novo; para o painel, a página **GitHub** mostra o motivo e o botão **Tentar de novo**.
 O domínio do painel (Configurações) usa o mesmo mecanismo.
 
+### Endereço automático sem domínio (sslip.io)
+
+Para testar sem comprar domínio nem mexer em DNS, o botão **Usar endereço automático** (formulário da app e de cada template) ou `--domain auto` na CLI gera `NOME.A-B-C-D.sslip.io`. O serviço público [sslip.io](https://sslip.io) responde esse nome com o IP escrito nele, então o endereço já aponta para o servidor. Nos templates com API separada, `--api-domain auto` gera `NOME-api.A-B-C-D.sslip.io`. O IP vem de **Configurações > IP público do servidor** ou, em branco, do IP da placa de rede quando ele é público (a maioria das VPS); em nuvens atrás de NAT (AWS, Google Cloud, Oracle) a placa tem IP privado e o campo precisa ser preenchido. IPs privados, de loopback e de CGNAT são recusados.
+
+Esses endereços ficam **só em HTTP**: o painel não chama o certbot para eles. O `sslip.io` não está na [Public Suffix List](https://publicsuffix.org/list/), então o Let's Encrypt conta todos os nomes `*.sslip.io` do mundo como um único domínio registrado no [limite de 50 certificados por semana](https://letsencrypt.org/docs/rate-limits/), e a emissão falharia quase sempre (o Coolify também usa sslip.io em HTTP). Nos templates, as URLs gravadas nas variáveis (webhooks do n8n, URL do Grafana, do Ghost…) saem com `http://`; o Vaultwarden recusa o endereço automático porque o cofre web só funciona com HTTPS. O DNS automático da Cloudflare também é pulado. Para passar a HTTPS, troque o domínio da app por um próprio (Editar ou `apps set --domain`) e faça um deploy; as variáveis com o endereço antigo de um template precisam ser ajustadas na aba Variáveis.
+
 ### DNS automático na Cloudflare (opcional)
 
 Se o DNS do domínio está na Cloudflare, o painel pode criar o registro por você:

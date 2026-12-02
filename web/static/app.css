@@ -484,3 +484,7 @@ md-select-option, md-menu-item { --md-menu-item-label-text-font: var(--font); }
 .tpl-filters { display: grid; gap: 12px; margin-top: 16px; }
 .tpl-tags { display: flex; flex-wrap: wrap; gap: 6px; }
 .tpl-none { margin-top: 16px; }
+
+/* "Usar endereço automático" under a domain field */
+.auto-domain { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: -4px 0 16px; }
+.auto-domain .muted { flex: 1 1 260px; font-size: .875rem; }

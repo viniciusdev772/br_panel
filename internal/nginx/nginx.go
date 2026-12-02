@@ -18,6 +18,7 @@ import (
 
 	"github.com/viniciusdev772/br_panel/internal/execx"
 	"github.com/viniciusdev772/br_panel/internal/settings"
+	"github.com/viniciusdev772/br_panel/internal/validate"
 )
 
 // Site is one nginx virtual host that reverse-proxies a domain to a local upstream.
@@ -441,8 +442,12 @@ func (m *Manager) Ensure(ctx context.Context, log io.Writer, site Site) error {
 	if err := m.applyVhost(ctx, log, site); err != nil {
 		return err
 	}
-	var missing []string
+	var missing []string // addresses still without a certificate
 	for _, h := range site.hosts() {
+		if validate.IsAutoDomain(h.Domain) {
+			fmt.Fprintf(log, "%s é um endereço automático (sslip.io): fica em HTTP. O Let's Encrypt limita os certificados do sslip.io inteiro (todos os usuários do mundo dividem a mesma cota), então o painel não pede um. Para HTTPS, use um domínio próprio.\n", h.Domain)
+			continue
+		}
 		if !m.HasCert(h.Domain) {
 			missing = append(missing, h.Domain)
 		}

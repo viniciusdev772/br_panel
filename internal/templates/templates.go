@@ -107,6 +107,9 @@ type Template struct {
 	// NeedsDomain refuses an install without a domain: the app does not work by IP (HTTPS only
 	// clients, absolute links).
 	NeedsDomain bool
+	// NeedsHTTPS also refuses the automatic sslip.io address, which is HTTP only (Vaultwarden:
+	// the browser only gives its web vault the crypto API on a secure origin).
+	NeedsHTTPS bool
 	// Fields are the questions of the install form beyond name, domain and version (EasyPanel
 	// style); each answer becomes a variable of the app, for both runtimes.
 	Fields []Field
@@ -235,6 +238,9 @@ type Input struct {
 	Domains map[string]string
 	// Fields are the answers to the template's Fields, by variable name (absent = the default).
 	Fields map[string]string
+	// PlainHTTP: Domain is served over HTTP only (an automatic sslip.io address), so the
+	// addresses written into the app's variables use http://.
+	PlainHTTP bool
 }
 
 // PlanEndpoint is an endpoint of the install: the container port and the domain chosen for it.
@@ -304,6 +310,9 @@ func (t Template) Instantiate(in Input) (Plan, error) {
 	if version != "" && !ValidVersion(version) {
 		return Plan{}, fmt.Errorf("versão inválida: use letras, números, ponto, hífen e sublinhado (até 40 caracteres)")
 	}
+	if t.NeedsHTTPS && in.PlainHTTP {
+		return Plan{}, fmt.Errorf("%s só funciona com HTTPS: o endereço automático (sslip.io) é só HTTP. Use um domínio próprio", t.Name)
+	}
 	if t.NeedsDomain && in.Domain == "" {
 		return Plan{}, fmt.Errorf("%s precisa de um domínio com SSL para funcionar: informe o domínio", t.Name)
 	}
@@ -350,7 +359,7 @@ func (t Template) instantiateDocker(in Input, version string) (Plan, error) {
 // envWithFields is envLines followed by the answers of the install form, which win over a
 // preset variable of the same name.
 func (t Template) envWithFields(vars []EnvVar, in Input, extra map[string]string) ([]string, error) {
-	lines, err := envLines(vars, in.Domain, extra)
+	lines, err := envLines(vars, in.Domain, in.PlainHTTP, extra)
 	if err != nil {
 		return nil, err
 	}
@@ -363,7 +372,7 @@ func (t Template) envWithFields(vars []EnvVar, in Input, extra map[string]string
 
 // envLines renders the variables that apply to this install. extra holds the endpoint domains:
 // a variable with When "domain_<id>" only exists when that domain was given.
-func envLines(vars []EnvVar, domain string, extra map[string]string) ([]string, error) {
+func envLines(vars []EnvVar, domain string, plainHTTP bool, extra map[string]string) ([]string, error) {
 	var env []string
 	for _, e := range vars {
 		if (e.When == "domain" && domain == "") || (e.When == "nodomain" && domain != "") {
@@ -372,7 +381,11 @@ func envLines(vars []EnvVar, domain string, extra map[string]string) ([]string, 
 		if id, ok := strings.CutPrefix(e.When, "domain_"); ok && extra[id] == "" {
 			continue
 		}
-		v := strings.ReplaceAll(e.Value, "{{domain}}", domain)
+		v := e.Value
+		if plainHTTP {
+			v = strings.ReplaceAll(v, "https://{{domain}}", "http://{{domain}}")
+		}
+		v = strings.ReplaceAll(v, "{{domain}}", domain)
 		for id, dom := range extra {
 			v = strings.ReplaceAll(v, "{{domain_"+id+"}}", dom)
 		}
