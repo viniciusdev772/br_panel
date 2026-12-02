@@ -155,10 +155,13 @@ var catalog = []Template{
 	},
 	{
 		ID: "minio", Name: "MinIO", Category: "Armazenamento", Icon: "sd_storage",
-		Summary:     "Armazenamento de objetos compatível com o S3, com console web.",
-		Description: "Roda o MinIO como contêiner Docker, com a imagem pgsty/minio: a MinIO parou de publicar as imagens da edição comunitária (as do quay.io e do Docker Hub não estão mais disponíveis) e arquivou o projeto aberto; o fork da comunidade mantém o mesmo servidor, com correções de segurança e o console de administração. O console web fica no endereço da aplicação e os objetos numa pasta de armazenamento que sobrevive a deploys. A API S3 (porta 9000) não é publicada por padrão.",
+		Summary:     "Armazenamento de objetos compatível com o S3, com console web e API para SDKs.",
+		Description: "Roda o MinIO como contêiner Docker, com a imagem pgsty/minio: a MinIO parou de publicar as imagens da edição comunitária (as do quay.io e do Docker Hub não estão mais disponíveis) e arquivou o projeto aberto; o fork da comunidade mantém o mesmo servidor, com correções de segurança e o console de administração. O MinIO tem duas portas: o console web (9001), onde você cria buckets e chaves pelo navegador, e a API S3 (9000), que os SDKs, o aws-cli, o rclone e as suas aplicações usam. Cada uma pode ter o próprio domínio, com SSL. Os objetos ficam numa pasta de armazenamento que sobrevive a deploys.",
 		Docs:        "https://github.com/pgsty/minio",
-		After:       "Entre no console com o usuário e a senha das variáveis MINIO_ROOT_USER e MINIO_ROOT_PASSWORD da aplicação. Para usar a API S3 de fora, publique a porta 9000 nas configurações da aplicação.",
+		DomainLabel: "Domínio do console (opcional)",
+		DomainHint:  "Onde você abre o painel web do MinIO no navegador, por exemplo minio.exemplo.com.br.",
+		MainLabel:   "Console web",
+		After:       "Entre no console com o usuário e a senha das variáveis MINIO_ROOT_USER e MINIO_ROOT_PASSWORD (aba Variáveis). Nos SDKs, use o domínio da API como endpoint e uma chave de acesso criada no console (Access Keys).",
 		Docker: &DockerPreset{
 			Image: "pgsty/minio:{{version}}", Version: "RELEASE.2026-08-04T00-00-00Z", VersionHint: "uma tag da imagem pgsty/minio, como RELEASE.2026-08-04T00-00-00Z",
 			Port: 9001, Cmd: "server /data --console-address :9001", HealthPath: "/",
@@ -168,6 +171,11 @@ var catalog = []Template{
 				{Key: "MINIO_BROWSER_REDIRECT_URL", Value: "https://{{domain}}", When: "domain"},
 			},
 			Mounts: []DockerMount{{Name: "data", Target: "/data"}},
+			// No MINIO_SERVER_URL: the console would then reach the API through the public domain
+			// (hairpin through nginx), and a DNS or certificate not ready yet would break the login.
+			Endpoints: []Endpoint{{ID: "api", Label: "API S3", Port: 9000,
+				Hint: "Endereço que os SDKs, o aws-cli e o rclone usam (o endpoint S3), por exemplo s3.exemplo.com.br. Em branco, a API só fica acessível dentro do servidor.",
+				Use:  "Endpoint S3 para SDKs, aws-cli e rclone: região us-east-1 e endereçamento por caminho (path-style / forcePathStyle)."}},
 		},
 		MemoryMB: 512,
 	},

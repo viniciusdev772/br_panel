@@ -34,6 +34,15 @@ type EnvVar struct {
 	When   string // "", "domain" (only with a domain) or "nodomain" (only without)
 }
 
+// Endpoint is one more port of a container app that can be reached by its own domain.
+type Endpoint struct {
+	ID    string // short key: the install form field is "domain_<ID>" and env values may use {{domain_<ID>}}
+	Label string // what it is, as shown to people ("API S3")
+	Hint  string // help text of the domain field
+	Use   string // how to use it once installed, shown on the app page
+	Port  int    // port inside the container
+}
+
 // Mount is a persistent storage folder of the new app (a panel "volume"); the app reads its real
 // path from VOLUME_<NAME>.
 type Mount struct{ Name, Target string }
@@ -67,6 +76,10 @@ type DockerPreset struct {
 	Env                  []EnvVar
 	Mounts               []DockerMount
 	Needs                []DBNeed
+	// Endpoints are more ports of the container that may get their own domain (the S3 API of
+	// MinIO beside its console). Each is published on a loopback host port the panel picks, so
+	// a preset with endpoints always deploys with the recreate strategy and one instance.
+	Endpoints []Endpoint
 
 	// Compose replaces Image: an inline compose file ({{version}} works here too). The variables of
 	// Env reach it through ${NAME} interpolation. ComposeService is the service that gets the port.
@@ -84,6 +97,11 @@ type Template struct {
 	Description string
 	Docs        string // upstream documentation
 	After       string // what to do once it is running
+	// DomainLabel and DomainHint name the main domain in the install form when "Domínio" alone
+	// would be ambiguous (MinIO: the console, beside the API endpoint). Empty = the generic text.
+	DomainLabel, DomainHint string
+	// MainLabel names the main domain on the app page ("Console web"); empty = "Endereço principal".
+	MainLabel string
 
 	// Source: Repo+version-as-branch when Repo is set, otherwise Files written on every deploy.
 	// A template without Start has no systemd form (it only exists as a Docker preset).
@@ -202,6 +220,14 @@ type Input struct {
 	Domain  string // optional, validated by the caller
 	Version string // empty = the template default
 	Runtime string // "" = the template's default runtime
+	// Domains are the optional domains of the endpoints, by Endpoint.ID (validated by the caller).
+	Domains map[string]string
+}
+
+// PlanEndpoint is an endpoint of the install: the container port and the domain chosen for it.
+type PlanEndpoint struct {
+	Label, Domain string
+	Port          int
 }
 
 // PlanNeed is a database the install must create before the first deploy.
@@ -222,6 +248,7 @@ type DockerPlan struct {
 	ComposeService string
 	Mounts         []DockerMount
 	Needs          []PlanNeed
+	Endpoints      []PlanEndpoint
 }
 
 // Plan is the app and storage to create.
@@ -275,7 +302,7 @@ func (t Template) Instantiate(in Input) (Plan, error) {
 	if version != "" {
 		env = append(env, VersionVar+"="+version)
 	}
-	lines, err := envLines(t.Env, in.Domain)
+	lines, err := envLines(t.Env, in.Domain, nil)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -289,7 +316,7 @@ func (t Template) instantiateDocker(in Input, version string) (Plan, error) {
 	plan := &DockerPlan{Image: sub(d.Image), Port: d.Port, Cmd: d.Cmd, User: d.User, HealthPath: d.HealthPath,
 		Caps: append([]string(nil), d.Caps...), Compose: sub(d.Compose), ComposeService: d.ComposeService,
 		Mounts: append([]DockerMount(nil), d.Mounts...)}
-	lines, err := envLines(d.Env, in.Domain)
+	lines, err := envLines(d.Env, in.Domain, in.Domains)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -298,17 +325,27 @@ func (t Template) instantiateDocker(in Input, version string) (Plan, error) {
 		plan.Needs = append(plan.Needs, PlanNeed{Kind: n.Kind, Name: name, Var: n.Var})
 		lines = append(lines, n.Var+"=${{"+name+".URL}}")
 	}
+	for _, e := range d.Endpoints {
+		plan.Endpoints = append(plan.Endpoints, PlanEndpoint{Label: e.Label, Domain: in.Domains[e.ID], Port: e.Port})
+	}
 	return Plan{Runtime: RuntimeDocker, Env: strings.Join(lines, "\n"), Docker: plan}, nil
 }
 
-// envLines renders the variables that apply to this install.
-func envLines(vars []EnvVar, domain string) ([]string, error) {
+// envLines renders the variables that apply to this install. extra holds the endpoint domains:
+// a variable with When "domain_<id>" only exists when that domain was given.
+func envLines(vars []EnvVar, domain string, extra map[string]string) ([]string, error) {
 	var env []string
 	for _, e := range vars {
 		if (e.When == "domain" && domain == "") || (e.When == "nodomain" && domain != "") {
 			continue
 		}
+		if id, ok := strings.CutPrefix(e.When, "domain_"); ok && extra[id] == "" {
+			continue
+		}
 		v := strings.ReplaceAll(e.Value, "{{domain}}", domain)
+		for id, dom := range extra {
+			v = strings.ReplaceAll(v, "{{domain_"+id+"}}", dom)
+		}
 		if e.Secret {
 			b := make([]byte, 32)
 			if _, err := rand.Read(b); err != nil {
@@ -386,5 +423,38 @@ func validateDocker(id string, d DockerPreset) error {
 			return fmt.Errorf("%s: banco necessário inválido: %+v", id, n)
 		}
 	}
+	ports := map[int]bool{d.Port: true}
+	for _, e := range d.Endpoints {
+		switch {
+		case !endpointIDRe.MatchString(e.ID) || e.Label == "":
+			return fmt.Errorf("%s: endpoint precisa de id (letras minúsculas) e rótulo: %+v", id, e)
+		case e.Port < 1 || e.Port > 65535 || ports[e.Port]:
+			return fmt.Errorf("%s: porta do endpoint %s inválida ou repetida", id, e.ID)
+		case d.Compose != "":
+			return fmt.Errorf("%s: endpoints só valem para receitas com imagem", id)
+		}
+		ports[e.Port] = true
+	}
 	return nil
+}
+
+var endpointIDRe = regexp.MustCompile(`^[a-z][a-z0-9]{0,15}$`)
+
+// EndpointField is the name of the install form field that holds the domain of endpoint e.
+func EndpointField(e Endpoint) string { return "domain_" + e.ID }
+
+// Endpoints lists the extra ports of the Docker preset that can get their own domain.
+func (t Template) Endpoints() []Endpoint {
+	if t.Docker == nil {
+		return nil
+	}
+	return t.Docker.Endpoints
+}
+
+// DockerImage is the image reference of the Docker preset with the default version filled in.
+func (t Template) DockerImage() string {
+	if t.Docker == nil {
+		return ""
+	}
+	return strings.ReplaceAll(t.Docker.Image, "{{version}}", t.DefaultVersion(RuntimeDocker))
 }

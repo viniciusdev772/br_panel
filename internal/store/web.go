@@ -17,11 +17,28 @@ type Web struct {
 	ReadTimeout int         `json:"read_timeout,omitempty"` // seconds; 0 = the default of 300
 }
 
-// WebDomain is one more domain of the app: it serves the app, or, with To set, redirects.
+// WebDomain is one more domain of the app: it serves the app, or, with To set, redirects. With
+// Port set it serves another port of the app instead: a host port the app publishes on loopback
+// (a docker app's PublishedPort), such as the S3 API of MinIO beside its web console.
 type WebDomain struct {
 	Name      string `json:"name"`
 	To        string `json:"to,omitempty"`
 	Permanent bool   `json:"perm,omitempty"`
+	Port      int    `json:"port,omitempty"`
+	Label     string `json:"label,omitempty"` // what the domain is for, shown on the app page ("API S3")
+}
+
+// PortTarget is the container port behind a domain that serves a published port, or 0.
+func (a App) PortTarget(d WebDomain) int {
+	if d.Port == 0 {
+		return 0
+	}
+	for _, p := range a.Docker.Publish {
+		if p.Host == d.Port {
+			return p.Container
+		}
+	}
+	return 0
 }
 
 // WebUser is a basic-auth user. Hash is a bcrypt hash and is never shown on any page.

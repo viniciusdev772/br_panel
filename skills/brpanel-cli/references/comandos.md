@@ -128,7 +128,7 @@ serviço: não há `--replicas` nem autoscale. Se a versão nova não subir, a a
 
 | Comando | Para quê | Opções | Exemplo |
 |---|---|---|---|
-| `apps domain-add NOME DOMINIO` | Domínio extra (certificado próprio) ou redirecionamento | `--redirect-to DOMINIO`, `--permanent` (301) | `brpanel apps domain-add loja www.example.com --redirect-to example.com --permanent` |
+| `apps domain-add NOME DOMINIO` | Domínio extra (certificado próprio), redirecionamento ou domínio para outra porta do contêiner | `--redirect-to DOMINIO`, `--permanent` (301), `--port PORTA` (app Docker), `--label TEXTO` | `brpanel apps domain-add loja www.example.com --redirect-to example.com --permanent` · `brpanel apps domain-add arquivos s3.example.com --port 9000 --label "API S3"` |
 | `apps domain-remove NOME DOMINIO` | Remove domínio extra ou redirecionamento | | `brpanel apps domain-remove loja shop.example.com` |
 | `apps maintenance NOME on` ou `off` | Liga ou desliga a página de manutenção (503) | `--title TEXTO`, `--text TEXTO` | `brpanel apps maintenance loja on --title 'Voltamos já'` |
 | `apps auth-add NOME USUARIO` | Senha no site (a senha vem da entrada padrão) | `--password-stdin` obrigatória | `printf '%s' 'senha-de-exemplo' \| brpanel apps auth-add loja cliente --password-stdin` |
@@ -155,7 +155,7 @@ serviço: não há `--replicas` nem autoscale. Se a versão nova não subir, a a
 |---|---|---|---|
 | `templates list` | Lista os templates (n8n, Uptime Kuma, Gitea, Vaultwarden, Grafana, WordPress…) e como cada um roda | | `brpanel templates list` |
 | `templates show ID` | O que instala, o que precisa e o que fazer depois | | `brpanel templates show n8n` |
-| `templates install ID` | Instala como app nova | `--name NOME`, `--domain DOMINIO`, `--version VERSAO`, `--runtime systemd|docker`, `--wait`, `--timeout SEGUNDOS` | `brpanel templates install vaultwarden --domain senhas.example.com --runtime docker --wait` |
+| `templates install ID` | Instala como app nova | `--name NOME`, `--domain DOMINIO`, `--version VERSAO`, `--api-domain DOMINIO` (MinIO: domínio da API S3), `--runtime systemd|docker`, `--wait`, `--timeout SEGUNDOS` | `brpanel templates install vaultwarden --domain senhas.example.com --runtime docker --wait` · `brpanel templates install minio --domain minio.example.com --api-domain s3.example.com --wait` |
 
 ## Acesso remoto e tokens
 

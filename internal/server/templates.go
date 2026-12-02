@@ -149,9 +149,18 @@ func (s *Server) handleTemplateInstall(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, "template", page{Title: t.Name, Tpl: t, Form: form, Error: err.Error()})
 	}
 
-	plan, err := t.Instantiate(templates.Input{Name: form["name"], Domain: form["domain"], Version: form["version"], Runtime: form["runtime"]})
+	domains := map[string]string{}
+	for _, e := range t.Endpoints() {
+		f := templates.EndpointField(e)
+		form[f] = strings.ToLower(strings.TrimSpace(r.PostFormValue(f)))
+		domains[e.ID] = form[f]
+	}
+	plan, err := t.Instantiate(templates.Input{Name: form["name"], Domain: form["domain"], Version: form["version"], Runtime: form["runtime"], Domains: domains})
 	if err == nil {
 		err = errors.Join(validate.Name(form["name"]), validate.Domain(form["domain"]))
+	}
+	if err == nil && plan.Docker != nil {
+		err = s.checkEndpointDomains(form["name"], form["domain"], plan.Docker.Endpoints)
 	}
 	a := store.App{Name: form["name"], Repo: plan.Repo, Branch: plan.Branch, BuildCmd: plan.Build, StartCmd: plan.Start,
 		Domain: form["domain"], Env: plan.Env, Replicas: 1}
@@ -181,9 +190,23 @@ func (s *Server) handleTemplateInstall(w http.ResponseWriter, r *http.Request) {
 			err = errors.Join(err, validate.Name(n.Name))
 		}
 	}
+	var eps []templates.PlanEndpoint
+	if plan.Docker != nil {
+		eps = plan.Docker.Endpoints
+	}
 	if err == nil {
-		if a.Port = s.dep.PickPortRange("", a.Slots()); a.Port == 0 {
+		// The endpoints are published right after the app's own block, on loopback only.
+		if a.Port = s.dep.PickPortRange("", a.Slots()+len(eps)); a.Port == 0 {
 			err = errors.New("não há porta livre para a aplicação")
+		}
+	}
+	if err == nil {
+		for i, e := range eps {
+			host := a.Port + a.Slots() + i
+			a.Docker.Publish = append(a.Docker.Publish, store.PublishedPort{Host: host, Container: e.Port})
+			if e.Domain != "" {
+				a.Web.Domains = append(a.Web.Domains, store.WebDomain{Name: e.Domain, Port: host, Label: e.Label})
+			}
 		}
 	}
 	if err != nil {
@@ -193,6 +216,13 @@ func (s *Server) handleTemplateInstall(w http.ResponseWriter, r *http.Request) {
 	if err := s.store.Create(a); err != nil {
 		fail(errors.New("não consegui salvar: " + err.Error()))
 		return
+	}
+	if len(a.Web.Domains) > 0 {
+		if err := s.store.SetWeb(a.Name, a.Web); err != nil {
+			_ = s.store.Delete(a.Name)
+			fail(errors.New("não consegui salvar os domínios: " + err.Error()))
+			return
+		}
 	}
 	for _, m := range mounts {
 		m.App = a.Name
@@ -257,6 +287,10 @@ func (s *Server) planDocker(a *store.App, plan templates.Plan, mounts *[]store.M
 		return err
 	}
 	spec.Stride = 1
+	if len(dp.Endpoints) > 0 {
+		// A published host port belongs to one container: no blue/green block beside it.
+		spec.Strategy = store.DockerStrategyRecreate
+	}
 	a.Docker = spec
 	for _, m := range dp.Mounts {
 		sm := store.Mount{Name: m.Name, Kind: store.MountVolume, Target: m.Target}
@@ -320,4 +354,28 @@ func tplVersionHint(t templates.Template) string {
 		parts = append(parts, "Docker: "+t.Docker.Version+" ("+t.Docker.VersionHint+")")
 	}
 	return strings.Join(parts, "; ")
+}
+
+// checkEndpointDomains validates the domains given to a template's extra ports: each needs the
+// main domain too (the app's vhost hangs on it), and all must be distinct and free.
+func (s *Server) checkEndpointDomains(app, main string, eps []templates.PlanEndpoint) error {
+	seen := map[string]bool{main: true}
+	for _, e := range eps {
+		if e.Domain == "" {
+			continue
+		}
+		if err := validate.Domain(e.Domain); err != nil {
+			return fmt.Errorf("domínio (%s): %w", e.Label, err)
+		}
+		switch {
+		case main == "":
+			return fmt.Errorf("para usar o domínio (%s), informe também o domínio principal", e.Label)
+		case seen[e.Domain]:
+			return fmt.Errorf("o domínio (%s) precisa ser diferente dos outros domínios", e.Label)
+		case s.domainTaken(e.Domain, app):
+			return fmt.Errorf("o domínio (%s) já é usado por outra aplicação", e.Label)
+		}
+		seen[e.Domain] = true
+	}
+	return nil
 }

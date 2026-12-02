@@ -709,11 +709,15 @@
     syncMount();
   }
 
-  // ---- site tab: a redirect needs a destination; a domain that serves the app does not ----
+  // ---- site tab: a redirect needs a destination, another port needs the container port ----
   var domainKind = $('#domain-kind');
   if (domainKind) {
     var toBox = $('#domain-to-box');
-    var syncDomain = function () { toBox.hidden = domainKind.value !== 'redirect'; };
+    var portBox = $('#domain-port-box');
+    var syncDomain = function () {
+      toBox.hidden = domainKind.value !== 'redirect';
+      if (portBox) portBox.hidden = domainKind.value !== 'port';
+    };
     domainKind.addEventListener('change', syncDomain);
     syncDomain();
   }

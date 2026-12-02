@@ -41,6 +41,16 @@ Redirecionar um endereço para outro (padrão do `www`; `--permanent` = 301, sem
 brpanel apps domain-add loja www.example.com --redirect-to example.com --permanent
 ```
 
+Dar um domínio a outra porta de um app Docker (a API S3 do MinIO, porta 9000, ao lado do console). A
+porta é publicada só em `127.0.0.1` para o Nginx; se ela ainda não estava publicada, o app passa à
+estratégia `recreate` e a mensagem pede um deploy (`brpanel apps deploy arquivos --wait`):
+
+```sh
+brpanel apps domain-add arquivos s3.example.com --port 9000 --label "API S3"
+```
+
+Esse domínio não pede a senha do site nem tem limite de upload: é para SDKs, aws-cli e rclone.
+
 Remover:
 
 ```sh

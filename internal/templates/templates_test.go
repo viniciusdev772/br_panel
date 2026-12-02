@@ -296,3 +296,38 @@ func TestValidateRejectsBadDockerPresets(t *testing.T) {
 		t.Errorf("receita só Docker válida: %v", err)
 	}
 }
+
+func TestEndpointsReachThePlan(t *testing.T) {
+	m, _ := Get("minio")
+	p, err := m.Instantiate(Input{Name: "s3", Domain: "m.example.com", Domains: map[string]string{"api": "s3.example.com"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Docker.Endpoints) != 1 || p.Docker.Endpoints[0] != (PlanEndpoint{Label: "API S3", Domain: "s3.example.com", Port: 9000}) {
+		t.Fatalf("endpoints: %+v", p.Docker.Endpoints)
+	}
+
+	tpl := Template{ID: "x", Name: "X", Summary: "s", Category: "c", Docker: &DockerPreset{Image: "alpine:3.20", Port: 80,
+		Env:       []EnvVar{{Key: "API_URL", Value: "https://{{domain_api}}", When: "domain_api"}, {Key: "HOST", Value: "{{domain}}"}},
+		Endpoints: []Endpoint{{ID: "api", Label: "API", Port: 81}}}}
+	if err := Validate(tpl); err != nil {
+		t.Fatal(err)
+	}
+	p, _ = tpl.Instantiate(Input{Name: "x", Domain: "a.example.com", Domains: map[string]string{"api": "b.example.com"}})
+	if p.Env != "API_URL=https://b.example.com\nHOST=a.example.com" {
+		t.Errorf("env: %q", p.Env)
+	}
+	if p, _ = tpl.Instantiate(Input{Name: "x"}); strings.Contains(p.Env, "API_URL") {
+		t.Errorf("sem domínio da API a variável some: %q", p.Env)
+	}
+
+	for _, bad := range []Endpoint{{ID: "API", Label: "x", Port: 81}, {ID: "api", Port: 81}, {ID: "api", Label: "x", Port: 80}, {ID: "api", Label: "x", Port: 0}} {
+		b := tpl
+		d := *tpl.Docker
+		d.Endpoints = []Endpoint{bad}
+		b.Docker = &d
+		if Validate(b) == nil {
+			t.Errorf("endpoint %+v deveria ser recusado", bad)
+		}
+	}
+}

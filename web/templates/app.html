@@ -61,6 +61,23 @@
   <section class="panel" id="tab-deploy" data-panel="deploy">
     {{if .PortNote}}<div class="banner warn"><md-icon>warning</md-icon><div><strong>Porta.</strong> {{.PortNote}} Veja o log do deploy abaixo: ele mostra onde o número aparece no código e como corrigir.</div></div>{{end}}
     {{if .EnvMissing}}<div class="banner warn"><md-icon>warning</md-icon><div><strong>Faltam variáveis de ambiente.</strong> O projeto lê {{range $i, $v := .EnvMissing}}{{if $i}}, {{end}}<code>{{$v.Name}}</code>{{end}} e a aplicação não define {{if gt (len .EnvMissing) 1}}nenhuma delas{{else}}essa variável{{end}}. Preencha na aba <strong>Variáveis</strong> e publique de novo; sem isso a aplicação pode falhar ao iniciar.</div></div>{{end}}
+    {{if or .Access .Guide}}
+    <h2 class="panel-title">Como acessar</h2>
+    <div class="card"><div class="card-body access">
+      {{range .Access}}
+      <div class="access-row">
+        <div class="access-text">
+          <strong>{{.Label}}</strong>
+          {{if .URL}}<a href="{{.URL}}" target="_blank" rel="noopener noreferrer"><code>{{.URL}}</code></a>{{else}}<code>{{.Local}}</code>{{end}}
+          {{if .Note}}<span class="muted">{{.Note}}</span>{{end}}
+        </div>
+        {{template "btn" dict "kind" "text" "icon" "content_copy" "copy" (or .URL .Local) "label" "Copiar"}}
+      </div>
+      {{end}}
+      {{if .Guide}}<p class="access-guide"><md-icon>info</md-icon><span>{{.Guide}}</span></p>{{end}}
+      {{if and .App.IsDocker .App.Domain}}<p class="muted">Precisa de outro endereço, como o de uma API? Na aba <strong>Site</strong>, use <em>Adicionar endereço</em> e escolha <em>Abre outra porta do contêiner</em>.</p>{{end}}
+    </div></div>
+    {{end}}
     {{if and .Mono.Monorepo (not .App.RootDir)}}<div class="banner"><md-icon>account_tree</md-icon><div><strong>Monorepo.</strong> Este repositório tem mais de um projeto ({{range $i, $c := .Mono.Apps}}{{if $i}}, {{end}}<code>{{$c.Path}}</code>{{end}}). Esta aplicação publica a raiz. Para publicar uma pasta, crie outra aplicação e escolha a <em>Pasta do projeto</em>.</div></div>{{end}}
     <div class="card"><div class="card-body">
       <dl class="meta">
@@ -88,7 +105,7 @@
         <dt>Build</dt><dd><code>{{or .App.BuildCmd "—"}}</code></dd>
         <dt>Início</dt><dd><code>{{or .App.StartCmd "—"}}</code></dd>
         {{if .App.Port}}<dt>Porta</dt><dd>{{.App.Port}}{{if gt .App.Replicas 1}} a {{.App.LastPort}}{{end}}</dd>{{end}}
-        {{else if and .App.Port (eq .App.Docker.Source "compose")}}<dt>Porta no servidor</dt><dd>127.0.0.1:{{.App.Port}} <span class="muted">(só o serviço de entrada; o Nginx publica pelo domínio)</span></dd>{{else if .App.Port}}<dt>Portas reservadas</dt><dd>{{.App.Port}} a {{.App.PortEnd}} <span class="muted">(duas faixas, para subir a versão nova ao lado da antiga)</span></dd>{{end}}
+        {{else if and .App.Port (eq .App.Docker.Source "compose")}}<dt>Porta no servidor</dt><dd>127.0.0.1:{{.App.Port}} <span class="muted">(só o serviço de entrada; o Nginx publica pelo domínio)</span></dd>{{else if .App.Port}}<dt>Portas reservadas</dt><dd>{{.App.Port}} a {{.App.PortEnd}} <span class="muted">{{if .App.Docker.IsBlueGreen}}(duas faixas, para subir a versão nova ao lado da antiga){{else}}(o contêiner é trocado no lugar a cada deploy){{end}}</span></dd>{{end}}
         {{if or (gt .App.Replicas 1) .App.AutoScale.Enabled}}<dt>Instâncias</dt><dd>{{.App.Replicas}} <span class="muted">({{if .App.AutoScale.Enabled}}ajustado sozinho, {{end}}deploy uma por vez)</span></dd>{{end}}
         {{if .App.AutoScale.Enabled}}<dt>Escalonamento automático</dt><dd>{{.App.AutoScale.Min}} a {{.App.AutoScale.Max}} instâncias, meta de CPU {{.App.AutoScale.TargetCPU}}%{{if .App.AutoScale.TargetMem}} e de memória {{.App.AutoScale.TargetMem}}%{{end}}</dd>{{end}}
         {{if or .App.MemoryMB .App.CPUPercent}}<dt>Limites por instância</dt><dd>{{if .App.MemoryMB}}{{.App.MemoryMB}} MB de memória{{end}}{{if and .App.MemoryMB .App.CPUPercent}}, {{end}}{{if .App.CPUPercent}}{{.App.CPUPercent}}% de CPU{{end}}</dd>{{end}}
@@ -214,7 +231,7 @@
       <div class="backup-row">
         <div>
           <strong>{{.Name}}</strong>
-          <span class="muted">· {{if .To}}leva para <code>{{.To}}</code>{{if .Permanent}} (permanente){{end}}{{else}}abre esta aplicação{{end}}</span>
+          <span class="muted">· {{if .To}}leva para <code>{{.To}}</code>{{if .Permanent}} (permanente){{end}}{{else if .Port}}{{if .Label}}{{.Label}}: {{end}}abre a porta {{$.App.PortTarget .}} do contêiner{{else}}abre esta aplicação{{end}}</span>
         </div>
         <div class="actions">
           {{template "action" dict "name" $.App.Name "action" "site/domain-delete" "csrf" $.CSRF "icon" "delete" "label" "Remover" "danger" true "domain" .Name "confirm" "Remover este endereço?"}}
@@ -232,7 +249,12 @@
         <md-outlined-select class="full" name="kind" id="domain-kind" label="O que acontece quando alguém abrir esse endereço?">
           <md-select-option value="serve" selected><div slot="headline">Abre esta aplicação</div></md-select-option>
           <md-select-option value="redirect"><div slot="headline">Leva para outro endereço</div></md-select-option>
+          {{if .App.IsDocker}}<md-select-option value="port"><div slot="headline">Abre outra porta do contêiner (API, painel extra)</div></md-select-option>{{end}}
         </md-outlined-select>
+        {{if .App.IsDocker}}<div id="domain-port-box" hidden>
+          {{template "field" dict "name" "container_port" "label" "Porta dentro do contêiner" "type" "number" "autocomplete" "off" "hint" "Ex.: 9000 para a API S3 do MinIO. O painel publica essa porta só para o Nginx (127.0.0.1) e passa a trocar o contêiner no lugar a cada deploy; se a porta ainda não estava publicada, faça um deploy depois."}}
+          {{template "field" dict "name" "label" "label" "Para que serve (opcional)" "autocomplete" "off" "hint" "Aparece em Como acessar. Ex.: API S3"}}
+        </div>{{end}}
         <div id="domain-to-box" hidden>
           {{template "field" dict "name" "to" "label" "Levar para" "autocomplete" "off" "hint" "Ex.: meusite.com.br"}}
           {{template "check" dict "name" "permanent" "label" "Mudança definitiva (o Google passa a usar o endereço novo)" "checked" true}}

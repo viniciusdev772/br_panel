@@ -7,7 +7,7 @@
     <dt>Roda como</dt><dd>{{if .Tpl.HasSystemd}}serviço do sistema (systemd){{end}}{{if and .Tpl.HasSystemd .Tpl.HasDocker}} ou {{end}}{{if .Tpl.HasDocker}}<span class="chip">Docker</span>{{end}}</dd>
     {{if .Tpl.HasSystemd}}<dt>Origem</dt><dd>{{if .Tpl.Repo}}<code>{{.Tpl.Repo}}</code>{{else}}arquivos do painel{{end}}</dd>
     {{if .Tpl.Requires}}<dt>Precisa de</dt><dd>{{join .Tpl.Requires ", "}} <span class="muted">(o Node.js o painel instala sozinho)</span></dd>{{end}}{{end}}
-    {{if .Tpl.HasDocker}}<dt>Imagem Docker</dt><dd>{{if .Tpl.Docker.Image}}<code>{{.Tpl.Docker.Image}}</code>{{else}}pilha Docker Compose gerenciada pelo painel{{end}}</dd>
+    {{if .Tpl.HasDocker}}<dt>Imagem Docker</dt><dd>{{if .Tpl.Docker.Image}}<code>{{.Tpl.DockerImage}}</code>{{else}}pilha Docker Compose gerenciada pelo painel{{end}}</dd>
     {{range .Tpl.Docker.Needs}}<dt>Banco criado junto</dt><dd>{{.Kind}} em contêiner (variável <code>{{.Var}}</code>)</dd>{{end}}{{end}}
     {{if .Tpl.MemoryMB}}<dt>Memória sugerida</dt><dd>{{.Tpl.MemoryMB}} MB livres</dd>{{end}}
     {{if .Tpl.Docs}}<dt>Documentação</dt><dd><a href="{{.Tpl.Docs}}" target="_blank" rel="noopener noreferrer">{{.Tpl.Docs}}</a></dd>{{end}}
@@ -15,15 +15,34 @@
 </div></div>
 <div class="card"><form method="post" class="card-body" action="/templates/{{.Tpl.ID}}">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
+
+  <h2 class="step-title"><span class="n">1</span>Nome</h2>
   {{template "field" dict "name" "name" "label" "Nome da aplicação" "value" (index .Form "name") "required" true "autocomplete" "off" "hint" "Letras minúsculas, números e hífen. É o nome do serviço no servidor."}}
-  {{template "field" dict "name" "domain" "label" "Domínio (opcional)" "value" (index .Form "domain") "autocomplete" "off" "hint" "Por exemplo app.exemplo.com.br, com o DNS apontando para este servidor: o painel configura o Nginx e o SSL. Sem domínio, a aplicação abre pela porta do servidor."}}
+
+  <h2 class="step-title"><span class="n">2</span>Endereços</h2>
+  {{if .Tpl.Endpoints}}
+  <p class="muted">{{.Tpl.Name}} tem mais de uma porta. Cada uma pode ter o próprio domínio, com certificado SSL emitido pelo painel. Aponte o DNS (registro A) de cada domínio para este servidor antes de instalar.</p>
+  <div class="port-map">
+    <div><md-icon>language</md-icon><span><strong>{{or .Tpl.MainLabel "Aplicação"}}</strong> · porta {{.Tpl.Docker.Port}} do contêiner</span></div>
+    {{range .Tpl.Endpoints}}<div><md-icon>hub</md-icon><span><strong>{{.Label}}</strong> · porta {{.Port}} do contêiner{{if .Use}}<br><span class="muted">{{.Use}}</span>{{end}}</span></div>{{end}}
+  </div>
+  {{end}}
+  {{template "field" dict "name" "domain" "label" (or .Tpl.DomainLabel "Domínio (opcional)") "value" (index .Form "domain") "autocomplete" "off" "hint" (or .Tpl.DomainHint "Por exemplo app.exemplo.com.br, com o DNS apontando para este servidor: o painel configura o Nginx e o SSL. Sem domínio, a aplicação abre pela porta do servidor.")}}
+  {{range .Tpl.Endpoints}}
+  {{template "field" dict "name" (printf "domain_%s" .ID) "label" (printf "Domínio: %s (opcional)" .Label) "value" (index $.Form (printf "domain_%s" .ID)) "autocomplete" "off" "hint" .Hint}}
+  {{end}}
+  {{if .Tpl.Endpoints}}<p class="muted">Dá para adicionar ou trocar esses domínios depois, na aba <strong>Site</strong> da aplicação.</p>{{end}}
+
+  <h2 class="step-title"><span class="n">3</span>Como rodar</h2>
   {{if and .Tpl.HasSystemd .Tpl.HasDocker}}
   <md-outlined-select class="full" name="runtime" label="Como rodar">
     <md-select-option value="systemd" {{if ne (index .Form "runtime") "docker"}}selected{{end}}><div slot="headline">Serviço do sistema (systemd)</div></md-select-option>
     <md-select-option value="docker" {{if eq (index .Form "runtime") "docker"}}selected{{end}}><div slot="headline">Contêiner Docker</div></md-select-option>
   </md-outlined-select>
-  {{else}}<input type="hidden" name="runtime" value="{{.Tpl.DefaultRuntime}}">{{end}}
+  {{else}}<input type="hidden" name="runtime" value="{{.Tpl.DefaultRuntime}}"><p class="muted">{{if .Tpl.HasDocker}}Roda como contêiner Docker isolado, com limites de segurança.{{else}}Roda como serviço do sistema (systemd).{{end}}</p>{{end}}
   {{if tplHasVersion .Tpl}}{{template "field" dict "name" "version" "label" "Versão (opcional)" "value" (index .Form "version") "autocomplete" "off" "hint" (printf "Em branco usa a padrão. %s" (tplVersionHint .Tpl))}}{{end}}
+
+  {{if .Tpl.After}}<p class="access-guide"><md-icon>info</md-icon><span><strong>Depois de instalar:</strong> {{.Tpl.After}}</span></p>{{end}}
   <div class="actions form-end">
     {{template "btn" dict "kind" "text" "href" "/templates" "label" "Voltar"}}
     {{template "btn" dict "kind" "filled" "type" "submit" "icon" "download" "label" (printf "Instalar %s" .Tpl.Name)}}

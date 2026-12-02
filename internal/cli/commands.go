@@ -662,7 +662,14 @@ func site(x *call, action string, form url.Values, done string) error {
 
 func cmdDomainAdd(x *call) error {
 	f := url.Values{"domain": {x.pos[1]}, "kind": {"serve"}}
-	if to := x.s("redirect-to"); to != "" {
+	if p := x.s("port"); p != "" {
+		if x.s("redirect-to") != "" {
+			return usageErr(x.cmd, "use --port ou --redirect-to, não os dois")
+		}
+		f.Set("kind", "port")
+		f.Set("container_port", p)
+		f.Set("label", x.s("label"))
+	} else if to := x.s("redirect-to"); to != "" {
 		f.Set("kind", "redirect")
 		f.Set("to", to)
 		if x.on("permanent") {
