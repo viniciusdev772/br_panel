@@ -57,8 +57,14 @@ func TestNewDatabaseFormOffersDockerRuntime(t *testing.T) {
 			t.Errorf("formulário Docker sem %q", want)
 		}
 	}
-	if body := do(h, "GET", "/databases/new?kind=mongodb&runtime=docker", nil, c).Body.String(); !strings.Contains(body, "ainda não está disponível em contêiner") {
-		t.Error("mongodb em contêiner ainda não existe e a página deveria dizer isso")
+	for kind, image := range map[string]string{"mongodb": "mongo:8", "mysql": "mariadb:11.8", "postgres": "postgres:17"} {
+		body := do(h, "GET", "/databases/new?kind="+kind+"&runtime=docker", nil, c).Body.String()
+		if !strings.Contains(body, `name="runtime" value="docker"`) || !strings.Contains(body, image) || strings.Contains(body, "não está disponível em contêiner") {
+			t.Errorf("%s: o formulário Docker deveria oferecer a imagem %s", kind, image)
+		}
+	}
+	if body := do(h, "GET", "/databases/new?kind=mysql&runtime=docker", nil, c).Body.String(); !strings.Contains(body, "MariaDB oficial") {
+		t.Error("o formulário do MySQL em contêiner deveria explicar que a imagem é a do MariaDB")
 	}
 }
 

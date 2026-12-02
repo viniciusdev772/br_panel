@@ -70,6 +70,9 @@ func (m *Manager) dockerProvision(ctx context.Context, inst Instance, log io.Wri
 	if err := waitDockerReady(ctx, dk, DockerContainerName(inst.Name), dockerProvisionWait); err != nil {
 		return err
 	}
+	if k.ownsAccount {
+		return nil
+	}
 	ops := dockerOps{dk: dk, k: k, kind: Kind(inst.Kind)}
 	r, vi := ops.view(inst)
 	return retry(ctx, 60*time.Second, func() error { return k.host.postStart(ctx, r, vi, k.bins, log) })
@@ -382,6 +385,12 @@ func (o dockerOps) restoreOffline() bool { return o.k.host.restoreOffline() }
 
 func (o dockerOps) backup(ctx context.Context, inst Instance, dst string, log io.Writer) error {
 	r, vi := o.view(inst)
+	switch o.kind {
+	case MySQL:
+		return mysqlDockerBackup(ctx, r.ct, vi, dst, log)
+	case MongoDB:
+		return mongoDockerBackup(ctx, r.ct, vi, dst, log)
+	}
 	return o.k.host.backup(ctx, r, vi, o.k.bins, dst, log)
 }
 
@@ -390,6 +399,12 @@ func (o dockerOps) restore(ctx context.Context, inst Instance, src string, log i
 		return restoreRedisFiles(inst, src, log)
 	}
 	r, vi := o.view(inst)
+	switch o.kind {
+	case MySQL:
+		return mysqlDockerRestore(ctx, r.ct, vi, src, log)
+	case MongoDB:
+		return mongoDockerRestore(ctx, r.ct, vi, src, log)
+	}
 	return o.k.host.restore(ctx, r, vi, o.k.bins, src, log)
 }
 
@@ -428,6 +443,11 @@ func (o dockerOps) setPassword(ctx context.Context, inst Instance, pw string) er
 			return errors.New(out)
 		}
 		return nil
+	case MySQL:
+		return mysqlDockerSetPassword(ctx, r.ct, vi, pw)
+	case MongoDB:
+		// The script (with both passwords) lives in a 0600 file of the run folder, never in argv.
+		return o.k.host.setPassword(ctx, r, vi, o.k.bins, pw)
 	}
 	return fmt.Errorf("%s ainda não está disponível em contêiner", o.kind)
 }

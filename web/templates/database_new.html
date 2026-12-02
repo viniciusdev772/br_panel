@@ -25,7 +25,7 @@
   {{if eq $.DBRuntimeSel "docker"}}
   <h2 class="section-title">3. Nome e criação</h2>
   {{if not $.DockerKind}}
-  <div class="banner warn"><md-icon>info</md-icon><div>{{.Label}} ainda não está disponível em contêiner. Por enquanto: PostgreSQL e Redis.</div></div>
+  <div class="banner warn"><md-icon>info</md-icon><div>{{.Label}} não está disponível em contêiner.</div></div>
   {{else if not $.DockerReady}}
   <div class="banner warn"><md-icon>info</md-icon><div>O Docker não está instalado ou não está rodando neste servidor. Instale ou ligue pela tela <a href="/docker">Docker</a>.</div></div>
   {{else}}
@@ -35,7 +35,7 @@
     <input type="hidden" name="runtime" value="docker">
     {{template "field" dict "name" "name" "label" "Nome do banco" "value" $.DefaultName "required" true "hint" "a-z, 0-9 e -. Usado nas referências: ${{nome.DATABASE_URL}}"}}
     {{template "field" dict "name" "version" "label" "Versão da imagem" "value" $.DockerVersion "hint" (printf "Tag da imagem oficial. Em branco usa a padrão: %s" $.DockerDefault)}}
-    <p class="muted">A imagem é baixada na primeira vez. O banco ganha uma rede própria (<code>brpanel-db-NOME</code>) e também fica em <code>127.0.0.1:porta</code> para apps nativos, backups e a linha de comando. Reinicia sozinho se o servidor reiniciar.</p>
+    <p class="muted">A imagem é baixada na primeira vez. O banco ganha uma rede própria (<code>brpanel-db-NOME</code>) e também fica em <code>127.0.0.1:porta</code> para apps nativos, backups e a linha de comando. Reinicia sozinho se o servidor reiniciar.{{if eq .Kind "mysql"}} No contêiner o MySQL é o MariaDB oficial (compatível com os clientes MySQL).{{end}}</p>
     <div class="actions">
       {{template "btn" dict "kind" "text" "href" "/" "label" "Cancelar"}}
       {{template "btn" dict "kind" "filled" "type" "submit" "icon" "add" "label" "Criar banco"}}

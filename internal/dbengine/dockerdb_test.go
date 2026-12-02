@@ -19,6 +19,10 @@ type execRec struct {
 	Container string
 	Cmd       []string
 	Stdin     string
+	// Cfg is the content of the --config file an exec was given (read while the exec ran: the
+	// panel removes it right after); CfgMode its permission bits.
+	Cfg     string
+	CfgMode os.FileMode
 }
 
 type dockerFix struct {
@@ -43,15 +47,45 @@ func newDockerFix(t *testing.T) dockerFix {
 	m.Docker = func() *docker.Client { return dk.Client() }
 	dk.AddImage("postgres:17", dockertest.ImageSpec{User: "999:999", ExposedPorts: []string{"5432/tcp"}, Healthcheck: []string{"CMD-SHELL", "true"}, Cmd: []string{"postgres"}})
 	dk.AddImage("redis:7-alpine", dockertest.ImageSpec{User: "999:999", ExposedPorts: []string{"6379/tcp"}, Healthcheck: []string{"CMD-SHELL", "true"}, Cmd: []string{"redis-server"}})
+	dk.AddImage("mariadb:11.8", dockertest.ImageSpec{User: "999:999", ExposedPorts: []string{"3306/tcp"}, Healthcheck: []string{"CMD", "true"}, Cmd: []string{"mariadbd"}})
+	dk.AddImage("mongo:8", dockertest.ImageSpec{User: "999:999", ExposedPorts: []string{"27017/tcp"}, Healthcheck: []string{"CMD-SHELL", "true"}, Cmd: []string{"mongod"}})
 	dk.AddImage(dockertest.Alpine, dockertest.ImageSpec{})
 	var mu sync.Mutex
 	var execs []execRec
 	dk.ExecHook = func(c string, cmd []string, stdin string) (string, string, int, bool) {
+		rec := execRec{Container: c, Cmd: cmd, Stdin: stdin}
+		for _, a := range cmd {
+			if p, ok := strings.CutPrefix(a, "--config="); ok {
+				if raw, err := os.ReadFile(p); err == nil {
+					rec.Cfg = string(raw)
+				}
+				if st, err := os.Stat(p); err == nil {
+					rec.CfgMode = st.Mode().Perm()
+				}
+			}
+		}
 		mu.Lock()
-		execs = append(execs, execRec{c, cmd, stdin})
+		execs = append(execs, rec)
 		mu.Unlock()
-		if len(cmd) > 0 && cmd[0] == "psql" && strings.Contains(strings.Join(cmd, " "), "FROM pg_database") {
-			return "1\n", "", 0, true
+		if len(cmd) == 0 {
+			return "", "", 0, true
+		}
+		joined := strings.Join(cmd, " ")
+		switch cmd[0] {
+		case "psql":
+			if strings.Contains(joined, "FROM pg_database") {
+				return "1\n", "", 0, true
+			}
+		case "mariadb-dump":
+			return "-- dump\nCREATE TABLE t (id INT);\n", "", 0, true
+		case "mariadb":
+			if strings.Contains(joined, "SHOW TABLES") {
+				return "Tables_in_app\nusers\norders\n", "", 0, true
+			}
+		case "mongodump":
+			return "ARCHIVE-BYTES", "", 0, true
+		case "mongosh":
+			return "[\"clientes\"]\n", "", 0, true
 		}
 		return "", "", 0, true
 	}
@@ -111,7 +145,12 @@ func TestDockerImage(t *testing.T) {
 		{Postgres, "17 --privileged", "", true},
 		{Postgres, "evil/image:1", "", true},
 		{Postgres, "a@sha256:x", "", true},
-		{MongoDB, "", "", true}, // next package
+		{MongoDB, "", "mongo:8", false},
+		{MongoDB, "7.0", "mongo:7.0", false},
+		{MySQL, "", "mariadb:11.8", false},
+		{MySQL, "10.11", "mariadb:10.11", false},
+		{MySQL, "11; rm", "", true},
+		{Kind("oracle"), "", "", true},
 	} {
 		got, err := DockerImage(c.k, c.version)
 		if (err != nil) != c.bad || got != c.want {
@@ -498,8 +537,8 @@ func TestCreateWithRejectsBadInput(t *testing.T) {
 			t.Errorf("%+v deveria falhar", o)
 		}
 	}
-	if _, err := f.m.CreateWith("pgx", MongoDB, CreateOpts{Runtime: "docker"}); err == nil {
-		t.Error("mongodb ainda não roda em contêiner")
+	if _, err := f.m.CreateWith("pgx", Kind("oracle"), CreateOpts{Runtime: "docker"}); err == nil {
+		t.Error("motor desconhecido não roda em contêiner")
 	}
 	if _, err := f.m.CreateWith("Bad Name", Postgres, CreateOpts{Runtime: "docker"}); err == nil {
 		t.Error("nome inválido")

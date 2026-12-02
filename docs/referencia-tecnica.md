@@ -182,8 +182,8 @@ Em **Criar → Banco de dados** o painel provisiona uma instância **dedicada** 
 
 ### Bancos em contêiner Docker
 
-`dbs create --runtime docker [--version TAG]` (PostgreSQL e Redis; MySQL/MariaDB e MongoDB chegam no pacote seguinte)
-grava `databases.runtime = docker` e `databases.image` (`postgres:<v>`, `redis:<v>-alpine`; versão validada como tag).
+`dbs create --runtime docker [--version TAG]` (PostgreSQL, MySQL/MariaDB, MongoDB e Redis)
+grava `databases.runtime = docker` e `databases.image` (`postgres:<v>`, `mariadb:<v>`, `mongo:<v>`, `redis:<v>-alpine`; versão validada como tag).
 Não há unit systemd: o Docker é o supervisor (`restart: unless-stopped`) e o painel reconcilia pelo nome
 `brpaneldb-<nome>` e pelos rótulos `brpanel.managed=1`, `brpanel.kind=db`, `brpanel.db=<nome>`.
 
@@ -203,6 +203,21 @@ Não há unit systemd: o Docker é o supervisor (`restart: unless-stopped`) e o 
   `containerRunner`) com a mesma lógica dos motores do servidor, na porta do motor dentro da rede. Segredos vão no
   ambiente do exec (`PGPASSWORD`, `REDISCLI_AUTH`) ou no stdin (troca de senha, valor de chave); nunca na linha de comando.
   A restauração do Redis é offline (para o contêiner, troca `dump.rdb`, religa).
+- **MySQL (imagem `mariadb:<v>`, padrão 11.8) e MongoDB (`mongo:<v>`, padrão 8)** (`dbengine/docker.go`,
+  `dockerdump.go`): o entrypoint da imagem cria a conta e o banco a partir do ambiente (`MARIADB_ROOT_PASSWORD`/
+  `MARIADB_DATABASE`, `MONGO_INITDB_ROOT_USERNAME/PASSWORD`), então não há `postStart`; o healthcheck é
+  `healthcheck.sh --connect --innodb_initialized` (MariaDB) e um `mongosh ping` no endereço do próprio contêiner (o servidor
+  temporário da inicialização só escuta no loopback, então não conta como saudável). O MongoDB monta `conf/` em
+  `/data/configdb` (sem volume anônimo para sobrar). Dados em `/var/lib/mysql` e `/data/db`, com o uid da conta `mysql`/
+  `mongodb` da imagem.
+- **Backup e restauração em contêiner (os quatro motores):** PostgreSQL (`pg_dump -Fc`/`pg_restore`) e Redis (`--rdb`/
+  troca do `dump.rdb`) como acima. MariaDB: `mariadb-dump --single-transaction --routines --triggers` e `mariadb` rodam por
+  `exec` e o painel comprime (`.sql.gz`) e lê o arquivo do lado do host por **stdout/stdin do exec**, sem depender de
+  caminho compartilhado nem do usuário do exec; a senha vai em `MYSQL_PWD`. MongoDB: `mongodump --archive --gzip`
+  (`.archive.gz`) e `mongorestore --archive --gzip --drop` pelo mesmo caminho; a URI com a senha fica num arquivo 0600 de
+  `run/` passado em `--config` (apagado em seguida). A restauração do Mongo **não** traz de volta `admin.system.users`,
+  `roles` e `version` (`--nsExclude`): um dump antigo restauraria a senha antiga e trancaria o painel para fora. Trocar a
+  senha: `ALTER USER` em `root@'%'` e `root@localhost` pelo stdin (MariaDB) ou `changeUserPassword` num script 0600 (Mongo).
 - **Ciclo de vida:** `Control` (um contêiner que sumiu é recriado do registro), `SetPublic` (recria com o novo `HostIP`: a
   publicação não muda em contêiner existente), `RegeneratePassword`, `Delete` (recusa e lista os apps ligados à rede
   `brpanel-db-<nome>`; `DeleteForce` os desconecta antes). `Manager.State/Status/Logs` leem o contêiner (daemon parado =

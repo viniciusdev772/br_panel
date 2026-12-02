@@ -96,7 +96,7 @@ O painel cria bancos PostgreSQL, MySQL (ou MariaDB), MongoDB e Redis. Cada banco
 - Você pode olhar as tabelas e os dados direto na tela.
 - Os projetos usam o banco por uma variável. Se você trocar a senha, basta publicar o projeto de novo.
 - As cópias de segurança são manuais ou agendadas, com opção de baixar e de restaurar.
-- **No servidor ou em contêiner Docker.** Ao criar o banco você escolhe como ele roda. Em contêiner (PostgreSQL e Redis por enquanto) não é preciso instalar nada no servidor, só ter o Docker rodando; você pode escolher a versão da imagem. O banco reinicia sozinho com o servidor e tem rede própria: só os projetos que citam o banco enxergam o contêiner dele. O resto (senha, cópias, tabelas, acesso externo) funciona igual. Atenção: com acesso externo ligado, o firewall do servidor (UFW) não bloqueia a porta de um banco em contêiner.
+- **No servidor ou em contêiner Docker.** Ao criar o banco você escolhe como ele roda. Em contêiner (os quatro motores; o MySQL roda como MariaDB oficial) não é preciso instalar nada no servidor, só ter o Docker rodando; você pode escolher a versão da imagem. O banco reinicia sozinho com o servidor e tem rede própria: só os projetos que citam o banco enxergam o contêiner dele. O resto (senha, cópias, tabelas, acesso externo) funciona igual. Atenção: com acesso externo ligado, o firewall do servidor (UFW) não bloqueia a porta de um banco em contêiner.
 
 ![Criação de banco de dados](img/07-novo-banco-postgres.png)
 

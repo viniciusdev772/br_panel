@@ -48,14 +48,62 @@ type dockerKind struct {
 	env  func(inst Instance) []string
 	cmd  func(inst Instance) []string
 	// conf mounts <db>/conf read-only at /conf.
-	conf      bool
-	health    func(inst Instance) *docker.Healthcheck
-	configure func(inst Instance, o owner) error
+	conf bool
+	// confRW mounts <db>/conf read-write at this path (MongoDB keeps /data/configdb there, which
+	// would otherwise become an anonymous volume that outlives the database).
+	confRW string
+	// ownsAccount: the image's entrypoint creates the account and the database from its
+	// environment, so there is nothing for postStart to do (MongoDB's localhost exception is
+	// closed once the root user exists).
+	ownsAccount bool
+	health      func(inst Instance) *docker.Healthcheck
+	configure   func(inst Instance, o owner) error
 }
 
-// dockerKinds lists the engines that can run in a container. MySQL/MariaDB and MongoDB are the
-// next package.
+// dockerKinds lists the engines that can run in a container. MySQL runs as the official MariaDB
+// image (wire-compatible, and the same flavour the panel installs on Debian/Ubuntu).
 var dockerKinds = map[Kind]dockerKind{
+	MySQL: {
+		defaultVersion: "11.8",
+		image:          func(v string) string { return "mariadb:" + v },
+		cport:          3306,
+		runAs:          "mysql",
+		dataPath:       "/var/lib/mysql",
+		host:           mysqlEngine{},
+		// The image has mariadb and mariadb-dump on PATH (the mysql* names are gone from 11.x).
+		bins:        mysqlBins{client: "mariadb", dump: "mariadb-dump", maria: true},
+		ownsAccount: true,
+		env: func(i Instance) []string {
+			return []string{"MARIADB_ROOT_PASSWORD=" + i.Password, "MARIADB_ROOT_HOST=%", "MARIADB_DATABASE=" + i.DBName}
+		},
+		cmd: func(Instance) []string { return []string{"mariadbd", "--character-set-server=utf8mb4"} },
+		health: func(Instance) *docker.Healthcheck {
+			return &docker.Healthcheck{Test: []string{"CMD", "healthcheck.sh", "--connect", "--innodb_initialized"},
+				Interval: 5 * time.Second, Timeout: 5 * time.Second, StartPeriod: 30 * time.Second, Retries: 12}
+		},
+	},
+	MongoDB: {
+		defaultVersion: "8",
+		image:          func(v string) string { return "mongo:" + v },
+		cport:          27017,
+		runAs:          "mongodb",
+		dataPath:       "/data/db",
+		host:           mongoEngine{},
+		bins:           mongoBins{server: "mongod", shell: "mongosh", dump: "mongodump", restore: "mongorestore"},
+		confRW:         "/data/configdb",
+		ownsAccount:    true,
+		env: func(i Instance) []string {
+			return []string{"MONGO_INITDB_ROOT_USERNAME=" + i.Username, "MONGO_INITDB_ROOT_PASSWORD=" + i.Password}
+		},
+		cmd: func(Instance) []string { return []string{"mongod", "--wiredTigerCacheSizeGB", "0.5"} },
+		health: func(Instance) *docker.Healthcheck {
+			// While the entrypoint initialises the data, a temporary mongod listens on the loopback
+			// only; the container's own address answers only once the final server is up.
+			return &docker.Healthcheck{Test: []string{"CMD-SHELL",
+				`mongosh --quiet --host "$(getent hosts "$HOSTNAME" | cut -d' ' -f1)" --eval 'db.adminCommand("ping").ok' | grep -q 1`},
+				Interval: 5 * time.Second, Timeout: 15 * time.Second, StartPeriod: 20 * time.Second, Retries: 12}
+		},
+	},
 	Postgres: {
 		defaultVersion: "17",
 		image:          func(v string) string { return "postgres:" + v },
@@ -246,6 +294,9 @@ func (m *Manager) containerSpec(inst Instance, k dockerKind) docker.ContainerSpe
 	}
 	if k.conf {
 		mounts = append(mounts, docker.Mount{Type: "bind", Source: filepath.Join(inst.Dir, "conf"), Target: "/conf", ReadOnly: true})
+	}
+	if k.confRW != "" {
+		mounts = append(mounts, docker.Mount{Type: "bind", Source: filepath.Join(inst.Dir, "conf"), Target: k.confRW})
 	}
 	spec := docker.ContainerSpec{
 		Name: DockerContainerName(inst.Name), Image: inst.Image, Labels: labels,

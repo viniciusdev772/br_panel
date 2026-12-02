@@ -160,7 +160,7 @@ var Catalog = []Cmd{
 	{Group: "Bancos de dados", Name: "dbs show", Args: "NOME", Min: 1, Summary: "Mostra o banco e as referências ${{...}} que as apps usam para conectar.", Examples: []string{"brpanel dbs show pg"}},
 	{Group: "Bancos de dados", Name: "dbs create", Summary: "Cria um banco, como serviço systemd (o servidor do banco precisa estar instalado) ou como contêiner Docker (--runtime docker; só precisa do Docker rodando).",
 		Flags: []Flag{{"kind", "postgres|mysql|mariadb|mongodb|redis", "tipo do banco (obrigatório)"}, {"name", "NOME", "nome (obrigatório)"},
-			{"runtime", "systemd|docker", "como o banco roda (padrão: systemd); docker usa a imagem oficial, hoje para postgres e redis"},
+			{"runtime", "systemd|docker", "como o banco roda (padrão: systemd); docker usa a imagem oficial (postgres, mariadb para mysql, mongo e redis)"},
 			{"version", "TAG", "com --runtime docker: tag da imagem oficial (ex.: 17, 7.4); padrão: a do painel"}},
 		Examples: []string{"brpanel dbs create --kind postgres --name pg", "brpanel dbs create --kind redis --name cache --runtime docker --version 7.4"}},
 	{Group: "Bancos de dados", Name: "dbs start", Args: "NOME", Min: 1, Summary: "Liga o banco.", Examples: []string{"brpanel dbs start pg"}},

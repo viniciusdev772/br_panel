@@ -62,7 +62,7 @@ Salvar as variáveis já tira o aviso, sem novo deploy (mas o app só usa o valo
 
 Cada banco é um serviço próprio (systemd) ou um contêiner Docker (`--runtime docker`), com porta, usuário e
 senha gerados pelo painel, ouvindo só em `127.0.0.1`. Tipos: `postgres`, `mysql`, `mariadb`, `mongodb`,
-`redis`. Em contêiner (hoje `postgres` e `redis`) o servidor não precisa ter o programa instalado, só o
+`redis`. Em contêiner (os quatro tipos; `mysql` roda a imagem do MariaDB) o servidor não precisa ter o programa instalado, só o
 Docker rodando; `--version TAG` escolhe a imagem. As referências `${{pg.DATABASE_URL}}` servem para os
 dois jeitos: o painel troca o endereço conforme o app roda no servidor ou em contêiner.
 
