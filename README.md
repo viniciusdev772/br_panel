@@ -22,6 +22,7 @@ Ele foi pensado para quem tem um servidor (uma VPS) e quer cuidar dele sem virar
 - Publicar uma imagem Docker pronta ("Docker ou systemd, você escolhe"): a versão nova sobe ao lado da antiga e o site só troca quando ela está saudável, sem tirar nada do ar.
 - Construir um app Docker a partir de um Dockerfile do repositório (ou colado no painel), com segredos de build que não ficam na imagem, e ver CPU e memória dos contêineres nos gráficos.
 - Publicar um repositório sem Dockerfile em Docker: o painel reconhece o tipo do projeto (Node.js, Go, Python, Rust, Ruby, PHP ou site estático), gera o Dockerfile e constrói a imagem.
+- Rodar uma pilha Docker Compose como um app: o painel confere o arquivo contra uma lista do que é permitido, roda a cópia conferida e publica só o serviço de entrada atrás do domínio, com volumes em Armazenamento, versões e rollback.
 - Controlar tudo também pelo celular, pelo computador ou por uma ferramenta de inteligência artificial.
 
 Cada item está explicado, com imagens, em [Funcionalidades](docs/funcionalidades.md).

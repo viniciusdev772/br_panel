@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -302,13 +303,15 @@ func appForm(x *call, b AppInfo) (url.Values, error) {
 	v.Set("scale_out_cd", strconv.Itoa(b.AutoScale.OutCD))
 	v.Set("scale_in_cd", strconv.Itoa(b.AutoScale.InCD))
 	v.Set("env", b.Env)
-	dockerForm(x, v)
+	if err := dockerForm(x, v); err != nil {
+		return v, err
+	}
 	return v, err
 }
 
 // dockerForm posts the docker flags the caller gave. Nothing is sent for the ones left out: on an
 // edit the panel keeps the stored value of every field that is not in the form.
-func dockerForm(x *call, v url.Values) {
+func dockerForm(x *call, v url.Values) error {
 	for _, f := range [][2]string{{"runtime", "runtime"}, {"image", "image"}, {"registry", "registry"}, {"container-port", "container_port"},
 		{"cmd", "docker_cmd"}, {"health-path", "health_path"}, {"health-host", "health_host"}, {"strategy", "strategy"}, {"hardening", "hardening"}} {
 		if x.set(f[0]) {
@@ -334,9 +337,26 @@ func dockerForm(x *call, v url.Values) {
 	if x.set("build-secret") {
 		v.Set("build_secrets", strings.Join(x.list("build-secret"), ","))
 	}
+	for _, f := range [][2]string{{"compose-file", "compose_file"}, {"compose-service", "compose_service"}, {"compose-port", "compose_port"}} {
+		if x.set(f[0]) {
+			v.Set(f[1], x.s(f[0]))
+		}
+	}
+	if x.set("compose-inline-file") {
+		raw, err := os.ReadFile(x.s("compose-inline-file"))
+		if err != nil {
+			return usageErr(x.cmd, fmt.Sprintf("não consegui ler --compose-inline-file: %v", err))
+		}
+		if len(raw) > 256<<10 {
+			return usageErr(x.cmd, "o arquivo compose passa de 256 KB")
+		}
+		v.Set("compose_inline", string(raw))
+	}
 	switch { // the source follows the flag that names it
 	case x.set("source"):
 		v.Set("docker_source", x.s("source"))
+	case x.set("compose-file"), x.set("compose-inline-file"):
+		v.Set("docker_source", "compose")
 	case x.set("dockerfile"):
 		v.Set("docker_source", "dockerfile")
 	case x.set("image"):
@@ -345,23 +365,31 @@ func dockerForm(x *call, v url.Values) {
 	for _, c := range x.list("cap-add") {
 		v.Add("cap_add", c)
 	}
+	return nil
 }
 
 func cmdAppsCreate(x *call) error {
 	docker := x.s("runtime") == "docker"
+	compose := x.s("source") == "compose" || x.set("compose-file") || x.set("compose-inline-file")
 	switch {
 	case x.s("runtime") != "" && x.s("runtime") != "docker" && x.s("runtime") != "systemd":
 		return usageErr(x.cmd, fmt.Sprintf("--runtime aceita systemd ou docker, recebi %q", x.s("runtime")))
-	case x.set("source") && x.s("source") != "auto":
-		return usageErr(x.cmd, fmt.Sprintf("--source aceita auto, recebi %q (para uma imagem pronta use --image, para um Dockerfile do repositório use --dockerfile)", x.s("source")))
-	case docker && !x.set("image") && !x.set("dockerfile") && !x.set("source"):
-		return usageErr(x.cmd, "com --runtime docker faltou --image (uma imagem pronta, ex.: nginx:1.27), --dockerfile (construir do repositório, ex.: Dockerfile) ou --source auto (gerar o Dockerfile pelo tipo do projeto)")
-	case docker && (x.set("image") || x.set("dockerfile")) && x.set("source"):
-		return usageErr(x.cmd, "--source auto não combina com --image nem --dockerfile: escolha um só")
+	case x.set("source") && x.s("source") != "auto" && x.s("source") != "compose":
+		return usageErr(x.cmd, fmt.Sprintf("--source aceita auto ou compose, recebi %q (para uma imagem pronta use --image, para um Dockerfile do repositório use --dockerfile)", x.s("source")))
+	case docker && !x.set("image") && !x.set("dockerfile") && !x.set("source") && !compose:
+		return usageErr(x.cmd, "com --runtime docker faltou --image (uma imagem pronta, ex.: nginx:1.27), --dockerfile (construir do repositório, ex.: Dockerfile), --source auto (gerar o Dockerfile pelo tipo do projeto) ou --source compose (rodar um arquivo Docker Compose)")
+	case docker && (x.set("image") || x.set("dockerfile")) && (x.set("source") || compose):
+		return usageErr(x.cmd, "--source auto, --source compose e --compose-file não combinam com --image nem --dockerfile: escolha um só")
 	case docker && x.set("image") && x.set("dockerfile"):
 		return usageErr(x.cmd, "use --image (imagem pronta) ou --dockerfile (construir do repositório), não os dois")
-	case !docker && (x.set("image") || x.set("dockerfile") || x.set("source")):
-		return usageErr(x.cmd, "--image, --dockerfile e --source só valem com --runtime docker")
+	case compose && x.set("compose-file") && x.set("compose-inline-file"):
+		return usageErr(x.cmd, "use --compose-file (arquivo do repositório) ou --compose-inline-file (arquivo do seu computador), não os dois")
+	case compose && !x.set("repo") && !x.set("compose-inline-file"):
+		return usageErr(x.cmd, "um app compose precisa de --repo (o repositório com o arquivo compose) ou de --compose-inline-file (um arquivo do seu computador)")
+	case compose && !x.set("repo") && !x.set("name"):
+		return usageErr(x.cmd, "sem --repo o painel não tem de onde tirar o nome: informe --name")
+	case !docker && (x.set("image") || x.set("dockerfile") || x.set("source") || compose):
+		return usageErr(x.cmd, "--image, --dockerfile, --source e --compose-* só valem com --runtime docker")
 	case !docker && !x.set("repo"):
 		return usageErr(x.cmd, "faltou --repo (o repositório Git da aplicação)")
 	}

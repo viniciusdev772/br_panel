@@ -28,7 +28,7 @@ func (s *Server) handleNewForm(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("runtime") == "docker" {
 		a.Runtime = store.RuntimeDocker
 		a.Docker = store.DockerSpec{Source: "image"}
-		if src := r.URL.Query().Get("source"); src == "dockerfile" || src == "auto" {
+		if src := r.URL.Query().Get("source"); src == "dockerfile" || src == "auto" || src == "compose" {
 			a.Docker.Source = src
 		}
 	}

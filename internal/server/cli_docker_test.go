@@ -2,6 +2,8 @@ package server
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -99,5 +101,57 @@ func TestCLIAutoSourceFlagValidation(t *testing.T) {
 		if errs := run(c.args...); !strings.Contains(errs, c.want) {
 			t.Errorf("%v: %s", c.args, errs)
 		}
+	}
+}
+
+func TestCLIComposeFlags(t *testing.T) {
+	s, h := newTestServer(t)
+	setup(t, s, h, nil)
+	fake := dockertest.New(t)
+	s.dep.Docker = func() *docker.Client { return fake.Client() }
+	run := func(want int, args ...string) (string, string) {
+		t.Helper()
+		code, out, errs := runCLI(t, s, "", args...)
+		if code != want {
+			t.Fatalf("%v: código %d (queria %d)\n%s%s", args, code, want, out, errs)
+		}
+		return out, errs
+	}
+	file := filepath.Join(t.TempDir(), "compose.yaml")
+	if err := os.WriteFile(file, []byte("services:\n  web:\n    image: nginx:1.27\n    ports: ['80']\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, errs := run(2, "apps", "create", "--runtime", "docker", "--source", "compose", "--name", "x"); !strings.Contains(errs, "--compose-inline-file") {
+		t.Errorf("compose sem repo nem arquivo: %s", errs)
+	}
+	if _, errs := run(2, "apps", "create", "--runtime", "docker", "--compose-inline-file", file); !strings.Contains(errs, "--name") {
+		t.Errorf("compose sem nome: %s", errs)
+	}
+	if _, errs := run(2, "apps", "create", "--runtime", "docker", "--compose-inline-file", file, "--image", "nginx", "--name", "x"); !strings.Contains(errs, "escolha um só") {
+		t.Errorf("compose com imagem: %s", errs)
+	}
+	if _, errs := run(2, "apps", "create", "--runtime", "docker", "--compose-inline-file", filepath.Join(t.TempDir(), "nao-existe.yaml"), "--name", "x"); !strings.Contains(errs, "--compose-inline-file") {
+		t.Errorf("arquivo inexistente: %s", errs)
+	}
+	if _, errs := run(2, "apps", "create", "--compose-inline-file", file, "--name", "x"); !strings.Contains(errs, "--runtime docker") {
+		t.Errorf("compose sem docker: %s", errs)
+	}
+	run(0, "apps", "create", "--runtime", "docker", "--compose-inline-file", file, "--name", "pilha", "--domain", "pilha.example.com", "--compose-service", "web", "--compose-port", "80")
+	waitIdle(t, s, "pilha")
+	a, ok := s.store.Get("pilha")
+	if !ok || a.Docker.Source != "compose" || !strings.Contains(a.Docker.ComposeInline, "nginx:1.27") || a.Docker.ComposeService != "web" || a.Docker.ComposePort != 80 || a.Replicas != 1 || a.Docker.Strategy != "recreate" {
+		t.Fatalf("app = %+v", a)
+	}
+	out, _ := run(0, "apps", "show", "pilha", "--json")
+	var info cli.AppInfo
+	if err := json.Unmarshal([]byte(out), &info); err != nil || info.Source != "compose" || !info.ComposeInline || info.ComposeService != "web" || info.ComposePort != 80 {
+		t.Errorf("apps show: %v %+v", err, info)
+	}
+	if strings.Contains(out, "nginx:1.27") {
+		t.Error("o texto do arquivo compose não deve aparecer no JSON")
+	}
+	run(0, "apps", "set", "pilha", "--compose-port", "8080")
+	if a, _ = s.store.Get("pilha"); a.Docker.ComposePort != 8080 || a.Docker.ComposeInline == "" {
+		t.Errorf("edição parcial: %+v", a.Docker)
 	}
 }

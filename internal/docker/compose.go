@@ -69,6 +69,7 @@ var composeFlags = map[string]bool{
 	"--format": true, "--no-env-resolution": true, "--quiet": true, "-q": true, "--all": true,
 	"-a": true, "--no-cache": true, "--status": true, "--services": true, "--ignore-pull-failures": true,
 	"--quiet-pull": true, "--include-deps": true, "--force": true, "-s": true, "--signal": true,
+	"--ignore-buildable": true, "--no-color": true,
 }
 
 // composeWordRe fits service names and the values of the flags above ("100", "json", "5m").
@@ -215,4 +216,73 @@ func versionParts(v string) []int {
 		out = append(out, n)
 	}
 	return out
+}
+
+// ComposeUp starts (or updates) the project from the spec's files and waits until every service
+// is running (and healthy when it has a healthcheck) for at most waitSeconds. Services whose
+// definition did not change are left alone, so a redeploy only recreates what changed.
+func (c *Client) ComposeUp(ctx context.Context, log io.Writer, spec ComposeSpec, waitSeconds int) error {
+	spec.Args = []string{"up", "-d", "--remove-orphans", "--no-build", "--pull", "never", "--wait", "--wait-timeout", strconv.Itoa(max(waitSeconds, 1))}
+	return c.ComposeRun(ctx, log, spec)
+}
+
+// ComposeDown removes the project's containers and networks; volumes (anonymous ones, the named
+// ones are folders of the panel) go too when volumes is true.
+func (c *Client) ComposeDown(ctx context.Context, log io.Writer, spec ComposeSpec, volumes bool) error {
+	spec.Args = []string{"down", "--remove-orphans", "--timeout", "20"}
+	if volumes {
+		spec.Args = append(spec.Args, "--volumes")
+	}
+	return c.ComposeRun(ctx, log, spec)
+}
+
+// ComposePSEntry is one row of `docker compose ps`.
+type ComposePSEntry struct {
+	Name     string `json:"Name"`
+	Service  string `json:"Service"`
+	State    string `json:"State"`
+	Health   string `json:"Health"`
+	ExitCode int    `json:"ExitCode"`
+}
+
+// ComposePS lists the project's containers, stopped ones included.
+func (c *Client) ComposePS(ctx context.Context, log io.Writer, spec ComposeSpec) ([]ComposePSEntry, error) {
+	spec.Args = []string{"ps", "--all", "--format", "json"}
+	if err := spec.validate(); err != nil {
+		return nil, err
+	}
+	cfgDir, cleanup, err := c.tempConfig(nil)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	var out bytes.Buffer
+	if err := execx.RunOpts(ctx, log, execx.Opts{Dir: spec.Dir, Env: c.cliEnv(cfgDir), Capture: &out}, c.binary(), spec.argv(false)...); err != nil {
+		return nil, err
+	}
+	raw := bytes.TrimSpace(out.Bytes())
+	var list []ComposePSEntry
+	if len(raw) > 0 && raw[0] == '[' {
+		if err := json.Unmarshal(raw, &list); err != nil {
+			return nil, fmt.Errorf("saída inválida de `docker compose ps`: %w", err)
+		}
+		return list, nil
+	}
+	for _, line := range bytes.Split(raw, []byte("\n")) { // older releases print one object per line
+		if len(bytes.TrimSpace(line)) == 0 {
+			continue
+		}
+		var e ComposePSEntry
+		if err := json.Unmarshal(line, &e); err != nil {
+			return nil, fmt.Errorf("saída inválida de `docker compose ps`: %w", err)
+		}
+		list = append(list, e)
+	}
+	return list, nil
+}
+
+// ComposeLogs writes the last lines of every service to log (used to explain a failed start).
+func (c *Client) ComposeLogs(ctx context.Context, log io.Writer, spec ComposeSpec, tail int) error {
+	spec.Args = []string{"logs", "--no-color", "--tail", strconv.Itoa(max(tail, 1))}
+	return c.ComposeRun(ctx, log, spec)
 }

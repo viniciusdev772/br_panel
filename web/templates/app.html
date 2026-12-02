@@ -54,6 +54,9 @@
         {{if eq .App.Docker.Source "dockerfile"}}
         <dt>Origem</dt><dd>{{if .App.Docker.DockerfileInline}}Dockerfile colado no painel{{else}}Dockerfile <code>{{or .App.Docker.Dockerfile "Dockerfile"}}</code> de {{.App.Repo}} <span class="muted">({{.App.Branch}})</span>{{end}}</dd>
         {{if .App.Docker.BuildSecrets}}<dt>Segredos de build</dt><dd>{{join .App.Docker.BuildSecrets ", "}}</dd>{{end}}
+        {{else if eq .App.Docker.Source "compose"}}
+        <dt>Origem</dt><dd>Docker Compose: {{if .App.Docker.ComposeInline}}arquivo colado no painel{{else}}<code>{{or .App.Docker.ComposeFile "compose.yaml"}}</code> de {{.App.Repo}} <span class="muted">({{.App.Branch}})</span>{{end}}</dd>
+        {{if .App.Docker.ComposeService}}<dt>Serviço de entrada</dt><dd><code>{{.App.Docker.ComposeService}}</code>{{if .App.Docker.ComposePort}} <span class="muted">· porta {{.App.Docker.ComposePort}}</span>{{end}}</dd>{{end}}
         {{else if eq .App.Docker.Source "auto"}}
         <dt>Origem</dt><dd>Dockerfile gerado pelo painel{{if .App.Kind}} <span class="muted">({{.App.Kind}})</span>{{end}} a partir de {{.App.Repo}} <span class="muted">({{.App.Branch}})</span></dd>
         {{else}}
@@ -70,7 +73,7 @@
         <dt>Build</dt><dd><code>{{or .App.BuildCmd "—"}}</code></dd>
         <dt>Início</dt><dd><code>{{or .App.StartCmd "—"}}</code></dd>
         {{if .App.Port}}<dt>Porta</dt><dd>{{.App.Port}}{{if gt .App.Replicas 1}} a {{.App.LastPort}}{{end}}</dd>{{end}}
-        {{else if .App.Port}}<dt>Portas reservadas</dt><dd>{{.App.Port}} a {{.App.PortEnd}} <span class="muted">(duas faixas, para subir a versão nova ao lado da antiga)</span></dd>{{end}}
+        {{else if and .App.Port (eq .App.Docker.Source "compose")}}<dt>Porta no servidor</dt><dd>127.0.0.1:{{.App.Port}} <span class="muted">(só o serviço de entrada; o Nginx publica pelo domínio)</span></dd>{{else if .App.Port}}<dt>Portas reservadas</dt><dd>{{.App.Port}} a {{.App.PortEnd}} <span class="muted">(duas faixas, para subir a versão nova ao lado da antiga)</span></dd>{{end}}
         {{if or (gt .App.Replicas 1) .App.AutoScale.Enabled}}<dt>Instâncias</dt><dd>{{.App.Replicas}} <span class="muted">({{if .App.AutoScale.Enabled}}ajustado sozinho, {{end}}deploy uma por vez)</span></dd>{{end}}
         {{if .App.AutoScale.Enabled}}<dt>Escalonamento automático</dt><dd>{{.App.AutoScale.Min}} a {{.App.AutoScale.Max}} instâncias, meta de CPU {{.App.AutoScale.TargetCPU}}%{{if .App.AutoScale.TargetMem}} e de memória {{.App.AutoScale.TargetMem}}%{{end}}</dd>{{end}}
         {{if or .App.MemoryMB .App.CPUPercent}}<dt>Limites por instância</dt><dd>{{if .App.MemoryMB}}{{.App.MemoryMB}} MB de memória{{end}}{{if and .App.MemoryMB .App.CPUPercent}}, {{end}}{{if .App.CPUPercent}}{{.App.CPUPercent}}% de CPU{{end}}</dd>{{end}}
@@ -320,7 +323,8 @@
       <form id="console-form" method="post" action="/apps/{{.App.Name}}/exec" class="stack">
         <input type="hidden" name="csrf" value="{{.CSRF}}">
         {{template "field" dict "name" "cmd" "label" "Comando" "required" true "autocomplete" "off" "hint" "Interpretado por sh -c (pipes e && funcionam)"}}
-        {{if gt .App.Replicas 1}}{{template "field" dict "name" "instance" "label" "Instância (0 a ..)" "type" "number" "value" "0" "autocomplete" "off"}}{{end}}
+        {{if eq .App.Docker.Source "compose"}}{{template "field" dict "name" "service" "label" "Serviço" "autocomplete" "off" "hint" "Nome do serviço do arquivo compose. Em branco, o serviço de entrada."}}
+        {{else if gt .App.Replicas 1}}{{template "field" dict "name" "instance" "label" "Instância (0 a ..)" "type" "number" "value" "0" "autocomplete" "off"}}{{end}}
         {{template "check" dict "name" "argv" "label" "Sem shell (executa as palavras direto, para imagens sem sh)"}}
         <div class="actions form-end">{{template "btn" dict "kind" "filled" "type" "submit" "icon" "terminal" "label" "Executar" "id" "console-run"}}</div>
       </form>

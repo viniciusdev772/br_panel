@@ -87,6 +87,21 @@ tudo dos arquivos do projeto a cada deploy. Se o repositório já tem um Dockerf
 `--dockerfile`. Exemplo:
 `brpanel apps create --runtime docker --source auto --repo https://github.com/exemplo/site --name site --domain site.example.com --wait`.
 
+**Docker Compose** (no lugar de `--image` e `--dockerfile`, com `--runtime docker`): `--source compose`, ou
+direto `--compose-file CAMINHO` (arquivo do repositório, relativo à raiz do projeto; sem ele o painel
+procura compose.yaml, compose.yml, docker-compose.yaml e docker-compose.yml; exige `--repo`) ou
+`--compose-inline-file ARQUIVO` (lê um arquivo do SEU computador e o guarda no painel; dispensa `--repo`,
+mas exige `--name`). `--compose-service NOME` escolhe o serviço de entrada (o que recebe as visitas pelo
+domínio; padrão: o único que declara uma porta) e `--compose-port PORTA` a porta dele dentro do contêiner.
+O painel confere o arquivo contra uma lista do que é permitido e roda a cópia conferida: sem `privileged`,
+sem o socket do Docker, sem binds de pastas do servidor, sem portas publicadas (só o serviço de entrada,
+em 127.0.0.1, atrás do domínio), imagens que o arquivo declara são baixadas e as com `build:` são
+construídas. Cada serviço recebe limites de memória e processos, `init`, `no-new-privileges` e logs
+rotacionados. Volumes nomeados viram pastas em Armazenamento (com backup). Uma instância de cada
+serviço: não há `--replicas` nem autoscale. Se a versão nova não subir, a anterior volta sozinha.
+`apps exec NOME --service SERVICO -- COMANDO` roda um comando em um serviço. Exemplo:
+`brpanel apps create --runtime docker --compose-file deploy/compose.yaml --repo https://github.com/exemplo/pilha --name pilha --domain pilha.example.com --compose-service web --compose-port 3000 --wait`.
+
 ## Variáveis de ambiente
 
 | Comando | Para quê | Opções | Exemplo |

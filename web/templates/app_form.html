@@ -9,6 +9,7 @@
     {{template "btn" dict "kind" (or (and (and .App.IsDocker (eq .App.Docker.Source "image")) "tonal") "outlined") "href" "/apps/new?runtime=docker" "icon" "view_in_ar" "label" "Docker: imagem pronta"}}
     {{template "btn" dict "kind" (or (and (and .App.IsDocker (eq .App.Docker.Source "dockerfile")) "tonal") "outlined") "href" "/apps/new?runtime=docker&source=dockerfile" "icon" "code" "label" "Docker: Dockerfile"}}
     {{template "btn" dict "kind" (or (and (and .App.IsDocker (eq .App.Docker.Source "auto")) "tonal") "outlined") "href" "/apps/new?runtime=docker&source=auto" "icon" "auto_fix_high" "label" "Docker: automático"}}
+    {{template "btn" dict "kind" (or (and (and .App.IsDocker (eq .App.Docker.Source "compose")) "tonal") "outlined") "href" "/apps/new?runtime=docker&source=compose" "icon" "apps" "label" "Docker: compose"}}
   </div>
   <p class="hint">Docker roda uma imagem pronta num contêiner isolado e troca de versão sem parada. Nativo roda o código do Git como serviço do sistema. A escolha não muda depois de criar.</p>
   {{else if .App.IsDocker}}<p class="hint">Esta aplicação roda em Docker. O modo de execução não muda depois de criada.</p>{{end}}
@@ -56,6 +57,20 @@
         {{template "check" dict "name" "docker_pull" "label" "Buscar de novo as imagens base a cada build" "checked" .App.Docker.Pull}}
       </div>
     </details>
+  </section>
+  {{else if and .App.IsDocker (eq .App.Docker.Source "compose")}}
+  <section class="step" data-title="Compose">
+    <h2 class="step-title">Qual pilha Docker Compose você quer rodar?</h2>
+    <p class="step-lead">O painel lê o arquivo compose, confere cada serviço contra uma lista do que é permitido (sem privileged, sem portas abertas ao mundo, sem pastas do servidor), roda a cópia conferida e só considera a versão no ar quando todos os serviços estiverem de pé. Se a nova versão falhar, a anterior volta sozinha.</p>
+    {{template "field" dict "name" "repo" "label" "Endereço do repositório" "value" .App.Repo "hint" "Cole o link do GitHub. Pode ficar em branco se você colar o arquivo compose abaixo."}}
+    {{template "field" dict "name" "branch" "label" "Branch" "value" .App.Branch "hint" "Quase sempre é main."}}
+    {{template "field" dict "name" "compose_file" "label" "Arquivo compose no repositório" "value" .App.Docker.ComposeFile "hint" "Relativo à raiz do projeto. Em branco, o painel procura compose.yaml, compose.yml, docker-compose.yaml e docker-compose.yml."}}
+    {{template "area" dict "name" "compose_inline" "label" "Arquivo compose colado aqui (opcional)" "value" .App.Docker.ComposeInline "rows" 10 "hint" "Em vez de usar o do repositório. Vale o que você colar aqui."}}
+    {{template "field" dict "name" "compose_service" "label" "Serviço de entrada" "value" .App.Docker.ComposeService "hint" "O serviço que recebe as visitas pelo domínio. Em branco, o painel usa o único serviço que declara uma porta."}}
+    {{template "field" dict "name" "compose_port" "label" "Porta do serviço de entrada" "value" (or .App.Docker.ComposePort "") "type" "number" "hint" "A porta DENTRO do contêiner. Em branco, a única porta que o serviço declara."}}
+    {{template "field" dict "name" "port" "label" "Porta no servidor" "value" .App.PortField "type" "number" "hint" "Em branco, o painel reserva uma porta livre. Só aceita conexões de 127.0.0.1; as portas do arquivo compose são ignoradas."}}
+    {{template "field" dict "name" "name" "label" "Nome da aplicação" "value" .App.Name "required" .Editing "readonly" .Editing "hint" (or (and .Editing "O nome não pode ser alterado.") "Opcional. Em branco, usamos o nome do repositório.")}}
+    <p class="hint">Volumes nomeados do arquivo viram pastas em Armazenamento (com backup). Ficam de fora: portas publicadas, binds de pastas do servidor, redes externas, privileged, socket do Docker e tudo que não estiver na lista de permitidos.</p>
   </section>
   {{else if .App.IsDocker}}
   <section class="step" data-title="Imagem">
@@ -120,6 +135,7 @@
   <section class="step" data-title="Desempenho">
     <h2 class="step-title">Quanto tráfego o projeto recebe?</h2>
     <p class="step-lead">Se um processo só dá conta, deixe como está.</p>
+    {{if ne .App.Docker.Source "compose"}}
     {{template "field" dict "name" "replicas" "label" "Instâncias" "value" (or .App.Replicas 1) "type" "number" "hint" "Cópias do projeto, de 1 a 16. O Nginx divide as visitas entre elas (só com domínio)."}}
     {{template "check" dict "name" "autoscale" "label" "Ajustar o número de instâncias sozinho, pelo uso de CPU" "checked" .App.AutoScale.Enabled}}
     <div id="as-fields" class="step-group">
@@ -127,6 +143,7 @@
       {{template "field" dict "name" "scale_max" "label" "Máximo" "value" (or .App.AutoScale.Max 4) "type" "number" "hint" "No máximo 16."}}
       {{template "field" dict "name" "scale_cpu" "label" "Meta de CPU (%)" "value" (or .App.AutoScale.TargetCPU 60) "type" "number" "hint" "O painel mantém o uso médio de CPU perto desse valor."}}
     </div>
+    {{else}}<p class="hint">Apps compose rodam uma instância de cada serviço (sem réplicas nem autoscale); os limites abaixo valem para o serviço de entrada, os demais usam um limite padrão de memória.</p>{{end}}
     <details class="advanced">
       <summary>Mais opções</summary>
       <div class="step-group">
@@ -151,10 +168,12 @@
     <details class="advanced" {{if or .Editing .App.Docker.HealthPath .App.Docker.Strategy}}open{{end}}>
       <summary>Troca de versão e proteção do contêiner</summary>
       <div class="step-group">
+        {{if ne .App.Docker.Source "compose"}}
         <md-outlined-select class="full" name="strategy" label="Estratégia de deploy">
           <md-select-option value="bluegreen" {{if ne .App.Docker.Strategy "recreate"}}selected{{end}}><div slot="headline">Sem parada (bluegreen): exige domínio</div></md-select-option>
           <md-select-option value="recreate" {{if eq .App.Docker.Strategy "recreate"}}selected{{end}}><div slot="headline">Trocar no lugar (recreate): usa menos memória, sem domínio fica só em 127.0.0.1</div></md-select-option>
         </md-outlined-select>
+        {{end}}
         {{template "field" dict "name" "health_path" "label" "Caminho de saúde (opcional)" "value" .App.Docker.HealthPath "hint" "Por exemplo /up. O deploy só troca de versão quando esse caminho responde 2xx/3xx. Em branco, basta a porta aceitar conexões."}}
         {{template "field" dict "name" "health_host" "label" "Host da sondagem (opcional)" "value" .App.Docker.HealthHost "hint" "Cabeçalho Host da sondagem. Em branco, o domínio da aplicação."}}
         {{template "check" dict "name" "health_any" "label" "Aceitar qualquer status abaixo de 500 na sondagem (páginas que pedem login)" "checked" .App.Docker.HealthAny}}
@@ -168,7 +187,7 @@
         {{template "check" dict "name" "read_only" "label" "Sistema de arquivos só leitura (com /tmp em memória)" "checked" .App.Docker.ReadOnly}}
       </div>
     </details>
-    {{if or (eq .App.Docker.Source "dockerfile") (eq .App.Docker.Source "auto")}}
+    {{if or (eq .App.Docker.Source "dockerfile") (eq .App.Docker.Source "auto") (eq .App.Docker.Source "compose")}}
     {{template "check" dict "name" "auto_deploy" "label" "Construir e publicar de novo a cada push nesta branch" "checked" .App.AutoDeploy}}
     {{end}}
     {{else}}

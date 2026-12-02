@@ -90,6 +90,9 @@ func (d *Deployer) ReconcileOnce(ctx context.Context) {
 		if a.Deploying() {
 			continue // the deploy owns its containers
 		}
+		if a.Docker.Source == "compose" {
+			continue // one project, restarted by Docker itself; reconcileApp brings back a missing one
+		}
 		rel, hasActive := d.Store.ActiveRelease(app)
 		seq, _ := strconv.Atoi(c.Labels[labelRelease])
 		if hasActive && seq == rel.Seq {
@@ -126,6 +129,7 @@ func (d *Deployer) ReconcileOnce(ctx context.Context) {
 		for _, im := range imgs {
 			for _, t := range im.RepoTags {
 				name, _, _ := strings.Cut(strings.TrimPrefix(t, "brpanel/"), ":")
+				name, _, _ = strings.Cut(name, "/") // compose images are brpanel/<app>/<service>
 				if !strings.HasPrefix(t, "brpanel/") {
 					continue
 				}
@@ -153,6 +157,12 @@ func (d *Deployer) reconcileApp(ctx context.Context, dk *docker.Client, a store.
 		return
 	}
 	existing, _, err := d.activeContainers(ctx, dk, a.Name)
+	if err == nil && cur.Docker.Source == "compose" {
+		if len(existing) == 0 {
+			d.reconcileCompose(ctx, dk, cur, rel)
+		}
+		return
+	}
 	if err != nil {
 		return
 	}

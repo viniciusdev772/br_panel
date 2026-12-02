@@ -43,15 +43,19 @@ type AppInfo struct {
 
 	// Docker apps only (runtime is "" for systemd). Registry passwords, build secrets and inline
 	// compose content are never included.
-	Runtime       string   `json:"runtime,omitempty"` // "" (systemd) or "docker"
-	Source        string   `json:"source,omitempty"`  // image
-	Image         string   `json:"image,omitempty"`
-	ContainerPort int      `json:"container_port,omitempty"`
-	Dockerfile    string   `json:"dockerfile,omitempty"`    // source=dockerfile: path inside the repository ("" = Dockerfile)
-	BuildSecrets  []string `json:"build_secrets,omitempty"` // names only, never the values
-	Strategy      string   `json:"strategy,omitempty"`
-	ActiveRelease int      `json:"active_release,omitempty"` // version number in service
-	ReleasesKept  int      `json:"releases_kept,omitempty"`
+	Runtime        string   `json:"runtime,omitempty"` // "" (systemd) or "docker"
+	Source         string   `json:"source,omitempty"`  // image
+	Image          string   `json:"image,omitempty"`
+	ContainerPort  int      `json:"container_port,omitempty"`
+	Dockerfile     string   `json:"dockerfile,omitempty"`      // source=dockerfile: path inside the repository ("" = Dockerfile)
+	BuildSecrets   []string `json:"build_secrets,omitempty"`   // names only, never the values
+	ComposeFile    string   `json:"compose_file,omitempty"`    // source=compose: path inside the repository ("" = the usual names)
+	ComposeInline  bool     `json:"compose_inline,omitempty"`  // the file was pasted in the panel (its text is never included)
+	ComposeService string   `json:"compose_service,omitempty"` // entry service
+	ComposePort    int      `json:"compose_port,omitempty"`    // entry service port inside the container
+	Strategy       string   `json:"strategy,omitempty"`
+	ActiveRelease  int      `json:"active_release,omitempty"` // version number in service
+	ReleasesKept   int      `json:"releases_kept,omitempty"`
 }
 
 // DomainInfo is an extra domain of an app: served as an alias or redirected.

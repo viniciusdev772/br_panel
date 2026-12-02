@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -112,6 +113,10 @@ func (d *Deployer) activeContainers(ctx context.Context, dk *docker.Client, app 
 	if !ok {
 		return nil, rel, nil
 	}
+	if a, found := d.Store.Get(app); found && a.Docker.Source == "compose" {
+		list, err := d.composeContainers(ctx, dk, app)
+		return list, rel, err
+	}
 	list, err := dk.ListContainers(ctx, docker.ListOpts{All: true, Filters: map[string][]string{"label": {labelApp + "=" + app}}})
 	return ofRelease(list, app, rel.Seq), rel, err
 }
@@ -136,12 +141,15 @@ func removeContainers(dk *docker.Client, stopSeconds int, ids ...string) {
 func (b dockerBackend) build(ctx context.Context, rc *runCtx) (artifact, error) {
 	d, a, log := b.d, rc.app, rc.log
 	sp := a.Docker
-	if sp.Source != "image" && sp.Source != "dockerfile" && sp.Source != "auto" {
-		return artifact{}, fmt.Errorf("a origem %q de apps Docker ainda não está disponível nesta versão; use uma imagem pronta, um Dockerfile ou a origem automática", sp.Source)
+	if sp.Source != "image" && sp.Source != "dockerfile" && sp.Source != "auto" && sp.Source != "compose" {
+		return artifact{}, fmt.Errorf("a origem %q de apps Docker não existe; use imagem, Dockerfile, automática ou compose", sp.Source)
 	}
 	dk, err := d.client(ctx)
 	if err != nil {
 		return artifact{}, err
+	}
+	if sp.Source == "compose" {
+		return b.buildCompose(ctx, dk, rc)
 	}
 	repo, tag := releaseImage(a.Name, rc.release.Seq)
 	if sp.Source == "dockerfile" || sp.Source == "auto" {
@@ -331,6 +339,9 @@ func (d *Deployer) bringUp(ctx context.Context, log io.Writer, dk *docker.Client
 // The recreate strategy (and an app with a port but no domain, which has no nginx to switch)
 // replaces them in place and restores the previous version when the new one is not healthy.
 func (b dockerBackend) activate(ctx context.Context, rc *runCtx, art artifact) error {
+	if rc.app.Docker.Source == "compose" {
+		return b.activateCompose(ctx, rc, art)
+	}
 	d, log := b.d, rc.log
 	a := rc.app
 	if live, ok := d.Store.Get(a.Name); ok {
@@ -493,6 +504,9 @@ func holdersNote(port int) string {
 // scale starts or removes instances of the active release without a deploy.
 func (b dockerBackend) scale(ctx context.Context, a store.App, n int, log io.Writer) error {
 	d := b.d
+	if a.Docker.Source == "compose" {
+		return errors.New("apps compose rodam uma instância de cada serviço; o número de réplicas não se aplica")
+	}
 	defer d.invalidateList()
 	rel, ok := d.Store.ActiveRelease(a.Name)
 	if !ok {
@@ -611,6 +625,9 @@ func (d *Deployer) drainOf(a store.App) int {
 func (b dockerBackend) restart(ctx context.Context, a store.App, log io.Writer) error {
 	d := b.d
 	defer d.invalidateList()
+	if a.Docker.Source == "compose" {
+		return b.composeRun(ctx, a, log, "restart")
+	}
 	dk, err := d.client(ctx)
 	if err != nil {
 		return err
@@ -646,6 +663,13 @@ func (b dockerBackend) restart(ctx context.Context, a store.App, log io.Writer) 
 func (b dockerBackend) control(ctx context.Context, a store.App, action string) (string, error) {
 	d := b.d
 	defer d.invalidateList()
+	if a.Docker.Source == "compose" {
+		var out bytes.Buffer
+		if err := b.composeRun(ctx, a, &out, action); err != nil {
+			return strings.TrimSpace(err.Error() + "\n" + out.String()), err
+		}
+		return "", nil
+	}
 	dk, err := d.client(ctx)
 	if err != nil {
 		return err.Error(), err
@@ -723,6 +747,15 @@ func (b dockerBackend) containersOf(ctx context.Context, a store.App) ([]docker.
 	if !ok {
 		return nil, nil
 	}
+	if a.Docker.Source == "compose" { // one project, every service: the release is the model, not a label
+		var out []docker.ContainerSummary
+		for _, c := range list {
+			if c.Labels[labelApp] == a.Name && c.Labels[labelKind] == "app" {
+				out = append(out, c)
+			}
+		}
+		return out, nil
+	}
 	return ofRelease(list, a.Name, rel.Seq), nil
 }
 
@@ -778,6 +811,9 @@ func (b dockerBackend) logs(ctx context.Context, a store.App, lines int) string 
 	if err != nil {
 		return err.Error() + "\n"
 	}
+	if a.Docker.Source == "compose" {
+		return b.composeLogs(ctx, dk, a, lines)
+	}
 	list, _, err := b.d.activeContainers(ctx, dk, a.Name)
 	if err != nil || len(list) == 0 {
 		return "(nenhum contêiner em execução; faça um deploy)\n"
@@ -818,6 +854,9 @@ func (b dockerBackend) remove(ctx context.Context, a store.App, log io.Writer) e
 	if err != nil {
 		return nil
 	}
+	if a.Docker.Source == "compose" {
+		b.composeRemove(ctx, dk, a)
+	}
 	list, err := dk.ListContainers(ctx, docker.ListOpts{All: true, Filters: map[string][]string{"label": {labelApp + "=" + a.Name}}})
 	if err == nil {
 		for _, c := range list {
@@ -832,13 +871,13 @@ func (b dockerBackend) remove(ctx context.Context, a store.App, log io.Writer) e
 
 // removeAppImages deletes every brpanel/<app>:* tag.
 func (d *Deployer) removeAppImages(ctx context.Context, dk *docker.Client, app string) {
-	imgs, err := dk.ListImages(ctx, map[string][]string{"reference": {"brpanel/" + app + ":*"}})
+	imgs, err := dk.ListImages(ctx, map[string][]string{"reference": {"brpanel/" + app + ":*", "brpanel/" + app + "/*"}})
 	if err != nil {
 		return
 	}
 	for _, im := range imgs {
 		for _, t := range im.RepoTags {
-			if strings.HasPrefix(t, "brpanel/"+app+":") {
+			if strings.HasPrefix(t, "brpanel/"+app+":") || strings.HasPrefix(t, "brpanel/"+app+"/") {
 				_, _ = dk.RemoveImage(ctx, t, false)
 			}
 		}

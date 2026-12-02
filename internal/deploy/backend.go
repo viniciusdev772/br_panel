@@ -55,6 +55,8 @@ type artifact struct {
 	ImageVolumes   []string // paths the image declares as VOLUME
 	HasHealthcheck bool     // the image defines a HEALTHCHECK
 	Owner          string   // "uid:gid" the container's user maps to (volume ownership)
+
+	Compose *composeArt // source=compose: the sanitized model and what it needs
 }
 
 // runCtx is everything build and activate need, assembled once per deploy by Deployer.deploy.

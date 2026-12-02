@@ -15,7 +15,7 @@ import (
 
 // dockerSourcesNow are the sources a docker app can use in this version of the panel; the other
 // ones named in validate.DockerSources arrive with the packages that implement them.
-var dockerSourcesNow = []string{"image", "dockerfile", "auto"}
+var dockerSourcesNow = []string{"image", "dockerfile", "auto", "compose"}
 
 // runtimeOf reads the runtime of a new app from the form: "" and "systemd" are the native one.
 func runtimeOf(r *http.Request) (string, error) {
@@ -65,7 +65,7 @@ func applyDockerForm(r *formReader, a *store.App, old *store.App) error {
 		return err
 	}
 	if !contains(dockerSourcesNow, spec.Source) {
-		return fmt.Errorf("a origem %q de apps Docker ainda não está disponível nesta versão: use image, dockerfile ou auto", spec.Source)
+		return fmt.Errorf("a origem %q de apps Docker ainda não está disponível nesta versão: use image, dockerfile, auto ou compose", spec.Source)
 	}
 	spec.Dockerfile = text("dockerfile", spec.Dockerfile)
 	spec.Context = text("docker_context", spec.Context)
@@ -117,6 +117,11 @@ func applyDockerForm(r *formReader, a *store.App, old *store.App) error {
 			return errors.New("informe a imagem (ex.: nginx:1.27 ou ghcr.io/dono/app:v1)")
 		}
 		if err := validate.ImageRef(spec.Image, a.Name); err != nil {
+			return err
+		}
+	}
+	if spec.Source == "compose" {
+		if err := applyComposeForm(r, a, &spec); err != nil {
 			return err
 		}
 	}
@@ -300,5 +305,64 @@ func validateBuildFields(spec *store.DockerSpec, env, secretsText string) error 
 		return err
 	}
 	spec.BuildSecrets = names
+	return nil
+}
+
+var composeServiceRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$`)
+
+// maxComposeInline is the size of a pasted compose file (the sanitizer's own limit).
+const maxComposeInline = 256 << 10
+
+// applyComposeForm reads and checks the compose fields. A compose app runs one instance of each
+// service, replaced in place: replicas are forced to 1, the strategy to recreate, and autoscale
+// is refused. A pasted file wins over a path in the repository.
+func applyComposeForm(r *formReader, a *store.App, spec *store.DockerSpec) error {
+	if r.has("compose_file") {
+		spec.ComposeFile = strings.TrimSpace(r.value("compose_file"))
+	}
+	if r.has("compose_inline") {
+		spec.ComposeInline = strings.ReplaceAll(r.value("compose_inline"), "\r\n", "\n")
+		if strings.TrimSpace(spec.ComposeInline) == "" {
+			spec.ComposeInline = ""
+		}
+	}
+	if r.has("compose_service") {
+		spec.ComposeService = strings.TrimSpace(r.value("compose_service"))
+	}
+	if r.has("compose_port") {
+		raw := strings.TrimSpace(r.value("compose_port"))
+		n, err := strconv.Atoi(raw)
+		if err != nil && raw != "" {
+			return errors.New("a porta do serviço de entrada precisa ser um número")
+		}
+		spec.ComposePort = n
+	}
+	if spec.ComposeInline != "" {
+		if len(spec.ComposeInline) > maxComposeInline {
+			return fmt.Errorf("o arquivo compose passa de %d KB", maxComposeInline>>10)
+		}
+		if strings.ContainsRune(spec.ComposeInline, 0) {
+			return errors.New("o arquivo compose só pode ter texto")
+		}
+		spec.ComposeFile = ""
+	}
+	if spec.ComposeFile != "" {
+		if err := validate.RelPath("Arquivo compose", spec.ComposeFile); err != nil {
+			return err
+		}
+	}
+	if spec.ComposeService != "" && !composeServiceRe.MatchString(spec.ComposeService) {
+		return errors.New("nome de serviço inválido: use letras, números, . _ -")
+	}
+	if err := validate.ContainerPort(spec.ComposePort); err != nil {
+		return err
+	}
+	if a.AutoScale.Enabled {
+		return errors.New("o autoscale não existe para apps compose: cada serviço roda em uma instância")
+	}
+	a.Replicas = 1
+	spec.Strategy = store.DockerStrategyRecreate
+	spec.Image, spec.Dockerfile, spec.Context, spec.Target, spec.DockerfileInline, spec.BuildArgs, spec.BuildSecrets = "", "", "", "", "", "", nil
+	spec.Command = ""
 	return nil
 }

@@ -39,7 +39,13 @@ func TestAppFromFormDocker(t *testing.T) {
 		{"namespace reservado com docker.io", url.Values{"image": {"docker.io/brpanel/outro:r1"}}, "reservado"},
 		{"capability fora da lista", url.Values{"cap_add": {"SYS_ADMIN"}}, "SYS_ADMIN"},
 		{"capability permitida", url.Values{"cap_add": {"NET_RAW", "CAP_SYS_NICE"}}, ""},
-		{"origem compose ainda indisponível", url.Values{"docker_source": {"compose"}}, "ainda não está disponível"},
+		{"origem compose sem repositório nem arquivo colado", url.Values{"docker_source": {"compose"}}, "repositório"},
+		{"origem compose com arquivo colado", url.Values{"docker_source": {"compose"}, "compose_inline": {"services: {}"}, "domain": {"app.example.com"}}, ""},
+		{"compose com autoscale", url.Values{"docker_source": {"compose"}, "compose_inline": {"services: {}"}, "autoscale": {"on"}}, "autoscale"},
+		{"compose com caminho hostil", url.Values{"docker_source": {"compose"}, "compose_file": {"../../etc/passwd"}, "repo": {"https://github.com/a/b.git"}}, `".."`},
+		{"compose com serviço hostil", url.Values{"docker_source": {"compose"}, "compose_inline": {"x"}, "compose_service": {"a;b"}}, "serviço"},
+		{"compose com porta texto", url.Values{"docker_source": {"compose"}, "compose_inline": {"x"}, "compose_port": {"abc"}}, "número"},
+		{"compose com arquivo enorme", url.Values{"docker_source": {"compose"}, "compose_inline": {strings.Repeat("a", 300<<10)}}, "KB"},
 		{"origem dockerfile sem repositório nem Dockerfile colado", url.Values{"docker_source": {"dockerfile"}}, "repositório"},
 		{"origem inexistente", url.Values{"docker_source": {"zip"}}, "origem do Docker inválida"},
 		{"comando com pipe sem aspas", url.Values{"docker_cmd": {"echo a | cat"}}, "não é interpretado"},
@@ -254,5 +260,31 @@ func TestAppFromFormAutoSourceKeepsTheProjectFields(t *testing.T) {
 	}
 	if _, err := parse(t, dockerfileForm(url.Values{"docker_source": {"auto"}, "docker_platform": {"x;rm"}}), nil); err == nil {
 		t.Error("plataforma inválida")
+	}
+}
+
+func TestAppFromFormComposeForcesOneInstanceAndRecreate(t *testing.T) {
+	a, err := parse(t, dockerForm(url.Values{
+		"docker_source": {"compose"}, "compose_inline": {"services:\n  web:\n    image: nginx\n"}, "compose_service": {"web"}, "compose_port": {"80"},
+		"replicas": {"3"}, "strategy": {"bluegreen"}, "domain": {"app.example.com"}, "image": {"nginx"}, "docker_cmd": {"x"},
+	}), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sp := a.Docker
+	if a.Replicas != 1 || sp.Strategy != store.DockerStrategyRecreate || sp.ComposeService != "web" || sp.ComposePort != 80 ||
+		sp.Image != "" || sp.Command != "" || sp.ComposeFile != "" || !strings.Contains(sp.ComposeInline, "nginx") {
+		t.Fatalf("spec = %+v replicas %d", sp, a.Replicas)
+	}
+	// An inline file wins over a repository path.
+	a, err = parse(t, dockerForm(url.Values{"docker_source": {"compose"}, "compose_inline": {"x"}, "compose_file": {"deploy/c.yaml"}}), nil)
+	if err != nil || a.Docker.ComposeFile != "" {
+		t.Fatalf("inline must replace the path: %v %+v", err, a.Docker)
+	}
+	// An edit keeps what the form did not post.
+	old := a
+	a, err = parse(t, url.Values{"repo": {""}, "domain": {"app.example.com"}, "compose_port": {"8080"}}, &old)
+	if err != nil || a.Docker.ComposePort != 8080 || a.Docker.ComposeInline != "x" {
+		t.Fatalf("edit: %v %+v", err, a.Docker)
 	}
 }

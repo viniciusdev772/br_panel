@@ -58,6 +58,10 @@ func (d *Deployer) keepReleases(a store.App) int {
 // retainReleases applies the retention window and removes the image tag of every pruned release
 // that no remaining release uses (a rollback release shares its target's tag).
 func (d *Deployer) retainReleases(ctx context.Context, dk *docker.Client, a store.App, log io.Writer) {
+	if a.Docker.Source == "compose" {
+		d.retainCompose(ctx, dk, a, log)
+		return
+	}
 	removed := map[string]bool{}
 	for _, r := range d.Store.PruneReleases(a.Name, d.keepReleases(a)) {
 		if r.Image == "" || removed[r.Image] || d.Store.ImageReferenced(r.Image) {
@@ -97,7 +101,7 @@ func (d *Deployer) CheckRollback(ctx context.Context, a store.App, seq int) (sto
 	switch {
 	case target.Status == store.ReleaseActive:
 		return target, fmt.Errorf("a versão v%d já está no ar", seq)
-	case target.Status == store.ReleasePruned || target.Image == "":
+	case target.Status == store.ReleasePruned || (target.Image == "" && a.Docker.Source != "compose"):
 		return target, fmt.Errorf("a imagem da versão v%d já foi removida", seq)
 	case target.Status != store.ReleaseRetired:
 		return target, fmt.Errorf("a versão v%d não chegou a ficar pronta (%s) e não pode ser reativada", seq, target.Status)
@@ -105,6 +109,9 @@ func (d *Deployer) CheckRollback(ctx context.Context, a store.App, seq int) (sto
 	dk, err := d.client(ctx)
 	if err != nil {
 		return target, err
+	}
+	if a.Docker.Source == "compose" {
+		return target, d.checkComposeRollback(ctx, dk, a, target)
 	}
 	if _, err := dk.InspectImage(ctx, target.Image); err != nil {
 		if docker.IsNotFound(err) {
@@ -129,17 +136,28 @@ func (d *Deployer) rollback(ctx context.Context, a store.App, seq int, log io.Wr
 		return err
 	}
 	at := appAt(a, target)
-	fmt.Fprintf(log, "voltando para a versão v%d (imagem %s), sem baixar nem construir nada\n", target.Seq, target.Image)
-	art, err := dockerBackend{d}.artifactOf(ctx, dk, at, target.Image, log)
-	if err != nil {
-		return err
-	}
-	if target.Owner != "" {
-		art.Owner = target.Owner
+	compose := a.Docker.Source == "compose"
+	var art artifact
+	if compose {
+		fmt.Fprintf(log, "voltando para a versão v%d (o modelo compose dela), sem baixar nem construir nada\n", target.Seq)
+	} else {
+		fmt.Fprintf(log, "voltando para a versão v%d (imagem %s), sem baixar nem construir nada\n", target.Seq, target.Image)
+		if art, err = (dockerBackend{d}).artifactOf(ctx, dk, at, target.Image, log); err != nil {
+			return err
+		}
+		if target.Owner != "" {
+			art.Owner = target.Owner
+		}
 	}
 	rel, err := d.Store.BeginRelease(a.Name, fmt.Sprintf("rollback para v%d", seq), target.Commit, target.CommitMsg, target.Snapshot)
 	if err != nil {
 		return fmt.Errorf("registrar a versão: %w", err)
+	}
+	if compose {
+		if art, err = d.composeRollbackArt(a, target, rel); err != nil {
+			_ = d.Store.FinishRelease(rel.ID, store.ReleaseFailed, "", "", err.Error())
+			return err
+		}
 	}
 	rc := &runCtx{app: at, log: log, release: rel}
 	rc.publish = func(ctx context.Context) error { return d.publishApp(ctx, rc.app, log) }
@@ -165,6 +183,12 @@ func (d *Deployer) DeleteRelease(ctx context.Context, a store.App, seq int) erro
 	if err != nil {
 		return err
 	}
+	if a.Docker.Source == "compose" {
+		if dk, err := d.client(ctx); err == nil {
+			d.sweepCompose(ctx, dk, a, []store.Release{r}, io.Discard)
+		}
+		return nil
+	}
 	if r.Image == "" || d.Store.ImageReferenced(r.Image) {
 		return nil
 	}
@@ -186,7 +210,8 @@ func (d *Deployer) Exec(ctx context.Context, a store.App, instance int, service 
 	if !a.IsDocker() {
 		return -1, errors.New("o console está disponível só para apps Docker")
 	}
-	if service != "" {
+	compose := a.Docker.Source == "compose"
+	if service != "" && !compose {
 		return -1, errors.New("--service vale só para apps Docker Compose")
 	}
 	if len(cmd) == 0 {
@@ -196,18 +221,24 @@ func (d *Deployer) Exec(ctx context.Context, a store.App, instance int, service 
 	if err != nil {
 		return -1, err
 	}
-	list, _, err := d.activeContainers(ctx, dk, a.Name)
-	if err != nil {
-		return -1, err
-	}
 	var id string
-	for _, c := range list {
-		if instanceOf(c) == instance && c.State == "running" {
-			id = c.ID
+	if compose {
+		if id, err = d.composeExecTarget(ctx, dk, a, service); err != nil {
+			return -1, err
 		}
-	}
-	if id == "" {
-		return -1, fmt.Errorf("a instância %d não está rodando; veja o estado do app e faça um deploy se preciso", instance)
+	} else {
+		list, _, err := d.activeContainers(ctx, dk, a.Name)
+		if err != nil {
+			return -1, err
+		}
+		for _, c := range list {
+			if instanceOf(c) == instance && c.State == "running" {
+				id = c.ID
+			}
+		}
+		if id == "" {
+			return -1, fmt.Errorf("a instância %d não está rodando; veja o estado do app e faça um deploy se preciso", instance)
+		}
 	}
 	res, err := dk.Exec(ctx, id, docker.ExecSpec{Cmd: cmd}, out, out)
 	if err != nil {

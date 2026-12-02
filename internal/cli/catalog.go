@@ -93,7 +93,11 @@ var appFlags = []Flag{
 	{"build-secret", "NOME", "Docker: nome de uma variável de ambiente da app entregue ao build como segredo do BuildKit (RUN --mount=type=secret,id=NOME); repita; a lista informada substitui a anterior"},
 	{"platform", "linux/amd64", "Docker: plataforma do build (padrão a do servidor)"},
 	{"pull", "", "Docker: busca de novo as imagens base a cada build (sempre vale para latest ou sem versão); --no-pull desliga"},
-	{"source", "auto", "Docker: auto gera o Dockerfile pelo tipo do projeto (Node.js, Go, Python, Rust, Ruby, PHP ou site estático) quando o repositório não tem um; use no lugar de --image e --dockerfile; --build, --start e --root se aplicam"},
+	{"source", "auto|compose", "Docker: auto gera o Dockerfile pelo tipo do projeto (Node.js, Go, Python, Rust, Ruby, PHP ou site estático) quando o repositório não tem um; compose roda uma pilha Docker Compose (use com --repo, ou com --compose-inline-file); use no lugar de --image e --dockerfile; com auto, --build, --start e --root se aplicam"},
+	{"compose-file", "CAMINHO", "Docker Compose: arquivo compose do repositório, relativo à raiz do projeto (padrão: compose.yaml, compose.yml, docker-compose.yaml ou docker-compose.yml na raiz); implica --source compose"},
+	{"compose-inline-file", "ARQUIVO", "Docker Compose: lê este arquivo do SEU computador e o guarda no painel como o arquivo compose (não precisa de repositório); implica --source compose"},
+	{"compose-service", "NOME", "Docker Compose: serviço de entrada, o que recebe as visitas pelo domínio (padrão: o único serviço que declara uma porta)"},
+	{"compose-port", "PORTA", "Docker Compose: porta do serviço de entrada DENTRO do contêiner (padrão: a única que ele declara)"},
 }
 
 func with(base []Flag, extra ...Flag) []Flag { return append(append([]Flag{}, extra...), base...) }
@@ -122,7 +126,7 @@ var Catalog = []Cmd{
 	{Group: "Aplicações", Name: "apps show", Aliases: []string{"show"}, Args: "NOME", Min: 1, Summary: "Mostra a configuração e o estado de uma aplicação (sem as variáveis).",
 		Examples: []string{"brpanel apps show loja"}},
 	{Group: "Aplicações", Name: "apps create", Aliases: []string{"create"}, Min: 0,
-		Summary: "Cria uma aplicação a partir de um repositório Git (ou, com --runtime docker, de uma imagem pronta) e já faz o primeiro deploy.",
+		Summary: "Cria uma aplicação a partir de um repositório Git (ou, com --runtime docker, de uma imagem pronta ou de um arquivo Docker Compose) e já faz o primeiro deploy.",
 		Flags: with(appFlags,
 			Flag{"repo", "URL", "repositório Git (obrigatório, a menos que use --image), ex.: https://github.com/exemplo/loja"},
 			Flag{"name", "NOME", "nome da app (padrão: derivado do repositório)"},
@@ -134,7 +138,9 @@ var Catalog = []Cmd{
 			"brpanel apps create --repo https://github.com/exemplo/mono --name mono-web --root apps/web --watch 'packages/ui/**' --auto-deploy",
 			"brpanel apps create --repo https://github.com/exemplo/api --env NODE_ENV=production --env 'DATABASE_URL=${{pg.DATABASE_URL}}'",
 			"brpanel apps create --runtime docker --image nginx:1.27 --name site --domain site.example.com --container-port 80 --wait",
-			"brpanel apps create --runtime docker --dockerfile Dockerfile --repo https://github.com/exemplo/api --name api --domain api.example.com --container-port 3000 --build-arg NODE_ENV=production --env NPM_TOKEN=valor --build-secret NPM_TOKEN --wait"}},
+			"brpanel apps create --runtime docker --dockerfile Dockerfile --repo https://github.com/exemplo/api --name api --domain api.example.com --container-port 3000 --build-arg NODE_ENV=production --env NPM_TOKEN=valor --build-secret NPM_TOKEN --wait",
+			"brpanel apps create --runtime docker --compose-file deploy/compose.yaml --repo https://github.com/exemplo/pilha --name pilha --domain pilha.example.com --compose-service web --compose-port 3000 --wait",
+			"brpanel apps create --runtime docker --compose-inline-file ./compose.yaml --name pilha --domain pilha.example.com --wait"}},
 	{Group: "Aplicações", Name: "apps set", Args: "NOME", Min: 1,
 		Summary: "Altera a configuração. Só o que você passar muda. Depois rode `apps deploy` para aplicar.",
 		Flags:   with(appFlags, Flag{"repo", "URL", "novo repositório Git"}), Examples: []string{"brpanel apps set loja --replicas 2 --memory-mb 512", "brpanel apps set loja --no-auto-deploy", "brpanel apps set mono-web --root apps/web --watch 'packages/ui/**,!**/*.md'"}},

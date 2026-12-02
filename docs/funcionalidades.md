@@ -141,6 +141,17 @@ Em **Docker: automático** o repositório não precisa ter Dockerfile: o painel 
 - **Comandos opcionais**: "Comando para iniciar" (roda dentro do contêiner) e, só para Node.js, "Comando de build". `Procfile` e `brpanel.json` também valem. Em branco, tudo vem dos arquivos do projeto a cada deploy.
 - **Um `.dockerignore` padrão** (sem `.git`, `.env`, `node_modules`...) é usado quando o repositório não tem o seu.
 
+### Apps Docker Compose
+
+Em **Docker: compose** você aponta um arquivo compose do repositório (ou cola o texto no formulário) e o painel roda a pilha inteira como um app: um domínio, uma versão no ar, o mesmo rollback.
+
+- **Conferência por lista de permitidos**: o painel resolve o arquivo (`docker compose config`) e só roda o que reconhece como seguro. Recusa `privileged`, `use_api_socket`, `post_start`/`pre_stop`, `pid`/`devices`/`cgroup_parent`, rede `host`, `volumes_from` de contêiner, binds de pastas do servidor, redes e volumes `external`, `build` por URL, `ssh`, `cache_to`, `tags`, `include`/`extends` remotos e qualquer chave que o painel não conhece. Cada regra tem uma mensagem própria e o deploy lista todos os problemas de uma vez.
+- **O que roda é a cópia conferida**, não o seu arquivo. Os serviços ganham limite de memória (512 MB se o arquivo não disser; o serviço de entrada usa o limite do app) e de processos, `init`, `no-new-privileges`, `cap_drop ALL` com as capabilities do preset, logs rotacionados e rótulos do painel.
+- **Portas**: as `ports:` do arquivo são ignoradas (com aviso); só o serviço de entrada (`--compose-service`/`--compose-port`, ou o único serviço que declara uma porta) é publicado, em `127.0.0.1`, e o Nginx faz o resto.
+- **Dados**: volumes nomeados viram pastas em `volumes/<app>/<nome>` e aparecem em Armazenamento, com backup e restauração do painel. Binds do repositório só valem somente leitura (arquivos de configuração). Limite: o Docker não copia o conteúdo da imagem para um volume vazio, como faz com volumes nomeados comuns.
+- **Variáveis**: as variáveis do app (com `${{banco.VAR}}`) alimentam a interpolação do arquivo (`${VAR}`) por um arquivo `.env` 0600; `BRPANEL_PORT` traz a porta do serviço de entrada. Variáveis `COMPOSE_*`, `DOCKER_*` e `BUILDX_*` não são repassadas.
+- **Deploy**: `pull`, `build`, `up --wait` e a mesma checagem do serviço de entrada dos outros apps Docker. Um serviço que reinicia em loop faz o deploy falhar e a versão anterior volta sozinha. Só o que mudou é recriado.
+
 ## Gráficos de uso
 
 O painel mede o processador e a memória de cada projeto a cada 15 segundos e guarda 24 horas. A página do projeto mostra os gráficos de 1, 6 e 24 horas. Você vê rápido qual projeto está pesado e em que horário.
