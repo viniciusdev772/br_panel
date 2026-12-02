@@ -117,3 +117,28 @@ type NotifyInfo struct {
 	Enabled bool     `json:"enabled"`
 	Broken  bool     `json:"broken,omitempty"`
 }
+
+// BackupTargetInfo is the JSON the panel serves at /api/backup-targets: an S3 destination of the
+// backups, without the secret key.
+type BackupTargetInfo struct {
+	ID        int64    `json:"id"`
+	Name      string   `json:"name"`
+	Endpoint  string   `json:"endpoint"`
+	Region    string   `json:"region"`
+	Bucket    string   `json:"bucket"`
+	Prefix    string   `json:"prefix"`
+	AccessKey string   `json:"access_key"`
+	PathStyle bool     `json:"path_style"`
+	Keep      int      `json:"keep"`
+	Apps      []string `json:"apps"`
+	DBs       []string `json:"dbs"`
+	Broken    bool     `json:"broken,omitempty"`
+}
+
+// RemoteBackupInfo is one backup found at an S3 destination (/api/backup-targets/files).
+type RemoteBackupInfo struct {
+	File  string `json:"file"`
+	Size  int64  `json:"size"`
+	Time  string `json:"time"`
+	Local bool   `json:"local"`
+}

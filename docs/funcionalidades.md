@@ -123,6 +123,10 @@ Dá para ligar o ajuste automático: você define um mínimo, um máximo e quant
 
 A cada publicação, o código do projeto é trocado por inteiro. Por isso existe a aba Armazenamento, para o que precisa ficar: fotos enviadas pelos usuários, arquivos de dados, configurações. Você escolhe a pasta, e ela passa a ser a mesma em todas as publicações. Há cópias de segurança manuais ou agendadas, com até sete guardadas por pasta.
 
+### Cópia dos backups num bucket S3
+
+Na tela **Integrações** você cadastra um destino S3 (AWS S3, MinIO, Backblaze B2, Cloudflare R2, Wasabi…) com o endereço, o bucket e as chaves de acesso, e confere com **Testar**. Depois, na aba de armazenamento de cada aplicação (e na aba Backups de cada banco), escolha esse destino em **Cópia no S3**: a cada backup, manual ou agendado, o arquivo também é enviado ao bucket, que guarda só os mais recentes de cada volume ou banco (14 por padrão, configurável). O backup local não muda: se o envio falhar, ele fica no servidor e você recebe um aviso. Para recuperar, **Ver backups no S3** lista o que está no bucket e **Baixar para o servidor** traz o arquivo de volta para a lista local, de onde ele é restaurado como qualquer outro. A cópia cobre as pastas de armazenamento criadas pelo painel (e os volumes nomeados de um compose, que o painel converte em pastas), mas não os volumes anônimos que algumas imagens declaram.
+
 ## Controle por linha de comando e por inteligência artificial
 
 O painel também responde a comandos escritos, como `brpanel apps list`. Dá para controlar um servidor de longe, a partir do notebook, do celular (no Termux, no Android) ou de um computador com Windows ou macOS. A página CLI do painel lista todos os comandos, com exemplos.

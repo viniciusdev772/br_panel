@@ -261,6 +261,7 @@ func (d *Deployer) BackupVolumes(app, reason string) error {
 			volume.Prune(dir, mo.Name, maxVolumeBackups)
 			fmt.Fprintf(log, "%s: backup concluído\n", mo.Name)
 			d.recordT(store.TopicBackupOK, "info", app, "Backup do volume "+mo.Name+" concluído ("+reason+")")
+			d.uploadVolumeBackup(log, app, volume.FileName(mo.Name, now))
 		}
 	}()
 	return nil

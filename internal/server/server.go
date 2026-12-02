@@ -95,6 +95,8 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 	s.node = nodeenv.New(filepath.Join(cfg.DataDir, "nvm"), func() string { return s.settings().AppUser }, func() string { return s.settings().NodeVersion })
 	s.dep.Node = s.node
 	s.dbm = dbengine.New(st, cfg.DataDir, s.settings)
+	s.dep.Upload, s.dep.Download = s.uploadBackup, s.downloadBackup // S3 destinations of the backups
+	s.dbm.Upload, s.dbm.Download = s.uploadBackup, s.downloadBackup
 	s.dummyHash, _ = settings.HashPassword(auth.RandomToken(16))
 	if err := s.applySettings(set); err != nil {
 		return nil, err
@@ -237,6 +239,14 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/notify", s.protected(s.handleAPINotify))
 	mux.HandleFunc("POST /notify", s.protected(s.handleNotifyAdd))
 	mux.HandleFunc("POST /notify/{id}/{action}", s.protected(s.handleNotifyAction))
+	mux.HandleFunc("GET /api/backup-targets", s.protected(s.handleAPIBackupTargets))
+	mux.HandleFunc("GET /api/backup-targets/files", s.protected(s.handleAPIRemoteBackups))
+	mux.HandleFunc("POST /backup-targets", s.protected(s.handleTargetAdd))
+	mux.HandleFunc("POST /backup-targets/{id}/{action}", s.protected(s.handleTargetAction))
+	mux.HandleFunc("POST /apps/{name}/backup-target", s.protected(s.handleAppBackupTarget))
+	mux.HandleFunc("POST /apps/{name}/backup-fetch", s.protected(s.handleAppBackupFetch))
+	mux.HandleFunc("POST /databases/{name}/backup-target", s.protected(s.handleDBBackupTarget))
+	mux.HandleFunc("POST /databases/{name}/backup-fetch", s.protected(s.handleDBBackupFetch))
 	mux.HandleFunc("POST /apps/{name}/hook", s.protected(s.handleHookManage))
 	mux.HandleFunc("GET /github", s.protected(s.handleGitHub))
 	mux.HandleFunc("POST /github/domain", s.protected(s.handleGitHubDomain))
@@ -372,6 +382,12 @@ type page struct {
 	HookBase     string // address CI calls, set only when the secret is shown
 
 	Channels    []notifyView // integrations page
+	Targets     []targetView // S3 backup destinations (integrations page; app and database backup sections)
+	CurTarget   string       // destination of this app or database, "" = local only
+	TargetKind  string       // app | db
+	Remote      []remoteFile // backups found at the destination, only with ?remote=1
+	RemoteShown bool
+	RemoteErr   string
 	NotifyKinds []string
 	TopicOpts   []topicOpt
 	AppNames    []string

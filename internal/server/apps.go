@@ -147,7 +147,9 @@ func (s *Server) appFor(w http.ResponseWriter, r *http.Request) (store.App, bool
 
 func (s *Server) handleApp(w http.ResponseWriter, r *http.Request) {
 	if a, ok := s.appFor(w, r); ok {
-		s.render(w, r, "app", s.appPage(a))
+		p := s.appPage(a)
+		s.addTargetInfo(&p, r, "app", a.Name)
+		s.render(w, r, "app", p)
 	}
 }
 

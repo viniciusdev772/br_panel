@@ -114,6 +114,18 @@ diante; 100 = uma CPU), `--rate-limit REQ_S` (0 = desligado), `--auto-deploy` / 
 | `notify test NOME` | Envia uma mensagem de teste e diz se chegou | | `brpanel notify test equipe` |
 | `notify remove NOME` | Remove o canal | `--yes` obrigatório | `brpanel notify remove equipe --yes` |
 
+## Backups no S3
+
+| Comando | Para quê | Opções | Exemplo |
+|---|---|---|---|
+| `backup-target list` | Lista os destinos S3 (AWS S3, MinIO, Backblaze B2, R2...); a chave secreta nunca aparece | | `brpanel backup-target list` |
+| `backup-target add NOME` | Cria um destino S3. A chave secreta vem pela entrada padrão, nunca na linha de comando | `--endpoint ENDERECO`, `--bucket BUCKET`, `--access-key CHAVE`, `--secret-stdin` (os quatro obrigatórios), `--region REGIAO`, `--prefix PASTA`, `--keep N` (1 a 365, padrão 14), `--path-style on\|off` (padrão `on`; `off` para AWS S3) | `printf '%s' 'chave-secreta-de-exemplo' \| brpanel backup-target add nuvem --endpoint https://minio.example.com --bucket backups --access-key AKEXEMPLO --secret-stdin --keep 7` |
+| `backup-target test NOME` | Confere o acesso: lista o bucket, grava e apaga um arquivo pequeno | | `brpanel backup-target test nuvem` |
+| `backup-target remove NOME` | Remove o destino; apps e bancos voltam a guardar backups só no servidor e os arquivos já enviados ficam no bucket | `--yes` obrigatório | `brpanel backup-target remove nuvem --yes` |
+| `backup-target use DESTINO\|off` | Faz os próximos backups de uma app (volumes) ou de um banco também irem para o destino; `off` volta a só no servidor | `--app NOME` ou `--db NOME` | `brpanel backup-target use nuvem --app loja` |
+| `backup-target files` | Lista os backups de uma app ou banco que estão no destino | `--app NOME` ou `--db NOME` | `brpanel backup-target files --db pg --json` |
+| `backup-target fetch ARQUIVO` | Baixa um backup do S3 para a lista local; depois restaure pelo painel | `--app NOME` ou `--db NOME` | `brpanel backup-target fetch 20240101-000000.sql.gz --db pg` |
+
 ## Cache de builds
 
 | Comando | Para quê | Opções | Exemplo |

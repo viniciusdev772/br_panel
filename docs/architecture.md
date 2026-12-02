@@ -184,6 +184,10 @@ O checkout `<data>/apps/<app>/src` é reaproveitado (`git fetch --depth 1` + `re
 | `POST /hooks/deploy`, `POST /hooks/deploy/{token}` | segredo da app (SHA-256) | Dispara o deploy da app dona do segredo; 404 para qualquer segredo inválido; bloqueio de falhas próprio |
 | `GET /integrations`, `GET /api/notify` | sessão | Tela e JSON dos canais de notificação (sem endereço nem token) |
 | `POST /notify`, `POST /notify/{id}/{delete\|test\|toggle}` | sessão + CSRF | Cria, remove, testa e liga/desliga um canal |
+| `GET /api/backup-targets`, `GET /api/backup-targets/files?app=\|db=` | sessão | Destinos S3 dos backups (sem a chave secreta) e os backups de uma app/banco que estão no bucket |
+| `POST /backup-targets`, `POST /backup-targets/{id}/{delete\|test}` | sessão + CSRF | Cria, remove e testa um destino S3 |
+| `POST /apps/{name}/backup-target`, `POST /databases/{name}/backup-target` | sessão + CSRF | `target=NOME\|off`: manda os backups da app (volumes) ou do banco também para o destino |
+| `POST /apps/{name}/backup-fetch`, `POST /databases/{name}/backup-fetch` | sessão + CSRF | `file=`: baixa um backup do S3 para a lista local |
 | `POST /apps/{name}/hook` | sessão + CSRF | `action=create\|regenerate\|off`: gerencia a URL de deploy; o segredo é mostrado uma vez |
 | `GET /static/*` | — | CSS/JS embutidos |
 

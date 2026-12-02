@@ -121,6 +121,12 @@ type Deployer struct {
 	// Docker yields the Engine API client for the socket in the settings. New sets it; tests assign
 	// a client that points at dockertest. Nothing in the systemd runtime calls it.
 	Docker func() *docker.Client
+	// Upload copies a local backup to the S3 destination called target, under key
+	// ("apps/<app>/<file>"), and applies the destination's retention to that folder. Download is
+	// the way back. server.New sets both; nil means no destination support (deploy never imports
+	// the s3 package).
+	Upload   func(ctx context.Context, target, path, key string) error
+	Download func(ctx context.Context, target, key, dst string) error
 
 	appMu  sync.Mutex // guards appSem
 	appSem map[string]chan struct{}

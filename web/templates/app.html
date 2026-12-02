@@ -164,6 +164,7 @@
         <span class="spacer"></span>
         {{template "action" dict "name" .App.Name "action" "volume-backup" "csrf" .CSRF "icon" "backup" "label" "Fazer backup agora" "raised" true "disabled" (ne .VolumeBusy "")}}
       </div>
+      {{template "s3target" dict "base" (printf "/apps/%s" .App.Name) "name" .App.Name "csrf" .CSRF "targets" .Targets "cur" .CurTarget "remote" .Remote "shown" .RemoteShown "err" .RemoteErr "anchor" "armazenamento"}}
       {{range .VolumeBackups}}
       <div class="backup-row">
         <div><strong>{{.Time.Format "02/01/2006 15:04:05"}}</strong> <span class="muted">· {{bytes .Size}} · {{.File}}</span></div>

@@ -1,6 +1,37 @@
 {{define "field"}}<md-outlined-text-field class="full" id="f-{{.name}}" label="{{.label}}" name="{{.name}}" type="{{or .type "text"}}" value="{{.value}}" {{if .hint}}supporting-text="{{.hint}}"{{end}} {{if .autocomplete}}autocomplete="{{.autocomplete}}"{{end}} {{if .required}}required{{end}} {{if .readonly}}readonly{{end}}></md-outlined-text-field>{{end}}
 {{define "area"}}<md-outlined-text-field class="full" id="f-{{.name}}" type="textarea" rows="{{or .rows 5}}" label="{{.label}}" name="{{.name}}" value="{{.value}}" {{if .hint}}supporting-text="{{.hint}}"{{end}} spellcheck="false" autocomplete="off"></md-outlined-text-field>{{end}}
 {{define "check"}}<label class="check-row"><md-checkbox id="{{.name}}" name="{{.name}}" {{if .checked}}checked{{end}}></md-checkbox><span>{{.label}}</span></label>{{end}}
+{{define "s3target"}}
+<div class="backups-head">
+  <form method="post" action="{{.base}}/backup-target">
+    <input type="hidden" name="csrf" value="{{.csrf}}">
+    <md-outlined-select name="target" label="Cópia no S3">
+      <md-select-option value="off" {{if not .cur}}selected{{end}}><div slot="headline">Só neste servidor</div></md-select-option>
+      {{range .targets}}<md-select-option value="{{.Name}}" {{if eq .Name $.cur}}selected{{end}}><div slot="headline">{{.Name}}</div></md-select-option>{{end}}
+    </md-outlined-select>
+    {{template "btn" dict "kind" "text" "type" "submit" "label" "Salvar"}}
+  </form>
+  <span class="spacer"></span>
+  {{if .cur}}{{if not .shown}}{{template "btn" dict "kind" "text" "href" (printf "%s?remote=1#%s" .base .anchor) "icon" "cloud_download" "label" "Ver backups no S3"}}{{end}}
+  {{else if not .targets}}<span class="muted">Para enviar os backups a um bucket S3, cadastre um destino em <a href="/integrations#s3">Integrações</a>.</span>{{end}}
+</div>
+{{if .shown}}
+<div class="card-body">
+  <strong>No S3 ({{.cur}})</strong>
+  {{if .err}}<p class="muted">Não foi possível listar: {{.err}}</p>{{end}}
+  {{range .remote}}
+  <div class="backup-row">
+    <div><strong>{{.Time.Format "02/01/2006 15:04:05"}}</strong> <span class="muted">· {{bytes .Size}} · {{.File}}</span></div>
+    <div class="actions">
+      {{if .Local}}<span class="muted">já está neste servidor</span>{{else}}
+      <form method="post" action="{{$.base}}/backup-fetch"><input type="hidden" name="csrf" value="{{$.csrf}}"><input type="hidden" name="file" value="{{.File}}">{{template "btn" dict "kind" "outlined" "type" "submit" "icon" "cloud_download" "label" "Baixar para o servidor"}}</form>{{end}}
+    </div>
+  </div>
+  {{else}}{{if not $.err}}<p class="muted">Nenhum backup deste item no destino ainda.</p>{{end}}{{end}}
+  <p class="muted">Depois de baixar, o backup aparece na lista abaixo e pode ser restaurado normalmente.</p>
+</div>
+{{end}}
+{{end}}
 {{define "btn"}}{{if eq .kind "filled"}}<md-filled-button {{if .id}}id="{{.id}}"{{end}} {{if .href}}href="{{.href}}"{{end}} type="{{or .type "button"}}" {{if .name}}name="{{.name}}" value="{{.value}}"{{end}} {{if .copy}}data-copy-text="{{.copy}}"{{end}} {{if .disabled}}disabled{{end}} {{if .hidden}}hidden{{end}}>{{if .icon}}<md-icon slot="icon">{{.icon}}</md-icon>{{end}}{{.label}}</md-filled-button>
 {{else if eq .kind "tonal"}}<md-filled-tonal-button {{if .id}}id="{{.id}}"{{end}} {{if .href}}href="{{.href}}"{{end}} type="{{or .type "button"}}" {{if .name}}name="{{.name}}" value="{{.value}}"{{end}} {{if .copy}}data-copy-text="{{.copy}}"{{end}} {{if .disabled}}disabled{{end}} {{if .hidden}}hidden{{end}}>{{if .icon}}<md-icon slot="icon">{{.icon}}</md-icon>{{end}}{{.label}}</md-filled-tonal-button>
 {{else if eq .kind "outlined"}}<md-outlined-button {{if .danger}}class="danger"{{end}} {{if .id}}id="{{.id}}"{{end}} {{if .href}}href="{{.href}}"{{end}} type="{{or .type "button"}}" {{if .name}}name="{{.name}}" value="{{.value}}"{{end}} {{if .copy}}data-copy-text="{{.copy}}"{{end}} {{if .disabled}}disabled{{end}} {{if .hidden}}hidden{{end}}>{{if .icon}}<md-icon slot="icon">{{.icon}}</md-icon>{{end}}{{.label}}</md-outlined-button>

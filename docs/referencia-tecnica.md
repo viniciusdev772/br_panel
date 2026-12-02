@@ -334,6 +334,16 @@ Cada tentativa tem 5 s e há uma repetição em erro de rede, 429 ou 5xx. A opç
 
 **URL de deploy** (`brpanel apps hook NOME`, aba Configurações da app): `POST /hooks/deploy` com `Authorization: Bearer brd_…` (ou `POST /hooks/deploy/<segredo>`). Responde `202` com texto; `?clean=1` refaz do zero; se já há um deploy rodando, marca um deploy pendente para depois dele (como um push durante um deploy). Segredo errado, trocado ou desativado: `404`; 5 falhas do mesmo IP: `429` por 1 minuto (contador separado do login). Modelo de ameaça em `docs/security.md`.
 
+## Backups no S3
+
+**Destinos** (`/integrations`, `brpanel backup-target ...`): tabela `backup_targets` (migração 14) com `endpoint`, `region`, `bucket`, `prefix` (pasta no bucket, sempre `a/b/`), `access_key`, `secret_key` (cifrada com `secretbox`), `path_style` e `keep` (padrão 14, de 1 a 365). `apps.backup_target` e `databases.backup_target` guardam o nome do destino de cada app ou banco (`''` = só local). Remover um destino desliga quem o usava e não apaga nada no bucket.
+
+**Pacote `internal/s3`** (folha, só biblioteca padrão): assinatura SigV4 no cabeçalho (`Authorization`), testada com os vetores da documentação da AWS. Sobre `https` o corpo vai com `x-amz-content-sha256: UNSIGNED-PAYLOAD`; sobre `http` o painel calcula o SHA-256 real do arquivo (lendo-o duas vezes). Arquivos acima de 64 MiB sobem em partes de 64 MiB (`CreateMultipartUpload`, `UploadPart`, `Complete`; falha → `Abort`; a parte cresce se passaria de 10 000 partes). Há `List` (paginado), `Get`, `Delete` e `Check` (lista, grava e apaga `.brpanel-teste`). Estilo caminho (`https://host/bucket/chave`, padrão) ou subdomínio (`https://bucket.host/chave`). Redirecionamentos não são seguidos.
+
+**Chaves no bucket** (relativas ao `prefix` do destino): volumes em `apps/<app>/<volume>-AAAAMMDD-HHMMSS.tar.gz`; bancos em `db/<banco>/AAAAMMDD-HHMMSS.<ext>`. `deploy` e `dbengine` não importam `s3`: recebem `Upload`/`Download` (funções injetadas por `server.New`, que resolvem o destino pelo nome). Depois de cada backup local bem-sucedido, `Deployer.BackupVolumes` e `Manager.Backup` chamam `Upload`; ao final do envio o servidor aplica a **retenção**: lista só `<prefix>apps/<app>/` (ou `db/<banco>/`), agrupa por série (um volume, ou o banco todo) e apaga os mais antigos além de `keep`; nomes que não são de backup do painel nunca são apagados e nada fora da pasta é tocado. Falha no envio: o arquivo local fica, o log da app/banco registra o erro e sai o evento `backup_fail` (aviso nos canais de notificação).
+
+**Restaurar do S3**: `GET /api/backup-targets/files?app=NOME|db=NOME` lista o bucket (a página só consulta o bucket com `?remote=1`, para um destino fora do ar não travar a tela); `POST /apps/{name}/backup-fetch` e `POST /databases/{name}/backup-fetch` (`file=`) baixam o arquivo para a pasta local de backups, de onde a restauração normal (`volume-restore`, `restore`) faz o resto.
+
 ## Docker (runtime opcional): base em implementação
 
 O painel está ganhando um segundo runtime por app e por banco, o **Docker**, ao lado do systemd (decisões em

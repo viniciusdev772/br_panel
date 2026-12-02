@@ -113,6 +113,7 @@
         <span class="spacer"></span>
         {{template "dbaction" dict "name" .DB.Name "action" "backup" "csrf" .CSRF "icon" "backup" "label" "Fazer backup agora" "raised" true "disabled" (or (ne .DB.Status "ready") (ne .Busy ""))}}
       </div>
+      {{template "s3target" dict "base" (printf "/databases/%s" .DB.Name) "name" .DB.Name "csrf" .CSRF "targets" .Targets "cur" .CurTarget "remote" .Remote "shown" .RemoteShown "err" .RemoteErr "anchor" "backups"}}
       {{range .Backups}}
       <div class="backup-row">
         <div><strong>{{.Time.Format "02/01/2006 15:04:05"}}</strong> <span class="muted">· {{bytes .Size}} · {{.File}}</span></div>

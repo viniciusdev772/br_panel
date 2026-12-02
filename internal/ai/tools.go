@@ -15,18 +15,18 @@ import (
 // server and wait for the user, the rest are never offered to a model (secrets, login, self-update,
 // long waits). TestEveryCommandIsClassified fails when a new command is not listed.
 var (
-	free = set("status", "events", "apps list", "apps show", "apps logs", "dbs list", "dbs show", "templates list", "templates show", "cache status", "notify list")
+	free = set("status", "events", "apps list", "apps show", "apps logs", "dbs list", "dbs show", "templates list", "templates show", "cache status", "notify list", "backup-target list", "backup-target files")
 
 	confirm = set("apps create", "apps set", "apps deploy", "apps start", "apps stop", "apps restart", "apps delete",
 		"apps env-set", "apps env-unset", "apps domain-add", "apps domain-remove", "apps maintenance", "apps limits",
 		"dbs create", "dbs start", "dbs stop", "dbs restart", "dbs backup", "dbs delete",
-		"templates install", "cache prune", "cache clear", "notify test", "notify remove")
+		"templates install", "cache prune", "cache clear", "notify test", "notify remove", "backup-target test", "backup-target remove", "backup-target use", "backup-target fetch")
 
 	// withheld: they print or take secrets (env values, passwords, tokens, raw requests), act on the
 	// program itself, or block for minutes.
 	withheld = set("guide", "skills install", "version", "update", "help", "apps wait", "apps env", "apps auth-add", "apps auth-remove",
 		"dbs regenerate", "login", "logout", "whoami", "tokens list", "tokens create", "tokens revoke", "raw",
-		"notify add", "apps hook") // notify add carries addresses and tokens; apps hook prints a secret
+		"notify add", "apps hook", "backup-target add") // notify add carries addresses and tokens; apps hook prints a secret; backup-target add takes a secret key
 )
 
 func set(names ...string) map[string]bool {

@@ -260,6 +260,25 @@ CREATE TABLE notify_channels (
 	enabled INTEGER NOT NULL DEFAULT 1,
 	created INTEGER NOT NULL
 );
+`, `
+-- M13 is the scheduled-jobs migration (WP16, another track); this slot keeps M14 at its number.
+SELECT 1;
+`, `
+CREATE TABLE backup_targets (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	name       TEXT NOT NULL UNIQUE,
+	endpoint   TEXT NOT NULL,
+	region     TEXT NOT NULL DEFAULT 'us-east-1',
+	bucket     TEXT NOT NULL,
+	prefix     TEXT NOT NULL DEFAULT '',
+	access_key TEXT NOT NULL,
+	secret_key TEXT NOT NULL,
+	path_style INTEGER NOT NULL DEFAULT 1,
+	keep       INTEGER NOT NULL DEFAULT 14,
+	created    INTEGER NOT NULL
+);
+ALTER TABLE apps ADD COLUMN backup_target TEXT NOT NULL DEFAULT '';
+ALTER TABLE databases ADD COLUMN backup_target TEXT NOT NULL DEFAULT '';
 `}
 
 // Store is the panel's SQLite database: settings and apps.

@@ -33,6 +33,11 @@ type Manager struct {
 	Store    *store.Store
 	DataDir  string
 	Settings func() settings.Settings
+	// Upload copies a finished backup to the S3 destination called target under key
+	// ("db/<name>/<file>") and applies the destination's retention; Download brings one back.
+	// server.New sets both, so dbengine never imports the s3 package; nil means local only.
+	Upload   func(ctx context.Context, target, path, key string) error
+	Download func(ctx context.Context, target, key, dst string) error
 
 	mu       sync.Mutex
 	installs map[Kind]*installState
@@ -668,6 +673,7 @@ func (m *Manager) Backup(name, reason string) error {
 		}
 		m.prune(name)
 		m.recordT(store.TopicBackupOK, "info", "backup", name, "Backup concluído ("+reason+")")
+		m.uploadBackup(lf, name, file)
 	}()
 	return nil
 }
