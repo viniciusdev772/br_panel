@@ -248,6 +248,18 @@ CREATE TABLE registries (
 	password TEXT NOT NULL,
 	created  INTEGER NOT NULL
 );
+`, `
+ALTER TABLE apps ADD COLUMN deploy_token TEXT NOT NULL DEFAULT '';
+CREATE TABLE notify_channels (
+	id      INTEGER PRIMARY KEY AUTOINCREMENT,
+	name    TEXT NOT NULL UNIQUE,
+	kind    TEXT NOT NULL,
+	config  TEXT NOT NULL,
+	topics  TEXT NOT NULL DEFAULT '',
+	apps    TEXT NOT NULL DEFAULT '',
+	enabled INTEGER NOT NULL DEFAULT 1,
+	created INTEGER NOT NULL
+);
 `}
 
 // Store is the panel's SQLite database: settings and apps.

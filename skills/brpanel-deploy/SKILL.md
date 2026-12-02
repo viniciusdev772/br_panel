@@ -168,6 +168,27 @@ brpanel apps create --repo https://github.com/exemplo/mono --name mono-api --roo
   é feita no painel web; pela CLI, pergunte à pessoa quais pastas publicar.
 - Apps do mesmo repositório publicam uma de cada vez (fila). É normal demorar.
 
+## Receita 6: publicar pelo CI e receber avisos
+
+Para o pipeline de CI publicar a app sozinho, ative a URL de deploy. O segredo aparece **uma vez**:
+guarde-o no cofre do CI (secrets) e não o repita na conversa.
+
+```sh
+brpanel apps hook loja
+```
+
+No CI: `curl -fsS -X POST -H "Authorization: Bearer SEGREDO" https://PAINEL/hooks/deploy`
+(resposta `202`; segredo errado, trocado ou desativado dá `404`). Para trocar o segredo: `brpanel apps hook loja --regenerate`;
+para desligar: `brpanel apps hook loja --off`.
+
+Para ser avisado de deploys que falham, backups que não terminam e apps que caem, crie um canal
+e teste. O endereço do canal é segredo: peça à pessoa, não invente.
+
+```sh
+brpanel notify add equipe --type discord --url https://discord.com/api/webhooks/123/exemplo --topics deploy_fail,backup_fail
+brpanel notify test equipe
+```
+
 ## Apagar uma app
 
 ```sh

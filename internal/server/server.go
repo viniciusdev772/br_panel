@@ -71,6 +71,9 @@ type Server struct {
 	configured atomic.Bool
 	setupToken string // one-time token required by /setup, empty once configured
 	dummyHash  string // verified against when the user does not exist (timing parity)
+
+	hookFails *auth.Auth // lockout counter of the deploy URLs, apart from the login one
+	notifyQ   chan store.Event
 }
 
 // New builds a Server on top of an open store, loading the saved settings.
@@ -86,7 +89,7 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 		return nil, fmt.Errorf("chave de criptografia: %w", err)
 	}
 	st.UseKey(box)
-	s := &Server{cfg: cfg, store: st, auth: auth.New()}
+	s := &Server{cfg: cfg, store: st, auth: auth.New(), hookFails: auth.New(), notifyQ: make(chan store.Event, notifyQueue)}
 	s.auth.Persist(st) // sessions survive a restart (every panel update restarts it)
 	s.dep = deploy.New(st, cfg.DataDir, s.settings, s.githubApp)
 	s.node = nodeenv.New(filepath.Join(cfg.DataDir, "nvm"), func() string { return s.settings().AppUser }, func() string { return s.settings().NodeVersion })
@@ -111,6 +114,7 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.dbm.RunScheduler(ctx)
 	go s.dep.RunVolumeScheduler(ctx)
 	go s.serveCLI(ctx)
+	s.startNotifier(ctx)
 	if s.configured.Load() {
 		if s.settings().PanelDomain != "" {
 			go s.publishPanel()
@@ -201,7 +205,7 @@ func (s *Server) loadTemplates() error {
 		"join":  strings.Join,
 		"split": strings.Split,
 	}
-	for _, page := range []string{"login", "apps", "app_form", "app", "github", "github_create", "github_done", "settings", "database", "database_new", "cli", "templates", "template", "ai"} {
+	for _, page := range []string{"login", "apps", "app_form", "app", "github", "github_create", "github_done", "settings", "database", "database_new", "cli", "templates", "template", "ai", "integrations"} {
 		t, err := template.New("").Funcs(funcs).ParseFS(web.FS, "templates/layout.html", "templates/"+page+".html")
 		if err != nil {
 			return err
@@ -227,6 +231,13 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /cache/prune", s.protected(s.handleCachePrune))
 	mux.HandleFunc("POST /cache/clear", s.protected(s.handleCacheClear))
 	mux.HandleFunc("POST /webhooks/github", s.handleGitHubWebhook)
+	mux.HandleFunc("POST /hooks/deploy/{token}", s.handleDeployHook) // the secret in the path is the credential
+	mux.HandleFunc("POST /hooks/deploy", s.handleDeployHook)         // same, with Authorization: Bearer
+	mux.HandleFunc("GET /integrations", s.protected(s.handleIntegrations))
+	mux.HandleFunc("GET /api/notify", s.protected(s.handleAPINotify))
+	mux.HandleFunc("POST /notify", s.protected(s.handleNotifyAdd))
+	mux.HandleFunc("POST /notify/{id}/{action}", s.protected(s.handleNotifyAction))
+	mux.HandleFunc("POST /apps/{name}/hook", s.protected(s.handleHookManage))
 	mux.HandleFunc("GET /github", s.protected(s.handleGitHub))
 	mux.HandleFunc("POST /github/domain", s.protected(s.handleGitHubDomain))
 	mux.HandleFunc("POST /github/publish", s.protected(s.handleGitHubPublish))
@@ -357,7 +368,14 @@ type page struct {
 	Tokens       []store.Token
 	NewToken     string // shown once, right after creation
 	NewTokenName string
-	PanelHost    string
+	HookOn       bool   // the app has a deploy URL (app page)
+	HookBase     string // address CI calls, set only when the secret is shown
+
+	Channels    []notifyView // integrations page
+	NotifyKinds []string
+	TopicOpts   []topicOpt
+	AppNames    []string
+	PanelHost   string
 
 	SetupCode      string // setup only: code already known from the install link
 	AppUserDefault string // setup only: system user submitted silently with the form
@@ -478,7 +496,7 @@ func (s *Server) gate(next http.Handler) http.Handler {
 				return
 			}
 		} else if p != "/setup" && !strings.HasPrefix(p, "/static/") {
-			if p == "/webhooks/github" {
+			if p == "/webhooks/github" || isHookPath(p) {
 				http.NotFound(w, r)
 				return
 			}

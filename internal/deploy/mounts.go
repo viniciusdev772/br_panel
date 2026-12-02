@@ -247,7 +247,7 @@ func (d *Deployer) BackupVolumes(app, reason string) error {
 		dir := d.Paths.VolumeBackupDir(app)
 		if err := os.MkdirAll(dir, 0o750); err != nil {
 			fmt.Fprintf(log, "FALHOU: %v\n", err)
-			d.record(app, "Backup dos volumes falhou")
+			d.recordT(store.TopicBackupFail, "error", app, "Backup dos volumes falhou")
 			return
 		}
 		now := time.Now()
@@ -255,12 +255,12 @@ func (d *Deployer) BackupVolumes(app, reason string) error {
 			src := d.Paths.VolumeDir(app, mo.Name)
 			if err := archiveVolume(src, filepath.Join(dir, volume.FileName(mo.Name, now))); err != nil {
 				fmt.Fprintf(log, "%s: FALHOU: %v\n", mo.Name, err)
-				d.record(app, "Backup do volume "+mo.Name+" falhou")
+				d.recordT(store.TopicBackupFail, "error", app, "Backup do volume "+mo.Name+" falhou")
 				continue
 			}
 			volume.Prune(dir, mo.Name, maxVolumeBackups)
 			fmt.Fprintf(log, "%s: backup concluído\n", mo.Name)
-			d.record(app, "Backup do volume "+mo.Name+" concluído ("+reason+")")
+			d.recordT(store.TopicBackupOK, "info", app, "Backup do volume "+mo.Name+" concluído ("+reason+")")
 		}
 	}()
 	return nil
@@ -322,7 +322,7 @@ func (d *Deployer) RestoreVolume(app, file string) error {
 		fmt.Fprintf(log, "\n== restaurando o volume %s de %s ==\n", vol, file)
 		if err := d.restoreVolume(ctx, app, vol, path, log); err != nil {
 			fmt.Fprintf(log, "FALHOU: %v\n", err)
-			d.record(app, "Restauração do volume "+vol+" falhou")
+			d.recordT(store.TopicBackupFail, "error", app, "Restauração do volume "+vol+" falhou")
 			return
 		}
 		d.record(app, "Volume "+vol+" restaurado de "+file)
@@ -413,5 +413,12 @@ func (d *Deployer) volumeLog(app string) (io.Writer, func()) {
 func (d *Deployer) record(app, msg string) {
 	if d.Store != nil {
 		d.Store.AddEvent("backup", app, msg)
+	}
+}
+
+// recordT is record with the topic and level that notification channels filter on.
+func (d *Deployer) recordT(topic, level, app, msg string) {
+	if d.Store != nil {
+		d.Store.AddEventT(topic, level, "backup", app, msg)
 	}
 }

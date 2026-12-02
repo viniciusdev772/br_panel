@@ -29,6 +29,19 @@
       {{template "action" dict "name" .App.Name "action" "deploy-clean" "csrf" .CSRF "icon" "cleaning_services" "label" "Refazer do zero" "disabled" .App.Deploying "confirm" "Apagar o código baixado, as dependências instaladas e o cache deste app e refazer tudo? Demora mais que um deploy normal e o site pode oscilar durante o build. Os arquivos do Armazenamento não são apagados."}}
     </div>
   </div>
+  {{if and .NewToken .HookBase}}
+  <div class="notice" role="status">
+    <p><b>URL de deploy ativa.</b> Copie agora: o segredo não será mostrado de novo.</p>
+    <p class="muted">Recomendado (o segredo vai no cabeçalho, não no endereço):</p>
+    <pre class="codeblock">curl -fsS -X POST -H "Authorization: Bearer {{.NewToken}}" {{.HookBase}}/hooks/deploy</pre>
+    <p class="muted">Se a ferramenta não deixa mudar cabeçalhos, o segredo pode ir no caminho:</p>
+    <pre class="codeblock">curl -fsS -X POST {{.HookBase}}/hooks/deploy/{{.NewToken}}</pre>
+    <div class="actions">
+      {{template "btn" dict "kind" "filled" "icon" "content_copy" "copy" .NewToken "label" "Copiar o segredo"}}
+      {{template "btn" dict "kind" "tonal" "icon" "content_copy" "copy" (printf "curl -fsS -X POST -H \"Authorization: Bearer %s\" %s/hooks/deploy" .NewToken .HookBase) "label" "Copiar o comando"}}
+    </div>
+  </div>
+  {{end}}
 
   <div class="tabs"><md-tabs data-tabs aria-label="Seções da aplicação">
     <md-primary-tab data-tab="deploy" active>Deploy</md-primary-tab>
@@ -276,6 +289,20 @@
     <div class="card"><div class="card-body row-between">
       <div><strong>Configuração da aplicação</strong><p>Repositório, branch, comandos, porta, domínio e deploy automático.</p></div>
       {{template "btn" dict "kind" "outlined" "href" (printf "/apps/%s/edit" .App.Name) "icon" "edit" "label" "Editar"}}
+    </div></div>
+    <div class="card"><div class="card-body">
+      <div class="row-between">
+        <div><strong>URL de deploy (para CI)</strong><p>Um endereço secreto que publica esta aplicação quando recebe um <code>POST</code>. Use no fim do pipeline do GitHub Actions, GitLab CI etc. {{if .HookOn}}Está <b>ativa</b>.{{else}}Está desativada.{{end}}</p></div>
+        <div class="actions">
+          {{if .HookOn}}
+          <form method="post" action="/apps/{{.App.Name}}/hook" data-confirm="Gerar um novo segredo? O atual deixa de funcionar na hora."><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="regenerate">{{template "btn" dict "kind" "outlined" "type" "submit" "icon" "autorenew" "label" "Gerar novo segredo"}}</form>
+          <form method="post" action="/apps/{{.App.Name}}/hook" data-confirm="Desativar a URL de deploy? Quem a usa passa a receber 404."><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="off">{{template "btn" dict "kind" "outlined" "danger" true "type" "submit" "icon" "link_off" "label" "Desativar"}}</form>
+          {{else}}
+          <form method="post" action="/apps/{{.App.Name}}/hook"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="create">{{template "btn" dict "kind" "filled" "type" "submit" "icon" "link" "label" "Ativar"}}</form>
+          {{end}}
+        </div>
+      </div>
+      <p class="muted">O segredo só aparece uma vez, na hora de ativar ou trocar. Use <code>?clean=1</code> para refazer do zero. Para ser avisado do resultado, crie um canal em <a href="/integrations">Integrações</a>.</p>
     </div></div>
     <div class="card danger-zone"><div class="card-body row-between">
       <div><strong>Excluir aplicação</strong><p>Remove o serviço, o domínio no Nginx, os arquivos, os volumes e os backups. Não pode ser desfeito.</p></div>

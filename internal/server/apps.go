@@ -147,13 +147,20 @@ func (s *Server) appFor(w http.ResponseWriter, r *http.Request) (store.App, bool
 
 func (s *Server) handleApp(w http.ResponseWriter, r *http.Request) {
 	if a, ok := s.appFor(w, r); ok {
-		missing, optional := s.dep.MissingEnv(a)
-		st := s.dep.Status(a)
-		s.render(w, r, "app", page{Title: a.Name, App: a, EnvMissing: missing, EnvOptional: optional, PortNote: s.dep.PortNote(a.Name), Mono: s.dep.RepoScan(a.Name), State: st.State, Info: st.Info,
-			SSL: a.Domain != "" && nginx.FromSettings(s.settings()).HasCert(a.Domain), VarGroups: s.varGroups(), Bdg: appBadge(a.Kind),
-			Mounts: s.store.ListMounts(a.Name), VolumeBackups: s.dep.VolumeBackups(a.Name),
-			VolumeSchedule: s.store.VolumeBackup(a.Name), VolumeBusy: s.dep.VolumeBusy(a.Name)})
+		s.render(w, r, "app", s.appPage(a))
 	}
+}
+
+// appPage is everything the app page shows; handlers that answer a POST with the page itself
+// (a secret shown once) start from it.
+func (s *Server) appPage(a store.App) page {
+	missing, optional := s.dep.MissingEnv(a)
+	st := s.dep.Status(a)
+	return page{Title: a.Name, App: a, EnvMissing: missing, EnvOptional: optional, PortNote: s.dep.PortNote(a.Name), Mono: s.dep.RepoScan(a.Name), State: st.State, Info: st.Info,
+		SSL: a.Domain != "" && nginx.FromSettings(s.settings()).HasCert(a.Domain), VarGroups: s.varGroups(), Bdg: appBadge(a.Kind),
+		Mounts: s.store.ListMounts(a.Name), VolumeBackups: s.dep.VolumeBackups(a.Name),
+		VolumeSchedule: s.store.VolumeBackup(a.Name), VolumeBusy: s.dep.VolumeBusy(a.Name),
+		HookOn: s.store.HasDeployToken(a.Name)}
 }
 
 func (s *Server) handleEditForm(w http.ResponseWriter, r *http.Request) {

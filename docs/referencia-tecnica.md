@@ -318,6 +318,22 @@ Na página **GitHub** do painel:
 O webhook valida `X-Hub-Signature-256` (HMAC-SHA256, tempo constante). Pushes durante um deploy geram uma
 nova execução ao final.
 
+## Notificações e URL de deploy (CI)
+
+**Canais** (`/integrations`, `brpanel notify ...`): `kind` = `discord`, `slack`, `telegram`, `ntfy` ou `webhook`. A configuração (endereço, token, chat) fica em `notify_channels.config`, JSON cifrado com `secretbox`. O `Store` entrega cada evento com assunto (`AddEventT`) a uma fila de envio de `server` (2 trabalhadores, 128 eventos; o excedente é descartado e continua no feed de atividades). Assuntos: `deploy_ok`, `deploy_fail`, `rollback`, `backup_fail`, `backup_ok`, `unhealthy`, `oom`, `crash`, `job_fail`, `disk_low`. Sem assuntos escolhidos o canal recebe todos menos `backup_ok`; o filtro de aplicações compara com o recurso do evento (app ou banco).
+
+| Tipo | Endereço | Corpo / cabeçalhos |
+|---|---|---|
+| Discord | `https://discord.com/api/webhooks/…` | JSON `username`, `content`, `embeds[0]` (`title`, `description`, `color`, `timestamp`), `allowed_mentions` vazio |
+| Slack | `https://hooks.slack.com/services/…` | JSON `{"text": "*Título* — app\nmensagem"}` |
+| Telegram | token do bot + chat (número ou `@canal`) | `POST api.telegram.org/bot<token>/sendMessage` com `chat_id`, `text` |
+| ntfy | `https://servidor/<tópico>` (+ token opcional) | corpo = mensagem; `Title`, `Priority` (high/default/low), `Tags`; `Authorization: Bearer` se houver token |
+| Webhook | qualquer `https://…` | JSON `{"event","app","message","time"}` (RFC 3339 UTC) |
+
+Cada tentativa tem 5 s e há uma repetição em erro de rede, 429 ou 5xx. A opção `--private` (ntfy e webhook) aceita `http` e endereços da rede interna.
+
+**URL de deploy** (`brpanel apps hook NOME`, aba Configurações da app): `POST /hooks/deploy` com `Authorization: Bearer brd_…` (ou `POST /hooks/deploy/<segredo>`). Responde `202` com texto; `?clean=1` refaz do zero; se já há um deploy rodando, marca um deploy pendente para depois dele (como um push durante um deploy). Segredo errado, trocado ou desativado: `404`; 5 falhas do mesmo IP: `429` por 1 minuto (contador separado do login). Modelo de ameaça em `docs/security.md`.
+
 ## Docker (runtime opcional): base em implementação
 
 O painel está ganhando um segundo runtime por app e por banco, o **Docker**, ao lado do systemd (decisões em

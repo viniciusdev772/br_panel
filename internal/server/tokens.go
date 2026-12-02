@@ -49,7 +49,7 @@ func (s *Server) authToken(r *http.Request) (store.Token, bool) {
 // skipping the CSRF field for it is safe.
 func (s *Server) cliAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if hasBearer(r) && !viaCLI(r) {
+		if hasBearer(r) && !viaCLI(r) && !isHookPath(r.URL.Path) { // the deploy URL has its own credential
 			ip := auth.ClientIP(r)
 			if s.auth.Locked(ip) {
 				writeJSONStatus(w, http.StatusTooManyRequests, map[string]string{"error": "muitas tentativas; aguarde um minuto"})

@@ -42,6 +42,7 @@ Convenção: em `NOME` você coloca o nome da app ou do banco; `--opção VALOR`
 | `apps restart NOME` | Reinicia (com várias instâncias, uma por vez) | | `brpanel apps restart loja` |
 | `apps logs NOME` | Mostra o log | `--kind service` (app rodando) ou `--kind deploy` (último deploy), `--lines N` (10 a 5000) | `brpanel apps logs loja --kind deploy --lines 100` |
 | `apps delete NOME` | Exclui a app, o serviço, o site **e as pastas de armazenamento com os backups delas**. Não apaga bancos | `--yes` obrigatório | `brpanel apps delete loja --yes` |
+| `apps hook NOME` | URL de deploy para CI: ativa e mostra o segredo **uma vez** (é segredo, não repita na conversa) | `--regenerate` (troca o segredo), `--off` (desativa) | `brpanel apps hook loja` |
 
 **Opções de configuração** (valem em `apps create` e `apps set`): `--branch BRANCH` (padrão `main`),
 `--root PASTA` (monorepo: pasta da app no repositório, como `apps/web`), `--watch PADROES` (monorepo:
@@ -103,6 +104,15 @@ diante; 100 = uma CPU), `--rate-limit REQ_S` (0 = desligado), `--auto-deploy` / 
 | `tokens list` | Lista os tokens (o segredo nunca volta) | | `brpanel tokens list` |
 | `tokens create` | Cria um token; o segredo aparece só desta vez | `--name NOME` obrigatória | `brpanel tokens create --name notebook` |
 | `tokens revoke ID` | Revoga um token na hora (ID vem de `tokens list`) | `--yes` obrigatório | `brpanel tokens revoke 2 --yes` |
+
+## Notificações
+
+| Comando | Para quê | Opções | Exemplo |
+|---|---|---|---|
+| `notify list` | Lista os canais de aviso (endereços e tokens nunca aparecem) | | `brpanel notify list` |
+| `notify add NOME` | Cria um canal (Discord, Slack, Telegram, ntfy ou webhook). Sem `--topics`, recebe tudo menos "backup concluído" | `--type` (`discord`, `slack`, `telegram`, `ntfy`, `webhook`) obrigatória, `--url ENDERECO` (https), `--token TOKEN`, `--chat ID`, `--topics LISTA`, `--apps LISTA`, `--private` (ntfy/webhook em rede interna) | `brpanel notify add equipe --type discord --url https://discord.com/api/webhooks/123/exemplo --topics deploy_fail,backup_fail` |
+| `notify test NOME` | Envia uma mensagem de teste e diz se chegou | | `brpanel notify test equipe` |
+| `notify remove NOME` | Remove o canal | `--yes` obrigatório | `brpanel notify remove equipe --yes` |
 
 ## Cache de builds
 

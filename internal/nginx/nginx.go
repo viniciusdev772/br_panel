@@ -162,12 +162,21 @@ func (s Site) readTimeout() int {
 	return defaultReadTimeout
 }
 
-// proxyLocation is the location block that forwards to the app.
+// proxyLocation is the location block that forwards to the app. The panel's own vhost also gets
+// a block for the deploy URLs (/hooks/deploy/<secret>) that does not log the request, so the
+// secret in the path never reaches the access log.
 func proxyLocation(s Site) string {
+	var loc string
 	if s.balanced() {
-		return fmt.Sprintf(proxyBlock, s.group(), "$brpanel_connection_keepalive", retryDirectives, s.readTimeout())
+		loc = fmt.Sprintf(proxyBlock, s.group(), "$brpanel_connection_keepalive", retryDirectives, s.readTimeout())
+	} else {
+		loc = fmt.Sprintf(proxyBlock, s.Upstream, "$brpanel_connection_upgrade", "", s.readTimeout())
 	}
-	return fmt.Sprintf(proxyBlock, s.Upstream, "$brpanel_connection_upgrade", "", s.readTimeout())
+	if s.Key == "_panel" {
+		hook := strings.Replace(loc, "    location / {\n", "    location ^~ /hooks/deploy/ {\n        access_log off;\n", 1)
+		return hook + loc
+	}
+	return loc
 }
 
 // prelude holds what must live outside the server blocks (http context): the upstream group and

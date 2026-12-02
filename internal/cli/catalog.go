@@ -131,6 +131,10 @@ var Catalog = []Cmd{
 	{Group: "Aplicações", Name: "apps delete", Aliases: []string{"delete", "rm"}, Args: "NOME", Min: 1, Danger: true,
 		Summary:  "Exclui a aplicação, o serviço, o site e as pastas de armazenamento (volumes) com os backups delas. Não apaga bancos.",
 		Examples: []string{"brpanel apps delete loja --yes"}},
+	{Group: "Aplicações", Name: "apps hook", Args: "NOME", Min: 1,
+		Summary:  "URL de deploy para CI: um segredo que, com POST em /hooks/deploy, publica a app. Sem opções, ativa e mostra o segredo UMA vez (é segredo: não repita em conversas).",
+		Flags:    []Flag{{"regenerate", "", "troca o segredo (o antigo para de funcionar)"}, {"off", "", "desativa a URL de deploy"}},
+		Examples: []string{"brpanel apps hook loja", "brpanel apps hook loja --regenerate", "brpanel apps hook loja --off"}},
 
 	{Group: "Variáveis", Name: "apps env", Args: "NOME", Min: 1, Summary: "Mostra as variáveis de ambiente (cuidado: podem ter segredos).", Examples: []string{"brpanel apps env loja"}},
 	{Group: "Variáveis", Name: "apps env-set", Args: "NOME CHAVE=VALOR [CHAVE=VALOR ...]", Min: 2,
@@ -180,6 +184,19 @@ var Catalog = []Cmd{
 			{"version", "VERSAO", "versão a instalar (padrão: a do template; veja templates show)"}, {"wait", "", "espera a instalação terminar e diz se deu certo"},
 			{"timeout", "SEGUNDOS", "com --wait: tempo máximo (padrão 600)"}},
 		Examples: []string{"brpanel templates install n8n --domain flows.example.com --wait", "brpanel install gitea --name git"}},
+
+	{Group: "Notificações", Name: "notify list", Aliases: []string{"notify"}, Summary: "Lista os canais de aviso (Discord, Slack, Telegram, ntfy, webhook). Endereços e tokens nunca aparecem.", Examples: []string{"brpanel notify list"}},
+	{Group: "Notificações", Name: "notify add", Args: "NOME", Min: 1,
+		Summary: "Cria um canal que recebe avisos de deploy, backup, queda, falta de memória e tarefas. Sem --topics, recebe tudo menos \"backup concluído\".",
+		Flags: []Flag{{"type", "discord|slack|telegram|ntfy|webhook", "onde enviar (obrigatório)"}, {"url", "ENDERECO", "discord, slack, ntfy (com o tópico) ou webhook; precisa ser https"},
+			{"token", "TOKEN", "telegram: token do bot; ntfy: token de um tópico protegido"}, {"chat", "ID", "telegram: número do chat ou @canal"},
+			{"topics", "LISTA", "assuntos separados por vírgula: deploy_ok,deploy_fail,rollback,backup_fail,backup_ok,unhealthy,oom,crash,job_fail,disk_low"},
+			{"apps", "LISTA", "só de estas apps ou bancos, separados por vírgula (padrão: todos)"},
+			{"private", "", "ntfy ou webhook num servidor seu: aceita http e endereços da rede interna"}},
+		Examples: []string{"brpanel notify add equipe --type discord --url https://discord.com/api/webhooks/123/exemplo --topics deploy_fail,backup_fail",
+			"brpanel notify add celular --type ntfy --url https://ntfy.sh/meu-topico-secreto --apps loja"}},
+	{Group: "Notificações", Name: "notify test", Args: "NOME", Min: 1, Summary: "Envia uma mensagem de teste pelo canal e diz se chegou.", Examples: []string{"brpanel notify test equipe"}},
+	{Group: "Notificações", Name: "notify remove", Aliases: []string{"notify delete"}, Args: "NOME", Min: 1, Danger: true, Summary: "Remove o canal.", Examples: []string{"brpanel notify remove equipe --yes"}},
 
 	{Group: "Acesso remoto", Name: "login", Args: "[SERVIDOR]",
 		Summary: "Conecta esta máquina a um painel remoto (IP ou domínio) com um token. Depois, todos os comandos passam a controlar esse servidor.",
@@ -258,7 +275,7 @@ var firstWord = map[string]string{
 	"app": "apps", "application": "apps", "aplicacao": "apps", "aplicacoes": "apps", "aplicação": "apps", "aplicações": "apps",
 	"db": "dbs", "database": "dbs", "databases": "dbs", "banco": "dbs", "bancos": "dbs",
 	"event": "events", "evento": "events", "eventos": "events",
-	"token": "tokens", "entrar": "login", "sair": "logout", "template": "templates", "modelo": "templates", "modelos": "templates",
+	"token": "tokens", "notification": "notify", "notifications": "notify", "notificacao": "notify", "notificacoes": "notify", "aviso": "notify", "avisos": "notify", "entrar": "login", "sair": "logout", "template": "templates", "modelo": "templates", "modelos": "templates",
 	"ajuda": "help", "--help": "help", "-h": "help", "-help": "help", "guia": "guide",
 }
 

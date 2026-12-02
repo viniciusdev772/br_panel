@@ -104,3 +104,16 @@ type CacheItem struct {
 	Label string `json:"label"`
 	Bytes int64  `json:"bytes"`
 }
+
+// NotifyInfo is the JSON the panel serves at /api/notify: a notification channel without its
+// address or token.
+type NotifyInfo struct {
+	ID      int64    `json:"id"`
+	Name    string   `json:"name"`
+	Kind    string   `json:"kind"`
+	Target  string   `json:"target"`
+	Topics  []string `json:"topics"`
+	Apps    []string `json:"apps"`
+	Enabled bool     `json:"enabled"`
+	Broken  bool     `json:"broken,omitempty"`
+}

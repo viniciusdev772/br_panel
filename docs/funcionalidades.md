@@ -76,6 +76,12 @@ Com o aplicativo do GitHub conectado, cada vez que você envia uma mudança ao r
 
 Repositórios privados também funcionam. O painel só recebe uma permissão de leitura, que expira em uma hora.
 
+## Avisos e publicação pelo CI
+
+Na tela **Integrações** você cria canais para receber um aviso quando um deploy termina ou falha, um backup não conclui, uma aplicação cai, fica sem memória ou sem saúde: Discord, Slack, Telegram, ntfy ou qualquer sistema que aceite um webhook. Cada canal pode escolher os assuntos e as aplicações que lhe interessam, tem botão de teste e pode ser desligado sem apagar. Os endereços e tokens ficam guardados cifrados e não aparecem de novo.
+
+Na aba **Configurações** de cada aplicação há a **URL de deploy**: um segredo que publica a aplicação quando recebe um `POST`, para usar no fim de um pipeline de CI (GitHub Actions, GitLab CI…). O segredo aparece uma única vez; dá para trocá-lo ou desativá-lo a qualquer momento.
+
 ## Programas prontos
 
 Em Templates você instala programas conhecidos sem configurar nada:

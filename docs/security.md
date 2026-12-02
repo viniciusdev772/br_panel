@@ -3,7 +3,7 @@
 ## Modelo de ameaças
 - O painel roda como root e **executa código de repositórios Git** (build e início). Quem controla um repositório cadastrado controla o que roda como o usuário das aplicações. Use um repositório em que você confia e o usuário sem privilégios (Configurações).
 - Quem acessa o painel como admin tem execução de código no servidor (comandos de build/início são definidos por ele).
-- A internet vê: `/setup` (só antes de configurar, com token), `/login`, `/static/*` `/webhooks/github` (com HMAC) e `/github/app/callback` (só com o `state` de uso único gerado para o admin logado).
+- A internet vê: `/setup` (só antes de configurar, com token), `/login`, `/static/*`, `/webhooks/github` (com HMAC), `/hooks/deploy` (com o segredo da app, veja abaixo) e `/github/app/callback` (só com o `state` de uso único gerado para o admin logado).
 
 ## Controles
 | Risco | Controle | Onde |
@@ -40,3 +40,8 @@
 - Repositórios privados via SSH exigem uma chave de deploy gerenciada manualmente.
 
 Para reportar uma vulnerabilidade, veja `SECURITY.md`.
+
+## URL de deploy (CI) e notificações
+- **`/hooks/deploy`** é o segundo POST fora de `protected()` (o primeiro é o webhook do GitHub). O segredo (`brd_` + 256 bits aleatórios) vale por app, aparece **uma vez** e só o SHA-256 fica no banco; a comparação final é em tempo constante (`auth.ConstEqual`). A forma documentada é `Authorization: Bearer <segredo>` em `POST /hooks/deploy`; `POST /hooks/deploy/<segredo>` existe para ferramentas que não mexem em cabeçalhos, e por isso o Nginx do painel serve esse caminho com `access_log off` (vhosts do painel gerados antes desta versão ganham o bloco ao republicar o painel). O painel em si não registra caminhos de requisição.
+- Segredo desconhecido, trocado ou desativado responde sempre **404** (sem oráculo). Falhas contam num bloqueio **separado do login** (5 falhas por IP, 1 minuto, resposta 429), para que quem erra tokens atrás do mesmo NAT não tranque o admin. Corpo máximo de 1 KiB, ignorado. Vazou o segredo: gere outro na aba Configurações da app (o antigo morre na hora) ou desative. Quem tem o segredo só consegue **pedir um deploy** do que já está cadastrado; não escolhe código nem comandos.
+- **Notificações**: o endereço de cada canal (Discord, Slack, ntfy, webhook) e o token (Telegram) são segredos de quem recebe: ficam no banco **cifrados** com a chave do painel (`secret.key`), nunca voltam pela tela, pela API ou pela CLI e não entram em log (o erro de envio não repete o endereço). O envio é só `https` (Discord e Slack só aceitam o host oficial), recusa conectar a endereços privados, de loopback ou link-local, segue no máximo 3 redirecionamentos e só dentro do mesmo host, e tem limite de 5 s por tentativa (uma repetição). A opção "rede privada" (só ntfy e webhook) libera http e endereços internos para um servidor seu: quem cria o canal já é admin. O envio é em segundo plano, com fila limitada; um canal fora do ar nunca atrasa um deploy.

@@ -181,6 +181,10 @@ O checkout `<data>/apps/<app>/src` é reaproveitado (`git fetch --depth 1` + `re
 | `GET /github/app/new` | sessão | Página que envia o manifest do App ao GitHub (CSP relaxada só aqui) |
 | `GET /github/app/callback` | `state` de uso único | Retorno do GitHub: troca o `code` pelas credenciais do App e as salva |
 | `POST /webhooks/github` | HMAC do GitHub | Eventos `ping` e `push` |
+| `POST /hooks/deploy`, `POST /hooks/deploy/{token}` | segredo da app (SHA-256) | Dispara o deploy da app dona do segredo; 404 para qualquer segredo inválido; bloqueio de falhas próprio |
+| `GET /integrations`, `GET /api/notify` | sessão | Tela e JSON dos canais de notificação (sem endereço nem token) |
+| `POST /notify`, `POST /notify/{id}/{delete\|test\|toggle}` | sessão + CSRF | Cria, remove, testa e liga/desliga um canal |
+| `POST /apps/{name}/hook` | sessão + CSRF | `action=create\|regenerate\|off`: gerencia a URL de deploy; o segredo é mostrado uma vez |
 | `GET /static/*` | — | CSS/JS embutidos |
 
 ## Diretório de dados (`-data`, padrão `/var/lib/brpanel`)
