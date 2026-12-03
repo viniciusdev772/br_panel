@@ -1,0 +1,962 @@
+"use client";
+
+import { Alert, Button, Description, FieldError, Input, Label, SearchField, Skeleton, Spinner, Switch, TextField } from "@heroui/react";
+import { ArrowLeft, ArrowRight, Box, Database, GitBranch, LayoutTemplate, Lock, Plus, Sparkles, X } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import useSWR from "swr";
+import { Choice } from "@/components/choice";
+import { FormError } from "@/components/form-error";
+import { act, errorText, getJSON } from "@/lib/api";
+import { useSession } from "@/lib/session";
+import type { Detection, GitHubRepo, NewProjectInfo, TemplateInfo } from "@/lib/types";
+
+// "Novo projeto" (DESIGN.md, Assistente): one question per screen, the panel detects and the person
+// confirms, and every screen has a "do it later". It ends in the same POST /apps the classic form,
+// the CLI and the assistant use; nothing here is a rule of its own except friendlier checks.
+
+type Step = "kind" | "template" | "repo" | "detect" | "vars" | "address" | "review";
+type Address = "auto" | "domain" | "later";
+type EnvRow = { id: number; key: string; value: string; required: boolean; found: boolean };
+
+// The GitHub path, in order; the progress bar counts these.
+const path: Step[] = ["repo", "detect", "vars", "address", "review"];
+
+const nameRe = /^[a-z][a-z0-9-]{1,31}$/;
+const envKeyRe = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const domainRe = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/;
+const branchRe = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/;
+const nodeTools = ["node", "npm", "pnpm", "yarn"];
+
+function freeName(base: string, taken: string[]): string {
+  let n = base.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^[^a-z]+/, "").replace(/-+$/, "").slice(0, 32).replace(/-+$/, "");
+  if (!nameRe.test(n)) n = "projeto";
+  if (!taken.includes(n)) return n;
+  for (let i = 2; i < 100; i++) {
+    const c = `${n.slice(0, 29)}-${i}`;
+    if (!taken.includes(c)) return c;
+  }
+  return n;
+}
+
+function repoLabel(repo: string): string {
+  return repo.replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "");
+}
+
+function repoError(repo: string): string {
+  const r = repo.trim();
+  if (!r) return "Informe o endereço do repositório.";
+  if (/\s/.test(r) || r.startsWith("-")) return "O endereço não pode ter espaços.";
+  if (!/^(https:\/\/|ssh:\/\/|git@[^:]+:)/.test(r)) return "Use um endereço que comece com https://, como https://github.com/voce/projeto.";
+  if (/^https:\/\/[^/]*@/.test(r)) return "Não coloque usuário ou senha no endereço. Para repositórios privados, conecte o GitHub em Configurações.";
+  return "";
+}
+
+export default function NewProjectPage() {
+  const { data: session } = useSession();
+  const { data: info } = useSWR("/api/v1/new-project", getJSON<NewProjectInfo>);
+  const [step, setStep] = useState<Step>("kind");
+  const [kind, setKind] = useState("github");
+
+  const [repo, setRepo] = useState("");
+  const [branch, setBranch] = useState("main");
+  const [root, setRoot] = useState("");
+
+  const [det, setDet] = useState<Detection | null>(null);
+  const [detecting, setDetecting] = useState(false);
+  const [detectError, setDetectError] = useState("");
+  const [pickRoot, setPickRoot] = useState(false);
+
+  const [editing, setEditing] = useState(false);
+  const [build, setBuild] = useState("");
+  const [start, setStart] = useState("");
+  const [port, setPort] = useState("");
+
+  const [env, setEnv] = useState<EnvRow[]>([]);
+  const [address, setAddress] = useState<Address>("auto");
+  const [domain, setDomain] = useState("");
+  const [name, setName] = useState("");
+  const [nameEdited, setNameEdited] = useState(false);
+  const [autoDeploy, setAutoDeploy] = useState(true);
+  const [publishing, setPublishing] = useState(false);
+  const [publishError, setPublishError] = useState("");
+
+  // The Início page links straight to a path: /new/?de=github or ?de=modelo.
+  useEffect(() => {
+    const de = new URLSearchParams(window.location.search).get("de");
+    if (de === "github") setStep("repo");
+    if (de === "modelo") {
+      setKind("template");
+      setStep("template");
+    }
+  }, []);
+
+  useEffect(() => {
+    if (info && !info.auto_base) setAddress((a) => (a === "auto" ? "later" : a));
+  }, [info]);
+
+  useEffect(() => {
+    window.scrollTo({ top: 0 });
+  }, [step]);
+
+  const taken = useMemo(() => info?.taken ?? [], [info]);
+
+  const detect = async (opts: { root?: string; ai?: boolean } = {}) => {
+    const dir = opts.root ?? root;
+    setStep("detect");
+    setDetecting(true);
+    setDetectError("");
+    setPickRoot(false);
+    try {
+      const d = (await act("/apps/detect", { repo: repo.trim(), branch: branch.trim() || "main", root_dir: dir, ai: opts.ai ? "1" : undefined })) as unknown as Detection;
+      setDet(d);
+      setRoot(d.root ?? dir);
+      setBuild(d.build ?? "");
+      setStart(d.start ?? "");
+      setPort("");
+      setEditing(!d.kind && !(d.apps?.length && !dir));
+      if (!nameEdited) setName(freeName(d.name || repoLabel(repo).split("/").pop() || "projeto", taken));
+      // Keys found in the code come first, values the person already typed are kept.
+      setEnv((rows) => {
+        const typed = new Map(rows.map((r) => [r.key, r]));
+        const found: EnvRow[] = (d.env_vars ?? []).map((v, i) => ({ id: i, key: v.name, value: typed.get(v.name)?.value ?? "", required: v.required, found: true }));
+        const extra = rows.filter((r) => !r.found && !found.some((f) => f.key === r.key));
+        return [...found, ...extra.map((r, i) => ({ ...r, id: found.length + i }))];
+      });
+    } catch (e) {
+      setDet(null);
+      setDetectError(errorText(e));
+    } finally {
+      setDetecting(false);
+    }
+  };
+
+  // Commands go to the panel only when they differ from what it would detect again at publish time:
+  // left empty, the deploy detects (and installs Node.js when the project needs it).
+  const commandFields = () => {
+    const out: Record<string, string> = {};
+    const known = det?.kind && !det.ai;
+    if (!known || start.trim() !== (det?.start ?? "")) {
+      out.start_cmd = start.trim();
+      out.build_cmd = build.trim();
+    } else if (build.trim() !== (det?.build ?? "")) {
+      out.build_cmd = build.trim();
+    }
+    if (port.trim()) out.port = port.trim();
+    return out;
+  };
+
+  const isGitHub = /^(https:\/\/github\.com\/|git@github\.com:)/.test(repo.trim());
+  const canAutoDeploy = !!info?.github && isGitHub;
+
+  const publish = async () => {
+    setPublishing(true);
+    setPublishError("");
+    try {
+      await act("/apps", {
+        name,
+        repo: repo.trim(),
+        branch: branch.trim() || "main",
+        root_dir: root,
+        domain: address === "auto" ? "auto" : address === "domain" ? domain.trim().toLowerCase() : "",
+        env: env
+          .filter((r) => r.key && r.value)
+          .map((r) => `${r.key}=${r.value}`)
+          .join("\n"),
+        auto_deploy: canAutoDeploy && autoDeploy,
+        ...commandFields(),
+      });
+      // The project page is a template page served for any name: a full load, not a client route.
+      window.location.assign(`/app/apps/${encodeURIComponent(name)}/`);
+    } catch (e) {
+      setPublishError(errorText(e));
+      setPublishing(false);
+    }
+  };
+
+  const index = path.indexOf(step);
+  const progress = step === "kind" || step === "template" ? 0 : index + 1;
+
+  return (
+    <div className="mx-auto max-w-[640px]">
+      <div className="mb-8 h-1 overflow-hidden rounded-full bg-default" role="progressbar" aria-label="Progresso" aria-valuemin={0} aria-valuemax={path.length} aria-valuenow={progress}>
+        <div className="h-full rounded-full bg-accent transition-[width] duration-300 ease-out" style={{ width: `${Math.max(4, (progress / path.length) * 100)}%` }} />
+      </div>
+
+      {step === "kind" && <KindStep kind={kind} setKind={setKind} onNext={(k) => (k === "template" ? setStep("template") : setStep("repo"))} />}
+
+      {step === "template" && <TemplateStep onBack={() => setStep("kind")} />}
+
+      {step === "repo" && (
+        <RepoStep
+          github={!!info?.github}
+          loadingInfo={!info}
+          repo={repo}
+          setRepo={(r) => {
+            setRepo(r);
+            setRoot("");
+            setDet(null);
+          }}
+          branch={branch}
+          setBranch={setBranch}
+          onBack={() => setStep("kind")}
+          onNext={() => detect({ root: "" })}
+        />
+      )}
+
+      {step === "detect" && (
+        <DetectStep
+          repo={repo}
+          det={det}
+          detecting={detecting}
+          error={detectError}
+          aiReady={!!session?.aiReady}
+          pickRoot={pickRoot}
+          setPickRoot={setPickRoot}
+          root={root}
+          editing={editing}
+          setEditing={setEditing}
+          build={build}
+          setBuild={setBuild}
+          start={start}
+          setStart={setStart}
+          port={port}
+          setPort={setPort}
+          onRetry={(o) => detect(o)}
+          onBack={() => setStep("repo")}
+          onNext={() => setStep("vars")}
+        />
+      )}
+
+      {step === "vars" && <VarsStep env={env} setEnv={setEnv} onBack={() => setStep("detect")} onNext={() => setStep("address")} />}
+
+      {step === "address" && (
+        <AddressStep
+          autoBase={info?.auto_base ?? ""}
+          name={name}
+          address={address}
+          setAddress={setAddress}
+          domain={domain}
+          setDomain={setDomain}
+          onBack={() => setStep("vars")}
+          onNext={() => setStep("review")}
+        />
+      )}
+
+      {step === "review" && (
+        <ReviewStep
+          name={name}
+          setName={(n) => {
+            setName(n);
+            setNameEdited(true);
+          }}
+          taken={taken}
+          repo={repo}
+          branch={branch}
+          root={root}
+          det={det}
+          start={start}
+          envCount={env.filter((r) => r.key && r.value).length}
+          missingRequired={env.filter((r) => r.required && !r.value).map((r) => r.key)}
+          address={address}
+          domain={domain}
+          autoBase={info?.auto_base ?? ""}
+          canAutoDeploy={canAutoDeploy}
+          autoDeploy={autoDeploy}
+          setAutoDeploy={setAutoDeploy}
+          publishing={publishing}
+          error={publishError}
+          goTo={setStep}
+          onPublish={publish}
+        />
+      )}
+    </div>
+  );
+}
+
+// ---- frame ----
+
+function StepFrame({
+  title,
+  lead,
+  children,
+  onBack,
+  backLabel = "Voltar",
+  action,
+}: {
+  title: ReactNode;
+  lead?: ReactNode;
+  children: ReactNode;
+  onBack?: () => void;
+  backLabel?: string;
+  action?: ReactNode;
+}) {
+  return (
+    <section aria-labelledby="passo" className="flex flex-col gap-6">
+      <header>
+        <h1 id="passo" className="text-[28px] leading-[34px] font-[650] tracking-[-0.01em] text-balance">
+          {title}
+        </h1>
+        {lead && <p className="mt-2 text-pretty text-muted">{lead}</p>}
+      </header>
+      {children}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-separator pt-5">
+        {onBack ? (
+          <Button variant="ghost" onPress={onBack}>
+            <ArrowLeft className="size-4" />
+            {backLabel}
+          </Button>
+        ) : (
+          <Link href="/" className="no-underline">
+            <Button variant="ghost">
+              <ArrowLeft className="size-4" />
+              Início
+            </Button>
+          </Link>
+        )}
+        {action}
+      </div>
+    </section>
+  );
+}
+
+function Next({ onPress, isDisabled, children = "Continuar" }: { onPress: () => void; isDisabled?: boolean; children?: ReactNode }) {
+  return (
+    <Button onPress={onPress} isDisabled={isDisabled}>
+      {children}
+      <ArrowRight className="size-4" />
+    </Button>
+  );
+}
+
+// ---- 1. what ----
+
+function KindStep({ kind, setKind, onNext }: { kind: string; setKind: (k: string) => void; onNext: (k: string) => void }) {
+  const go = () => {
+    // Not in the new interface yet: the classic forms.
+    if (kind === "docker") window.location.assign("/apps/new?runtime=docker");
+    else if (kind === "database") window.location.assign("/databases/new");
+    else onNext(kind);
+  };
+  return (
+    <StepFrame title="O que você quer colocar no ar?" lead="Escolha um caminho. Dá para mudar tudo depois." action={<Next onPress={go} />}>
+      <Choice
+        name="tipo"
+        labelledBy="passo"
+        value={kind}
+        onChange={setKind}
+        options={[
+          { value: "github", icon: GitBranch, title: "Do GitHub", text: "Aponte para o repositório. O painel descobre como rodar e publica.", recommended: true },
+          { value: "template", icon: LayoutTemplate, title: "Modelo pronto", text: "n8n, Uptime Kuma, WordPress e outros, já configurados." },
+          { value: "docker", icon: Box, title: "Imagem Docker", text: "Uma imagem pronta, como nginx ou ghcr.io/voce/app. Abre na interface clássica." },
+          { value: "database", icon: Database, title: "Banco de dados", text: "PostgreSQL, MySQL, MongoDB ou Redis, já com senha e backup. Abre na interface clássica." },
+        ]}
+      />
+    </StepFrame>
+  );
+}
+
+// ---- template ----
+
+function TemplateStep({ onBack }: { onBack: () => void }) {
+  const { data, error } = useSWR("/api/templates", getJSON<TemplateInfo[]>);
+  return (
+    <StepFrame title="Qual modelo você quer instalar?" lead="A instalação abre na interface clássica, com as perguntas de cada modelo." onBack={onBack}>
+      {error ? (
+        <FormError message={errorText(error)} />
+      ) : !data ? (
+        <div className="flex flex-col gap-2" aria-busy="true" aria-label="Carregando modelos">
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-16 rounded-[14px]" />
+          ))}
+        </div>
+      ) : (
+        <ul className="divide-y divide-separator overflow-hidden rounded-[14px] border border-border bg-surface">
+          {data.map((t) => (
+            <li key={t.id}>
+              <a href={`/templates/${encodeURIComponent(t.id)}`} className="group flex items-center gap-4 px-4 py-3.5 text-foreground no-underline transition-colors duration-150 hover:bg-surface-secondary sm:px-5">
+                <span className="min-w-0 flex-1">
+                  <span className="block font-semibold">{t.name}</span>
+                  <span className="mt-0.5 block text-[13px] text-pretty text-muted">{t.summary}</span>
+                </span>
+                <ArrowRight className="size-4 shrink-0 text-muted transition-transform duration-150 group-hover:translate-x-0.5" aria-hidden="true" />
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
+    </StepFrame>
+  );
+}
+
+// ---- 2. repository ----
+
+function RepoStep({
+  github,
+  loadingInfo,
+  repo,
+  setRepo,
+  branch,
+  setBranch,
+  onBack,
+  onNext,
+}: {
+  github: boolean;
+  loadingInfo: boolean;
+  repo: string;
+  setRepo: (r: string) => void;
+  branch: string;
+  setBranch: (b: string) => void;
+  onBack: () => void;
+  onNext: () => void;
+}) {
+  const repos = useSWR(github ? "/api/github/repos" : null, getJSON<{ repos: GitHubRepo[] }>, { revalidateOnFocus: false });
+  const [manual, setManual] = useState(false);
+  const [query, setQuery] = useState("");
+  const [tried, setTried] = useState(false);
+  const list = repos.data?.repos ?? [];
+  const typing = !github || manual || !!repos.error || (repos.data && list.length === 0);
+  const err = repoError(repo);
+  const bErr = branch.trim() && !branchRe.test(branch.trim()) ? "Nome de branch inválido." : "";
+
+  const shown = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return list.filter((r) => !q || r.full_name.toLowerCase().includes(q)).slice(0, 8);
+  }, [list, query]);
+
+  const next = () => {
+    setTried(true);
+    if (!err && !bErr) onNext();
+  };
+
+  return (
+    <StepFrame title="Qual repositório você quer publicar?" lead="O painel baixa o código do GitHub e cuida do resto." onBack={onBack} action={<Next onPress={next} isDisabled={loadingInfo} />}>
+      {loadingInfo ? (
+        <Skeleton className="h-24 rounded-[14px]" />
+      ) : typing ? (
+        <div className="flex flex-col gap-3">
+          {repos.error && <FormError message={errorText(repos.error)} />}
+          <TextField isRequired name="repo" value={repo} onChange={setRepo} isInvalid={tried && !!err} autoFocus>
+            <Label>Endereço do repositório</Label>
+            <Input className="mono" placeholder="https://github.com/voce/projeto" autoComplete="off" spellCheck={false} />
+            {tried && err ? <FieldError>{err}</FieldError> : <Description>Repositórios públicos funcionam direto. Endereços git@github.com:voce/projeto também.</Description>}
+          </TextField>
+          {github && list.length > 0 && (
+            <button type="button" className="self-start text-[13px] font-semibold text-accent hover:underline" onClick={() => setManual(false)}>
+              Escolher da lista do GitHub
+            </button>
+          )}
+          {!github && (
+            <p className="text-[13px] text-muted">
+              Repositório privado?{" "}
+              <a href="/github" className="font-semibold text-accent no-underline hover:underline">
+                Conecte o GitHub
+              </a>{" "}
+              e ele aparece numa lista aqui, com publicação a cada push.
+            </p>
+          )}
+        </div>
+      ) : (
+        <div className="flex flex-col gap-3">
+          <SearchField value={query} onChange={setQuery} aria-label="Buscar repositório">
+            <SearchField.Group>
+              <SearchField.SearchIcon />
+              <SearchField.Input placeholder="Buscar pelo nome" />
+              <SearchField.ClearButton />
+            </SearchField.Group>
+          </SearchField>
+          {!repos.data ? (
+            <div className="flex flex-col gap-2" aria-busy="true" aria-label="Carregando repositórios">
+              {[0, 1, 2].map((i) => (
+                <Skeleton key={i} className="h-12 rounded-[10px]" />
+              ))}
+            </div>
+          ) : shown.length === 0 ? (
+            <p className="text-muted">Nenhum repositório com esse nome.</p>
+          ) : (
+            <ul className="divide-y divide-separator overflow-hidden rounded-[14px] border border-border bg-surface" aria-label="Repositórios do GitHub">
+              {shown.map((r) => {
+                const selected = repo === r.clone_url;
+                return (
+                  <li key={r.full_name}>
+                    <button
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => {
+                        setRepo(r.clone_url);
+                        setBranch(r.default_branch || "main");
+                      }}
+                      className={`flex w-full items-center gap-3 px-4 py-3 text-left transition-colors duration-150 ${selected ? "bg-accent-soft text-accent-soft-foreground" : "hover:bg-surface-secondary"}`}
+                    >
+                      <span className="min-w-0 flex-1 truncate font-medium">{r.full_name}</span>
+                      {r.private && <Lock className="size-3.5 shrink-0 text-muted" aria-label="Privado" />}
+                      {selected && <span className="text-[13px] font-semibold">Escolhido</span>}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {tried && err && <FormError message="Escolha um repositório da lista." />}
+          <button type="button" className="self-start text-[13px] font-semibold text-accent hover:underline" onClick={() => setManual(true)}>
+            Usar o endereço de outro repositório
+          </button>
+        </div>
+      )}
+      {!loadingInfo && (
+        <TextField name="branch" value={branch} onChange={setBranch} isInvalid={!!bErr}>
+          <Label>Branch</Label>
+          <Input className="mono" autoComplete="off" spellCheck={false} />
+          {bErr ? <FieldError>{bErr}</FieldError> : <Description>A versão do código que vai ao ar. Quase sempre é main.</Description>}
+        </TextField>
+      )}
+    </StepFrame>
+  );
+}
+
+// ---- 3. detection ----
+
+function DetectStep(p: {
+  repo: string;
+  det: Detection | null;
+  detecting: boolean;
+  error: string;
+  aiReady: boolean;
+  pickRoot: boolean;
+  setPickRoot: (v: boolean) => void;
+  root: string;
+  editing: boolean;
+  setEditing: (v: boolean) => void;
+  build: string;
+  setBuild: (v: string) => void;
+  start: string;
+  setStart: (v: string) => void;
+  port: string;
+  setPort: (v: string) => void;
+  onRetry: (o: { root?: string; ai?: boolean }) => void;
+  onBack: () => void;
+  onNext: () => void;
+}) {
+  const { det } = p;
+  const [chosen, setChosen] = useState("");
+  const [tried, setTried] = useState(false);
+  const candidates = (det?.apps ?? []).filter((a) => a.deployable);
+
+  if (p.detecting) {
+    return (
+      <StepFrame title="Olhando o seu projeto…" lead="Baixamos uma cópia do código para descobrir como ele roda. Leva alguns segundos." onBack={p.onBack}>
+        <div className="flex items-center gap-3 rounded-[14px] border border-border bg-surface p-5" aria-live="polite">
+          <Spinner size="sm" aria-label="Detectando" />
+          <span className="min-w-0 truncate text-muted">{repoLabel(p.repo)}</span>
+        </div>
+      </StepFrame>
+    );
+  }
+
+  if (p.error || !det) {
+    return (
+      <StepFrame
+        title="Não conseguimos abrir o repositório"
+        lead="Confira o endereço e a branch. Se o repositório for privado, conecte o GitHub em Configurações."
+        onBack={p.onBack}
+        action={<Next onPress={() => p.onRetry({})}>Tentar de novo</Next>}
+      >
+        <FormError message={p.error || "A detecção não respondeu."} />
+      </StepFrame>
+    );
+  }
+
+  // A monorepo: which folder holds the app to publish?
+  if ((candidates.length > 0 && !det.kind) || p.pickRoot) {
+    const options = candidates.map((a) => {
+      const named = !!a.name && a.name !== a.path;
+      return { value: a.path, title: named ? a.name : a.path, text: named ? <span className="mono">{a.path}</span> : a.kind };
+    });
+    return (
+      <StepFrame
+        title="Qual projeto deste repositório?"
+        lead="Ele guarda vários projetos. Escolha o que vai ao ar; os outros podem virar projetos separados depois."
+        onBack={det.kind ? () => p.setPickRoot(false) : p.onBack}
+        action={<Next onPress={() => chosen && p.onRetry({ root: chosen })} isDisabled={!chosen} />}
+      >
+        {options.length ? (
+          <Choice name="pasta" labelledBy="passo" value={chosen} onChange={setChosen} options={options} />
+        ) : (
+          <p className="text-muted">Não encontramos projetos publicáveis nas pastas do repositório.</p>
+        )}
+      </StepFrame>
+    );
+  }
+
+  const unknown = !det.kind;
+  const missing = det.missing ?? [];
+  const nodeMissing = missing.filter((m) => nodeTools.includes(m));
+  const otherMissing = missing.filter((m) => !nodeTools.includes(m));
+  const label = det.framework || det.kind;
+  const startErr = tried && !p.start.trim() ? "Informe o comando que inicia o projeto." : "";
+  const next = () => {
+    setTried(true);
+    if (p.start.trim()) p.onNext();
+  };
+
+  return (
+    <StepFrame
+      title={unknown ? "Não reconhecemos o tipo do projeto" : `Detectamos ${label}`}
+      lead={unknown ? "Diga como ele inicia. Se tiver um Procfile ou um brpanel.json no repositório, o painel usa." : "Confira como o projeto vai rodar. Se algo estiver errado, altere."}
+      onBack={p.onBack}
+      action={<Next onPress={next} />}
+    >
+      {unknown && det.error && <p className="text-muted">{det.error.charAt(0).toUpperCase() + det.error.slice(1)}.</p>}
+      {unknown && p.aiReady && (
+        <Button variant="secondary" className="self-start" onPress={() => p.onRetry({ ai: true })}>
+          <Sparkles className="size-4" />
+          Descobrir com a IA
+        </Button>
+      )}
+
+      {!unknown && (
+        <dl className="divide-y divide-separator rounded-[14px] border border-border bg-surface">
+          <Row term="Tipo">{det.framework && det.kind !== det.framework ? `${det.framework} · ${det.kind}` : det.kind}</Row>
+          {p.root && <Row term="Pasta">{<code>{p.root}</code>}</Row>}
+          <Row term="Para iniciar">{p.start ? <code className="break-all">{p.start}</code> : <span className="text-muted">a descobrir na publicação</span>}</Row>
+          {p.build && <Row term="Antes de iniciar">{<code className="break-all">{p.build}</code>}</Row>}
+        </dl>
+      )}
+
+      {det.ai && (
+        <Alert status="warning">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Description>Os comandos vieram da IA. Confira antes de publicar.</Alert.Description>
+          </Alert.Content>
+        </Alert>
+      )}
+      {nodeMissing.length > 0 && (
+        <Alert>
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Description>Este servidor ainda não tem o Node.js. Ele é instalado sozinho na primeira publicação.</Alert.Description>
+          </Alert.Content>
+        </Alert>
+      )}
+      {otherMissing.length > 0 && (
+        <Alert status="warning">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Title>Falta instalar no servidor: {otherMissing.join(", ")}</Alert.Title>
+            <Alert.Description>A publicação falha sem esses programas. Instale-os pelo terminal do servidor antes de publicar.</Alert.Description>
+          </Alert.Content>
+        </Alert>
+      )}
+      {(det.notes?.length ?? 0) > 0 && (
+        <ul className="flex list-disc flex-col gap-1 pl-5 text-[13px] text-muted">
+          {det.notes!.map((n) => (
+            <li key={n}>{n.charAt(0).toUpperCase() + n.slice(1)}</li>
+          ))}
+        </ul>
+      )}
+      {det.docker && (
+        <p className="text-[13px] text-muted">
+          O repositório tem {det.docker.source === "compose" ? `o arquivo ${det.docker.file}` : "um Dockerfile"}. Prefere rodar em contêiner?{" "}
+          <a href={`/apps/new?runtime=docker&source=${det.docker.source}`} className="font-semibold text-accent no-underline hover:underline">
+            Criar com Docker
+          </a>
+        </p>
+      )}
+
+      <div className="flex flex-col gap-4">
+        <div className="flex flex-wrap gap-x-5 gap-y-2">
+          {!unknown && (
+            <button type="button" aria-expanded={p.editing} className="text-[13px] font-semibold text-accent hover:underline" onClick={() => p.setEditing(!p.editing)}>
+              {p.editing ? "Fechar os comandos" : "Alterar"}
+            </button>
+          )}
+          {candidates.length > 0 && (
+            <button type="button" className="text-[13px] font-semibold text-accent hover:underline" onClick={() => p.setPickRoot(true)}>
+              Escolher outro projeto do repositório
+            </button>
+          )}
+        </div>
+        {(p.editing || unknown) && (
+          <div className="flex flex-col gap-4 rounded-[14px] border border-border bg-surface p-4 sm:p-5">
+            <TextField name="start_cmd" value={p.start} onChange={p.setStart} isRequired isInvalid={!!startErr}>
+              <Label>Comando para iniciar</Label>
+              <Input className="mono" placeholder="node server.js" autoComplete="off" spellCheck={false} />
+              {startErr ? <FieldError>{startErr}</FieldError> : <Description>Use $PORT para a porta que o painel entrega ao projeto.</Description>}
+            </TextField>
+            <TextField name="build_cmd" value={p.build} onChange={p.setBuild}>
+              <Label>Comando antes de iniciar (opcional)</Label>
+              <Input className="mono" placeholder="npm ci && npm run build" autoComplete="off" spellCheck={false} />
+              <Description>Instala as dependências e constrói o projeto a cada publicação.</Description>
+            </TextField>
+            <TextField name="port" type="number" value={p.port} onChange={p.setPort}>
+              <Label>Porta (opcional)</Label>
+              <Input inputMode="numeric" />
+              <Description>Em branco, o painel escolhe uma porta livre.</Description>
+            </TextField>
+          </div>
+        )}
+      </div>
+    </StepFrame>
+  );
+}
+
+function Row({ term, children }: { term: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-1 px-4 py-3 sm:flex-row sm:gap-4 sm:px-5">
+      <dt className="shrink-0 text-[13px] font-medium text-muted sm:w-36">{term}</dt>
+      <dd className="min-w-0 flex-1">{children}</dd>
+    </div>
+  );
+}
+
+// ---- 4. variables ----
+
+function VarsStep({ env, setEnv, onBack, onNext }: { env: EnvRow[]; setEnv: (f: (rows: EnvRow[]) => EnvRow[]) => void; onBack: () => void; onNext: () => void }) {
+  const [tried, setTried] = useState(false);
+  const found = env.filter((r) => r.found);
+  const keyError = (r: EnvRow) => {
+    if (r.found) return "";
+    if (!r.key) return r.value ? "Dê um nome à variável." : "";
+    if (!envKeyRe.test(r.key)) return "Use letras, números e _, começando com letra.";
+    if (env.some((o) => o.id !== r.id && o.key === r.key)) return "Já existe uma variável com esse nome.";
+    return "";
+  };
+  const invalid = env.some((r) => keyError(r));
+  const update = (id: number, patch: Partial<EnvRow>) => setEnv((rows) => rows.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+  const add = () => setEnv((rows) => [...rows, { id: Math.max(-1, ...rows.map((r) => r.id)) + 1, key: "", value: "", required: false, found: false }]);
+  const next = () => {
+    setTried(true);
+    if (!invalid) onNext();
+  };
+  const emptyRequired = env.filter((r) => r.required && !r.value).length;
+
+  return (
+    <StepFrame
+      title={found.length ? "O projeto usa estas variáveis" : "O projeto precisa de variáveis?"}
+      lead={
+        found.length
+          ? "Encontramos os nomes no código. Preencha o que souber; o resto dá para completar depois."
+          : "Não encontramos nenhuma no código. Se o projeto precisa de uma chave ou senha, adicione aqui."
+      }
+      onBack={onBack}
+      action={<Next onPress={next}>{env.some((r) => r.value) ? "Continuar" : "Pular por agora"}</Next>}
+    >
+      {env.length > 0 && (
+        <ul className="flex flex-col gap-4">
+          {env.map((r) => (
+            <li key={r.id} className="flex items-start gap-2">
+              {r.found ? (
+                <TextField className="flex-1" name={`env-${r.key}`} value={r.value} onChange={(v) => update(r.id, { value: v.replace(/[\r\n]/g, "") })}>
+                  <Label className="flex flex-wrap items-center gap-2">
+                    <span className="mono">{r.key}</span>
+                    {r.required && <span className="text-[12px] font-medium text-muted">provavelmente obrigatória</span>}
+                  </Label>
+                  <Input autoComplete="off" spellCheck={false} />
+                </TextField>
+              ) : (
+                <div className="grid flex-1 gap-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+                  <TextField name={`env-key-${r.id}`} value={r.key} onChange={(v) => update(r.id, { key: v.trim() })} isInvalid={tried && !!keyError(r)}>
+                    <Label>Nome</Label>
+                    <Input className="mono" placeholder="API_KEY" autoComplete="off" spellCheck={false} />
+                    {tried && keyError(r) && <FieldError>{keyError(r)}</FieldError>}
+                  </TextField>
+                  <TextField name={`env-value-${r.id}`} value={r.value} onChange={(v) => update(r.id, { value: v.replace(/[\r\n]/g, "") })}>
+                    <Label>Valor</Label>
+                    <Input autoComplete="off" spellCheck={false} />
+                  </TextField>
+                </div>
+              )}
+              {!r.found && (
+                <Button isIconOnly variant="ghost" size="sm" className="mt-6" aria-label={`Remover ${r.key || "variável"}`} onPress={() => setEnv((rows) => rows.filter((o) => o.id !== r.id))}>
+                  <X className="size-4" />
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <Button variant="secondary" className="self-start" onPress={add}>
+        <Plus className="size-4" />
+        Adicionar variável
+      </Button>
+      <p className="text-[13px] text-muted">
+        Para usar um banco criado no painel, escreva <code>{"${{nome-do-banco.DATABASE_URL}}"}</code> no valor.
+        {emptyRequired > 0 && " Variáveis sem valor ficam de fora; o painel avisa na página do projeto."}
+      </p>
+    </StepFrame>
+  );
+}
+
+// ---- 5. address ----
+
+function AddressStep({
+  autoBase,
+  name,
+  address,
+  setAddress,
+  domain,
+  setDomain,
+  onBack,
+  onNext,
+}: {
+  autoBase: string;
+  name: string;
+  address: Address;
+  setAddress: (a: Address) => void;
+  domain: string;
+  setDomain: (d: string) => void;
+  onBack: () => void;
+  onNext: () => void;
+}) {
+  const [tried, setTried] = useState(false);
+  const d = domain.trim().toLowerCase();
+  const err = address === "domain" && (!d ? "Informe o domínio." : !domainRe.test(d) ? "Domínio inválido. Exemplo: app.exemplo.com.br" : "");
+  const next = () => {
+    setTried(true);
+    if (!err) onNext();
+  };
+  return (
+    <StepFrame title="Onde as pessoas vão acessar?" lead="Você pode começar com um endereço temporário e trocar por um domínio quando quiser." onBack={onBack} action={<Next onPress={next} />}>
+      <Choice
+        name="endereco"
+        labelledBy="passo"
+        value={address}
+        onChange={(v) => setAddress(v as Address)}
+        options={[
+          {
+            value: "auto",
+            title: "Usar endereço temporário",
+            recommended: !!autoBase,
+            disabled: !autoBase,
+            text: autoBase ? (
+              <>
+                <code className="break-all">
+                  {name}.{autoBase}
+                </code>{" "}
+                já aponta para este servidor. Abre só em HTTP: bom para testar.
+              </>
+            ) : (
+              "Indisponível: o painel não sabe o IP público deste servidor. Informe-o em Configurações."
+            ),
+          },
+          { value: "domain", title: "Tenho um domínio", text: "O painel configura o site e o HTTPS sozinho." },
+          { value: "later", title: "Decidir depois", text: "O projeto roda só na porta do servidor, sem endereço público por enquanto." },
+        ]}
+      />
+      {address === "domain" && (
+        <TextField isRequired name="domain" value={domain} onChange={setDomain} isInvalid={tried && !!err} autoFocus>
+          <Label>Domínio</Label>
+          <Input className="mono" placeholder="app.exemplo.com.br" autoComplete="off" spellCheck={false} />
+          {tried && err ? <FieldError>{err}</FieldError> : <Description>Antes de publicar, aponte o registro A do domínio para o IP deste servidor.</Description>}
+        </TextField>
+      )}
+    </StepFrame>
+  );
+}
+
+// ---- 6. review ----
+
+function ReviewStep(p: {
+  name: string;
+  setName: (n: string) => void;
+  taken: string[];
+  repo: string;
+  branch: string;
+  root: string;
+  det: Detection | null;
+  start: string;
+  envCount: number;
+  missingRequired: string[];
+  address: Address;
+  domain: string;
+  autoBase: string;
+  canAutoDeploy: boolean;
+  autoDeploy: boolean;
+  setAutoDeploy: (v: boolean) => void;
+  publishing: boolean;
+  error: string;
+  goTo: (s: Step) => void;
+  onPublish: () => void;
+}) {
+  const nameErr = !nameRe.test(p.name)
+    ? "Use de 2 a 32 letras minúsculas, números e -, começando com letra."
+    : p.taken.includes(p.name)
+      ? "Já existe um projeto ou banco com esse nome."
+      : "";
+  const where =
+    p.address === "auto" ? (
+      <code className="break-all">
+        {p.name}.{p.autoBase}
+      </code>
+    ) : p.address === "domain" ? (
+      <code className="break-all">{p.domain.trim().toLowerCase()}</code>
+    ) : (
+      <span className="text-muted">sem endereço por enquanto</span>
+    );
+  const how = p.det?.kind ? p.det.framework || p.det.kind : p.start ? <code className="break-all">{p.start}</code> : "—";
+  return (
+    <StepFrame
+      title="Tudo pronto para publicar"
+      lead="Confira o resumo. Tudo isso pode ser mudado depois, na página do projeto."
+      onBack={() => p.goTo("address")}
+      action={
+        <Button onPress={p.onPublish} isDisabled={!!nameErr} isPending={p.publishing}>
+          {({ isPending }) => (
+            <>
+              {isPending ? <Spinner size="sm" color="current" /> : null}
+              Publicar
+            </>
+          )}
+        </Button>
+      }
+    >
+      <FormError message={p.error} />
+      <TextField isRequired name="name" value={p.name} onChange={(v) => p.setName(v.trim().toLowerCase())} isInvalid={!!nameErr}>
+        <Label>Nome do projeto</Label>
+        <Input className="mono" autoComplete="off" spellCheck={false} />
+        {nameErr ? <FieldError>{nameErr}</FieldError> : <Description>Aparece no painel e no endereço temporário.</Description>}
+      </TextField>
+      <dl className="divide-y divide-separator rounded-[14px] border border-border bg-surface">
+        <Summary term="Repositório" onEdit={() => p.goTo("repo")}>
+          <span className="break-all">{repoLabel(p.repo)}</span> <span className="text-muted">· {p.branch || "main"}</span>
+          {p.root && <span className="text-muted"> · {p.root}</span>}
+        </Summary>
+        <Summary term="Como roda" onEdit={() => p.goTo("detect")}>
+          {how}
+        </Summary>
+        <Summary term="Variáveis" onEdit={() => p.goTo("vars")}>
+          {p.envCount === 0 ? <span className="text-muted">nenhuma</span> : p.envCount === 1 ? "1 variável" : `${p.envCount} variáveis`}
+          {p.missingRequired.length > 0 && <span className="block text-[13px] text-warning">Sem valor: {p.missingRequired.join(", ")}</span>}
+        </Summary>
+        <Summary term="Endereço" onEdit={() => p.goTo("address")}>
+          {where}
+        </Summary>
+      </dl>
+      {p.canAutoDeploy && (
+        <Switch isSelected={p.autoDeploy} onChange={p.setAutoDeploy}>
+          <Switch.Content>
+            <Switch.Control>
+              <Switch.Thumb />
+            </Switch.Control>
+            Publicar de novo a cada push na branch {p.branch || "main"}
+          </Switch.Content>
+        </Switch>
+      )}
+    </StepFrame>
+  );
+}
+
+function Summary({ term, onEdit, children }: { term: string; onEdit: () => void; children: ReactNode }) {
+  return (
+    <div className="flex items-start gap-4 px-4 py-3 sm:px-5">
+      <div className="flex min-w-0 flex-1 flex-col gap-1 sm:flex-row sm:gap-4">
+        <dt className="shrink-0 text-[13px] font-medium text-muted sm:w-28">{term}</dt>
+        <dd className="min-w-0 flex-1">{children}</dd>
+      </div>
+      <button type="button" className="shrink-0 text-[13px] font-semibold text-accent hover:underline" onClick={onEdit} aria-label={`Alterar ${term.toLowerCase()}`}>
+        Alterar
+      </button>
+    </div>
+  );
+}
