@@ -40,9 +40,12 @@ func hookApt(t *testing.T, id, codename string, have bool) (*aptRun, string) {
 	if err := os.WriteFile(rel, []byte("ID="+id+"\nVERSION_CODENAME="+codename+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	oldR, oldK, oldL, oldC, oldA := osReleaseFile, pgdgKeyPath, pgdgListPath, runCmd, aptHas
-	t.Cleanup(func() { osReleaseFile, pgdgKeyPath, pgdgListPath, runCmd, aptHas = oldR, oldK, oldL, oldC, oldA })
-	osReleaseFile, pgdgKeyPath, pgdgListPath = rel, filepath.Join(dir, "key.asc"), filepath.Join(dir, "pgdg.list")
+	oldR, oldK, oldL, oldC, oldA, oldS := osReleaseFile, pgdgKeyPath, pgdgListPath, runCmd, aptHas, pgdgScript
+	t.Cleanup(func() {
+		osReleaseFile, pgdgKeyPath, pgdgListPath, runCmd, aptHas, pgdgScript = oldR, oldK, oldL, oldC, oldA, oldS
+	})
+	// No official script by default: the embedded key path (an old postgresql-common).
+	osReleaseFile, pgdgKeyPath, pgdgListPath, pgdgScript = rel, filepath.Join(dir, "key.asc"), filepath.Join(dir, "pgdg.list"), filepath.Join(dir, "sem-script.sh")
 	rec := &aptRun{}
 	runCmd = func(_ context.Context, _ io.Writer, name string, args ...string) error {
 		rec.calls = append(rec.calls, name+" "+strings.Join(args, " "))
@@ -75,6 +78,35 @@ func TestInstallPackagesAddsPGDG(t *testing.T) {
 	}
 	if strings.Count(joined, " update") != 2 {
 		t.Errorf("update antes e depois da fonte nova:\n%s", joined)
+	}
+}
+
+// With postgresql-common's script present, PGDG is set up the way postgresql.org documents it:
+// the script, non-interactive, replacing a source an older panel wrote; no embedded key written.
+func TestInstallPackagesUsesTheOfficialPGDGScript(t *testing.T) {
+	rec, dir := hookApt(t, "ubuntu", "noble", false)
+	pgdgScript = filepath.Join(dir, "apt.postgresql.org.sh")
+	if err := os.WriteFile(pgdgScript, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pgdgListPath, []byte("deb antigo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := (Local{}).InstallPackages(context.Background(), io.Discard, []string{"postgresql-18"}); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(rec.calls, "\n")
+	common := strings.Index(joined, "install -y postgresql-common")
+	script := strings.Index(joined, "env DEBIAN_FRONTEND=noninteractive sh "+pgdgScript+" -y")
+	install := strings.Index(joined, "install -y postgresql-18")
+	if common < 0 || script < common || install < script {
+		t.Fatalf("ordem: postgresql-common, script oficial, pacote:\n%s", joined)
+	}
+	if _, err := os.Stat(pgdgListPath); err == nil {
+		t.Error("a fonte antiga do painel deveria sair (conflito de Signed-By)")
+	}
+	if _, err := os.Stat(pgdgKeyPath); err == nil {
+		t.Error("com o script oficial a chave embutida não é gravada")
 	}
 }
 

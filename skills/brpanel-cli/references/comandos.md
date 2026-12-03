@@ -229,7 +229,8 @@ serviço: não há `--replicas` nem autoscale. Se a versão nova não subir, a a
 | Comando | Para quê | Opções | Exemplo |
 |---|---|---|---|
 | `docker status` | Estado do Docker (instalado, rodando, versão, buildx, compose, contagens) e avisos; o Docker é opcional | | `brpanel docker status` |
-| `docker install` | Instala o Docker Engine (Ubuntu/Debian) ou confere o que já existe; nunca remove pacotes | `--wait` | `brpanel docker install --wait` |
+| `docker install` | Instala o Docker Engine com o script oficial (get.docker.com) ou, se ele falhar, pelo repositório oficial (Ubuntu, Debian, Fedora, RHEL, Rocky, AlmaLinux, CentOS, Amazon Linux); se já existe, só confere; nunca remove pacotes | `--wait` | `brpanel docker install --wait` |
+| `docker live-restore on\|off` | Liga ou desliga o live-restore no daemon.json e recarrega o Docker sem parar nada (ligado: reiniciar o Docker não derruba os contêineres) | | `brpanel docker live-restore on` |
 | `docker registry-list` | Registros de imagens salvos (a senha nunca aparece) | | `brpanel docker registry-list` |
 | `docker registry-add NOME` | Salva o login de um registro; senha lida da entrada padrão | `--server HOST`, `--user USUARIO`, `--password-stdin` | `printf '%s' 'token-de-exemplo' \| brpanel docker registry-add ghcr --server ghcr.io --user meu-usuario --password-stdin` |
 | `docker registry-remove NOME` | Remove um registro (recusa se um app o usa) | `--yes` obrigatório | `brpanel docker registry-remove ghcr --yes` |

@@ -83,7 +83,7 @@ func dockerWarnings(inf cli.DockerInfo) []string {
 		w = append(w, "Falta o plugin compose (docker-compose-plugin): apps Docker Compose não vão funcionar.")
 	}
 	if !inf.LiveRestore {
-		w = append(w, "live-restore está desligado: reiniciar o Docker derruba todos os contêineres. Ative em Configuração, no daemon.json.")
+		w = append(w, "live-restore está desligado: reiniciar o Docker derruba todos os contêineres. Ligue com o botão em Configurações > Docker ou brpanel docker live-restore on.")
 	}
 	return w
 }
@@ -279,6 +279,10 @@ func (s *Server) handleDockerDaemon(w http.ResponseWriter, r *http.Request) {
 		}
 		s.store.AddEvent("docker", "docker", "Docker reiniciado pelo painel")
 		dockerDone(w, r, "config", "Docker reiniciado.")
+		return
+	}
+	if action == "live-restore" {
+		s.dockerLiveRestore(ctx, w, r, fail)
 		return
 	}
 	if action != "preview" && action != "apply" {

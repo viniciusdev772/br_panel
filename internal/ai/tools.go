@@ -21,7 +21,7 @@ var (
 		"apps env-set", "apps env-unset", "apps domain-add", "apps domain-remove", "apps maintenance", "apps limits",
 		"dbs create", "dbs start", "dbs stop", "dbs restart", "dbs backup", "dbs delete", "dbs clone", "dbs user-delete", "dbs access",
 		"dbs pool-on", "dbs pool-off", "dbs pitr-on", "dbs pitr-off", "dbs pitr-restore", "dbs extension", "dbs limits",
-		"apps job-add", "apps job-run", "apps job-remove", "templates install", "cache prune", "cache clear", "docker install", "docker registry-remove", "docker prune",
+		"apps job-add", "apps job-run", "apps job-remove", "templates install", "cache prune", "cache clear", "docker install", "docker live-restore", "docker registry-remove", "docker prune",
 		"notify test", "notify remove", "servers invite", "servers invite-revoke", "servers remove", "servers drain", "servers update", "apps move", "backup-target test", "backup-target remove", "backup-target use", "backup-target fetch")
 
 	// withheld: they print or take secrets (env values, passwords, tokens, raw requests), act on the

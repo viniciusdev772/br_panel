@@ -85,6 +85,13 @@ func (Local) InstallRuntime(ctx context.Context, log io.Writer, q RuntimeReq) er
 		in := nodeenv.New(filepath.Join(q.DataDir, "nvm"), func() string { return user }, func() string { return q.Version })
 		return in.Ensure(ctx, log)
 	}
+	if q.Name == RuntimeGo {
+		err := installGoOfficial(ctx, log)
+		if err == nil {
+			return nil
+		}
+		fmt.Fprintf(log, "o Go oficial não instalou (%v): usando o pacote da distribuição\n", err)
+	}
 	return LocalSysPkgs(log).Install(ctx, runtimePkgs[q.Name])
 }
 

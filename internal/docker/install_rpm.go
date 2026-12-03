@@ -83,6 +83,9 @@ func (in *Installer) installRPM(ctx context.Context, d RPMDistro) error {
 			return fmt.Errorf("o pacote %s já está instalado e conflita com o Docker; o painel não remove pacotes. Remova-o você mesmo (%s remove %s) e tente de novo", pkg, mgr, pkg)
 		}
 	}
+	if d.Repo != "amzn" && in.officialScript(ctx) { // the script does not know Amazon Linux
+		return in.configureAndStart(ctx)
+	}
 	if d.Repo == "amzn" {
 		if err := execx.Run(ctx, log, mgr, "-y", "install", "docker"); err != nil {
 			return fmt.Errorf("%s install docker: %w", mgr, err)

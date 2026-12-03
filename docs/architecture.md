@@ -233,7 +233,7 @@ Receitas Docker: `Template.Docker` (`DockerPreset`: imagem com `{{version}}` ou 
 | `POST /apps/{name}/exec` | sessão+CSRF | Console: um comando no contêiner, saída em texto (100 s, 256 KiB) |
 | `POST /settings` | sessão+CSRF | Salvar as Configurações (a tela é `/settings/`; a leitura é `GET /api/v1/settings`) |
 | `GET /api/docker`, `GET /docker/install/log` | sessão | JSON `cli.DockerInfo` (sem senhas) e log da instalação; a tela é `/settings/docker/` |
-| `POST /docker/install`, `POST /docker/settings`, `POST /docker/daemon` | sessão+CSRF | Instalar/usar o Docker existente (em segundo plano), salvar os `docker_*`, e `action=preview\|apply\|restart` do `daemon.json` |
+| `POST /docker/install`, `POST /docker/settings`, `POST /docker/daemon` | sessão+CSRF | Instalar/usar o Docker existente (em segundo plano), salvar os `docker_*`, e `action=preview\|apply\|restart\|live-restore` do `daemon.json` (`live-restore` com `on=1\|0`: grava a chave mesmo se o arquivo disser o contrário, com cópia de segurança, e recarrega o Docker) |
 | `POST /docker/registries`, `POST /docker/registries/{id}/delete` | sessão+CSRF | Login de registro de imagens (senha selada; recusa apagar um em uso) |
 | `POST /apps/detect` | sessão + CSRF | Clona e analisa o repositório; aceita `root_dir` e devolve também as `apps` do monorepo e, se há Dockerfile/Compose, a sugestão `docker` |
 | `GET /api/docker/containers\|images\|volumes\|networks\|df\|exposure` | sessão | Listas do Docker em DTOs de lista branca (`cli.Docker*`, sem env/cmd/rótulos); 503 com `{error}` sem Docker; `df` guardado 1 min (`?refresh=1`) |
