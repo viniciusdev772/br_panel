@@ -16,8 +16,10 @@ import (
 // Secrets go through Env or Stdin, never through the command line (exec specs are visible to
 // `docker inspect` and to /proc in the container).
 type containerRunner struct {
-	dk *docker.Client
-	id string // container name
+	// remote: the daemon is on another server, so no folder is shared with the panel.
+	remote bool
+	dk     *docker.Client
+	id     string // container name
 }
 
 // exec runs one command and returns its exit code. A command that cannot start is an error.
@@ -56,4 +58,12 @@ func (c containerRunner) run(ctx context.Context, log io.Writer, env []string, n
 		return fmt.Errorf("%s: terminou com código %d", filepath.Base(name), code)
 	}
 	return nil
+}
+
+// put writes data (0600) at path inside the container: the content goes on stdin of the exec,
+// never in argv. A container of another server shares no folder with the panel, so this is how it
+// gets the files its clients read.
+func (c containerRunner) put(ctx context.Context, path string, data []byte) error {
+	_, err := c.out(ctx, nil, bytes.NewReader(data), "sh", "-c", `umask 077; cat > "$1"`, "sh", path)
+	return err
 }

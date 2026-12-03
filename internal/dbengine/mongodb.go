@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -15,12 +14,16 @@ type mongoEngine struct{}
 
 type mongoBins struct{ server, shell, dump, restore string }
 
-func (mongoEngine) locate() (any, error) {
+func (e mongoEngine) locate() (any, error) { return e.locateOn(localFinder{}) }
+
+// locateOn finds the programs on this server or, through f, on another one.
+func (mongoEngine) locateOn(f finder) (any, error) {
+	extra := []string{"/usr/local/bin"}
 	b := mongoBins{
-		server:  which([]string{"/usr/local/bin"}, "mongod"),
-		shell:   which([]string{"/usr/local/bin"}, "mongosh"),
-		dump:    which([]string{"/usr/local/bin"}, "mongodump"),
-		restore: which([]string{"/usr/local/bin"}, "mongorestore"),
+		server:  f.which(extra, "mongod"),
+		shell:   f.which(extra, "mongosh"),
+		dump:    f.which(extra, "mongodump"),
+		restore: f.which(extra, "mongorestore"),
 	}
 	return b, missingList(map[string]string{"mongod": b.server, "mongosh": b.shell, "mongodump": b.dump, "mongorestore": b.restore})
 }
@@ -40,12 +43,9 @@ func (mongoEngine) extraUnit() []string  { return []string{"TimeoutStopSec=120",
 func (mongoEngine) init(context.Context, runner, Instance, any, io.Writer) error { return nil }
 func (mongoEngine) configure(runner, Instance, any) error                        { return nil }
 
-// locateOn: MongoDB runs only on this server for now (its installer and shell scripts use the local file system).
-func (e mongoEngine) locateOn(finder) (any, error) { return e.locate() }
-
 func (mongoEngine) execStart(inst Instance, b any) string {
 	return fmt.Sprintf("%s --dbpath %s --port %d --bind_ip %s --auth --unixSocketPrefix %s --pidfilepath %s --wiredTigerCacheSizeGB 0.5",
-		b.(mongoBins).server, inst.DataDir(), inst.Port, inst.BindAddr(), inst.RunDir(), filepath.Join(inst.RunDir(), "mongod.pid"))
+		b.(mongoBins).server, inst.DataDir(), inst.Port, strings.Join(inst.BindAddrs(), ","), inst.RunDir(), filepath.Join(inst.RunDir(), "mongod.pid"))
 }
 
 func (mongoEngine) url(inst Instance, host string) string {
@@ -56,23 +56,17 @@ func (mongoEngine) url(inst Instance, host string) string {
 // temporary 0600 file, never in argv. body can use `db` (the app database) and `conn`.
 func (mongoEngine) eval(ctx context.Context, r runner, inst Instance, b any, uri, body string) (string, error) {
 	js := fmt.Sprintf("const conn = new Mongo(%s);\nconst db = conn.getDB(%s);\n%s\n", jsonStr(uri), jsonStr(inst.DBName), body)
-	f, err := os.CreateTemp(inst.RunDir(), "eval-*.js")
+	path, cleanup, err := r.tempFile(ctx, inst.RunDir(), "eval", ".js", []byte(js))
 	if err != nil {
 		return "", err
 	}
-	defer os.Remove(f.Name())
-	_ = f.Chmod(0o600)
-	if _, err := f.WriteString(js); err != nil {
-		f.Close()
-		return "", err
-	}
-	f.Close()
-	return r.out(ctx, nil, b.(mongoBins).shell, "--nodb", "--quiet", "--file", f.Name())
+	defer cleanup()
+	return r.out(ctx, nil, b.(mongoBins).shell, "--nodb", "--quiet", "--file", path)
 }
 
 func jsonStr(s string) string { b, _ := json.Marshal(s); return string(b) }
 
-func (e mongoEngine) authURI(inst Instance) string { return e.url(inst, "127.0.0.1") }
+func (e mongoEngine) authURI(inst Instance) string { return e.url(inst, inst.ConnHost()) }
 
 // postStart creates the root user through the localhost exception (auth is on, no user exists yet).
 func (e mongoEngine) postStart(ctx context.Context, r runner, inst Instance, b any, log io.Writer) error {
@@ -85,32 +79,25 @@ catch (e) { if (!/already exists/i.test(String(e))) throw e; }`, jsonStr(inst.Us
 }
 
 // configFile writes the YAML accepted by mongodump/mongorestore (--config) so the URI stays out of argv.
-func (e mongoEngine) configFile(inst Instance) (string, error) {
-	f, err := os.CreateTemp(inst.RunDir(), "cfg-*.yaml")
-	if err != nil {
-		return "", err
-	}
-	_ = f.Chmod(0o600)
-	_, err = fmt.Fprintf(f, "uri: %s\n", jsonStr(e.authURI(inst)))
-	f.Close()
-	return f.Name(), err
+func (e mongoEngine) configFile(ctx context.Context, r runner, inst Instance) (string, func(), error) {
+	return r.tempFile(ctx, inst.RunDir(), "cfg", ".yaml", []byte(fmt.Sprintf("uri: %s\n", jsonStr(e.authURI(inst)))))
 }
 
 func (e mongoEngine) backup(ctx context.Context, r runner, inst Instance, b any, dst string, log io.Writer) error {
-	cfg, err := e.configFile(inst)
+	cfg, cleanup, err := e.configFile(ctx, r, inst)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(cfg)
+	defer cleanup()
 	return r.run(ctx, log, false, nil, b.(mongoBins).dump, "--config="+cfg, "--archive="+dst, "--gzip")
 }
 
 func (e mongoEngine) restore(ctx context.Context, r runner, inst Instance, b any, src string, log io.Writer) error {
-	cfg, err := e.configFile(inst)
+	cfg, cleanup, err := e.configFile(ctx, r, inst)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(cfg)
+	defer cleanup()
 	return r.run(ctx, log, false, nil, b.(mongoBins).restore, "--config="+cfg, "--archive="+src, "--gzip", "--drop")
 }
 

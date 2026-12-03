@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 
 	"github.com/viniciusdev772/br_panel/internal/execx"
 )
@@ -19,6 +20,9 @@ var dbPackages = map[string][]string{
 	"postgresql":     {"postgresql"},
 	"mariadb-server": {"mariadb", "mysql"},
 	"redis-server":   {"redis-server", "redis"},
+	// mongodb-org is not in the distribution archives: InstallPackages first adds the vendor's apt
+	// repository (fixed hosts, see mongorepo.go).
+	"mongodb-org": {"mongod"},
 }
 
 // PackagesOK checks the list InstallPackages and the agent accept: database engines only, never a
@@ -39,6 +43,11 @@ func PackagesOK(names []string) error {
 func (Local) InstallPackages(ctx context.Context, log io.Writer, names []string) error {
 	if err := PackagesOK(names); err != nil {
 		return err
+	}
+	if slices.Contains(names, "mongodb-org") {
+		if err := PrepareMongoRepo(ctx, log); err != nil {
+			return err
+		}
 	}
 	if err := execx.Run(ctx, log, "apt-get", "update"); err != nil {
 		return err
