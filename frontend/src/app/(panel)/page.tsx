@@ -47,6 +47,7 @@ export default function Home() {
           <Todos apps={apps.data!} dbs={dbs.data!} overview={overview} />
           <div className="grid gap-10 xl:grid-cols-[1fr_320px]">
             <div className="flex flex-col gap-10">
+              <ServiceMap apps={apps.data!} dbs={dbs.data!} />
               {apps.data!.length > 0 && <Projects apps={apps.data!} res={overview?.res} />}
               {dbs.data!.length > 0 && <Databases dbs={dbs.data!} res={overview?.res} />}
             </div>
@@ -86,6 +87,66 @@ function SectionTitle({ children, action }: { children: React.ReactNode; action?
       <h2 className="text-[15px] leading-[22px] font-semibold">{children}</h2>
       {action}
     </div>
+  );
+}
+
+// ---- service map: which project talks to which database (DESIGN.md's signature) ----
+
+const ROW = 40;
+
+/**
+ * ServiceMap draws one line from each project to the databases it uses (the panel already knows them:
+ * DBInfo.used_by). It only appears when at least one project uses a database. On a phone the lines
+ * become a sentence per project ("usa postgres").
+ */
+function ServiceMap({ apps, dbs }: { apps: AppInfo[]; dbs: DBInfo[] }) {
+  const { left, right, links } = useMemo(() => {
+    const used = new Map<string, string[]>(); // project → databases
+    for (const d of dbs) for (const a of d.used_by ?? []) used.set(a, [...(used.get(a) ?? []), d.name]);
+    const left = apps.map((a) => a.name).filter((n) => used.has(n));
+    const right = dbs.filter((d) => d.used_by?.length).map((d) => d.name);
+    const links: [number, number][] = [];
+    left.forEach((n, i) => used.get(n)!.forEach((db) => right.includes(db) && links.push([i, right.indexOf(db)])));
+    return { left, right, links };
+  }, [apps, dbs]);
+  if (links.length === 0) return null;
+  const rows = Math.max(left.length, right.length);
+  const h = rows * ROW;
+  const y = (i: number) => i * ROW + ROW / 2;
+  return (
+    <section aria-labelledby="mapa">
+      <SectionTitle>
+        <span id="mapa">Quem usa quem</span>
+      </SectionTitle>
+      <ul className="flex flex-col gap-1 sm:hidden">
+        {left.map((n) => (
+          <li key={n} className="text-[14px]">
+            <b>{n}</b> <span className="text-muted">usa {dbs.filter((d) => d.used_by?.includes(n)).map((d) => d.name).join(", ")}</span>
+          </li>
+        ))}
+      </ul>
+      <div className="hidden grid-cols-[minmax(0,1fr)_minmax(80px,200px)_minmax(0,1fr)] sm:grid" role="img" aria-label={`Ligações: ${left.map((n) => `${n} usa ${dbs.filter((d) => d.used_by?.includes(n)).map((d) => d.name).join(", ")}`).join("; ")}`}>
+        <ol className="flex flex-col">
+          {left.map((n) => (
+            <li key={n} className="flex items-center justify-end truncate text-right font-medium" style={{ height: ROW }}>
+              {n}
+            </li>
+          ))}
+        </ol>
+        <svg viewBox={`0 0 100 ${h}`} preserveAspectRatio="none" className="w-full" style={{ height: h }} aria-hidden="true">
+          {links.map(([a, b], i) => (
+            <path key={i} d={`M0 ${y(a)} C 50 ${y(a)}, 50 ${y(b)}, 100 ${y(b)}`} fill="none" className="stroke-accent" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
+          ))}
+        </svg>
+        <ol className="flex flex-col">
+          {right.map((n) => (
+            <li key={n} className="flex items-center truncate text-muted" style={{ height: ROW }}>
+              {n}
+            </li>
+          ))}
+        </ol>
+      </div>
+    </section>
   );
 }
 
