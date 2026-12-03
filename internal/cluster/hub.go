@@ -69,6 +69,9 @@ type Hub struct {
 	// Locked and Fail share the login lockout: guessing invitations costs the same as passwords.
 	Locked func(ip string) bool
 	Fail   func(ip string)
+	// OnConnect runs, in a goroutine of its own, every time a server's tunnel opens: the panel sets
+	// up the private network then (the agent's address and key may have changed while it was away).
+	OnConnect func(name string)
 
 	mu       sync.Mutex
 	sessions map[string]*tunnel
@@ -210,6 +213,9 @@ func (h *Hub) handleTunnel(w http.ResponseWriter, r *http.Request) {
 	ip := clientIP(r)
 	h.attach(name, &tunnel{sess: sess, ip: ip})
 	go h.heartbeat(name, sess, ip)
+	if h.OnConnect != nil {
+		go h.OnConnect(name)
+	}
 }
 
 // bufConn reads first what the HTTP server already buffered after the request.
