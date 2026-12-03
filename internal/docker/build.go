@@ -192,6 +192,13 @@ func (c *Client) Build(ctx context.Context, log io.Writer, spec BuildSpec) error
 	if _, err := c.ensureAPI(ctx); err != nil {
 		return err
 	}
+	if c.Remote() {
+		r := c.remoteCLI()
+		if r == nil {
+			return ErrRemoteCLI
+		}
+		return r.Build(ctx, log, spec) // the agent resolves and checks the Dockerfile where it lies
+	}
 	dfile, err := resolveDockerfile(spec.Dir, spec.Dockerfile)
 	if err != nil {
 		return err

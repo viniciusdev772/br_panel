@@ -101,6 +101,9 @@ type Client struct {
 
 	buildxMu sync.Mutex
 	buildxOK bool // buildx answered once (a negative answer is re-checked: it may be installed later)
+
+	rcliMu sync.RWMutex
+	rcli   RemoteCLI // set by UseRemoteCLI on the client of another server
 }
 
 // Option tunes New.

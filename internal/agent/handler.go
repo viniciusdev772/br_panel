@@ -42,6 +42,10 @@ type Policy struct {
 	DockerSocket string
 	// ProbeDial opens the connections of the container probe (nil = net.Dialer); a hook for tests.
 	ProbeDial func(ctx context.Context, network, addr string) (net.Conn, error)
+	// DockerBin is the docker CLI of builds and compose ("" = "docker" in PATH); a hook for tests.
+	DockerBin string
+	// DockerInstall replaces the real installation of Docker Engine; a hook for tests.
+	DockerInstall func(ctx context.Context, log io.Writer) error
 }
 
 var shaRe = regexp.MustCompile(`^[0-9a-f]{64}$`)

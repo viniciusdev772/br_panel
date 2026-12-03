@@ -133,6 +133,7 @@ func newDockerProxy(sock string) *dockerProxy {
 
 // registerDocker adds the Docker proxy and the container probe to the agent's routes.
 func registerDocker(mux *http.ServeMux, p Policy) {
+	registerDockerCLI(mux, p)
 	dp := newDockerProxy(p.DockerSocket)
 	mux.Handle(node.ProxyPrefixSlash, http.StripPrefix(node.ProxyPrefix, dp))
 	mux.HandleFunc("POST "+node.PathDockerProbe, func(w http.ResponseWriter, r *http.Request) {
@@ -300,10 +301,15 @@ func (p *dockerProxy) judge(w http.ResponseWriter, r *http.Request, rt *dkRoute,
 		}
 		return nil
 	case dkImgDel:
-		if !strings.HasPrefix(m[1], "brpanel/") {
-			return fmt.Errorf("a imagem %q não é do BR Panel", m[1])
+		if strings.HasPrefix(m[1], "brpanel/") {
+			return nil
 		}
-		return nil
+		// The janitor also removes dangling images (a layer set no tag points at any more), by ID.
+		// Never with force, so an image a container still uses stays.
+		if r.URL.Query().Get("force") == "true" || r.URL.Query().Get("force") == "1" {
+			return errors.New("remover imagens à força não é permitido")
+		}
+		return p.danglingImage(r.Context(), m[1])
 	case dkVolDel:
 		if !strings.HasPrefix(m[1], "brpanel") {
 			return fmt.Errorf("o volume %q não é do BR Panel", m[1])
@@ -346,7 +352,10 @@ func (p *dockerProxy) judge(w http.ResponseWriter, r *http.Request, rt *dkRoute,
 		if err := readJSON(r, &body); err != nil {
 			return err
 		}
-		return netCreateOK(body)
+		if err := netCreateOK(body); err != nil {
+			return err
+		}
+		return forceNetworkMTU(r, body)
 	case dkNetMut:
 		return netNameOK(m[1])
 	case dkNetConn:
@@ -538,16 +547,8 @@ func createOK(b map[string]any) error {
 		}
 	}
 	if pb, ok := hc["PortBindings"].(map[string]any); ok {
-		for _, v := range pb {
-			list, _ := v.([]any)
-			for _, e := range list {
-				em, _ := e.(map[string]any)
-				for k := range em {
-					if k != "HostIp" && k != "HostPort" {
-						return fmt.Errorf("create: PortBindings.%s não é permitido", k)
-					}
-				}
-			}
+		if err := portBindingsOK(pb); err != nil {
+			return err
 		}
 	}
 	return nil

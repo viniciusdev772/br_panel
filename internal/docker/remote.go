@@ -14,9 +14,9 @@ import (
 // "/v1.44/containers/json" to its own socket, after its policy approved the request.
 const ProxyPrefix = "/docker"
 
-// ErrRemoteCLI is the answer to a build or compose request for a daemon on another server: those
-// run the docker CLI, which only exists on the panel's own machine for now.
-var ErrRemoteCLI = errors.New("construir imagens (Dockerfile, automático, compose) ainda só funciona neste servidor; em outro servidor use a origem \"imagem\"")
+// ErrRemoteCLI is the answer to a build or compose request for a daemon on another server whose
+// client has no RemoteCLI (UseRemoteCLI): the docker CLI runs through that server's agent.
+var ErrRemoteCLI = errors.New("este servidor não sabe construir imagens: atualize o agente dele ou use a origem \"imagem\"")
 
 // NewWithDialer returns a client for a daemon on another server. dial opens one connection to
 // that server's agent (a stream of the tunnel); the API is reached under ProxyPrefix and the exec
