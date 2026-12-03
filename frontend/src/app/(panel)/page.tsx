@@ -286,6 +286,13 @@ function ServerCard({ overview }: { overview: Overview | null }) {
   );
 }
 
+/** resourceLabel turns the Docker housekeeping of another server ("prune@srv2", "disk@srv2") into words. */
+function resourceLabel(resource: string): string {
+  const m = /^(prune|disk)@(.+)$/.exec(resource);
+  if (!m) return resource;
+  return m[1] === "prune" ? `Limpeza no servidor ${m[2]}` : `Disco do servidor ${m[2]}`;
+}
+
 function Activity({ overview }: { overview: Overview | null }) {
   const events = overview?.events ?? [];
   return (
@@ -301,7 +308,7 @@ function Activity({ overview }: { overview: Overview | null }) {
             <li key={i} className="flex gap-3 border-l border-separator py-2 pl-4">
               <div className="min-w-0">
                 <p className={`text-pretty ${e.level === "error" ? "text-danger" : ""}`}>
-                  <span className="font-medium">{e.resource}</span> · {e.message}
+                  <span className="font-medium">{resourceLabel(e.resource)}</span> · {e.message}
                 </p>
                 <p className="text-[12.5px] text-muted">{ago(e.ts)}</p>
               </div>
