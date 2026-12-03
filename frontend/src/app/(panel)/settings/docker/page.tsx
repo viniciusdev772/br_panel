@@ -58,6 +58,46 @@ export default function DockerPage() {
 
 // ---- state and install ----
 
+/** LiveRestore turns live-restore on (or off) in daemon.json; the Engine reloads it without stopping anything. */
+function LiveRestore({ on }: { on: boolean }) {
+  const a = useAction();
+  const set = (v: boolean) =>
+    a.run(async () => (await act("/docker/daemon", { action: "live-restore", on: v ? "1" : "0" }), mutate(`${INFO}?log=1`)), v ? "live-restore ligado." : "live-restore desligado.");
+  if (on) {
+    return (
+      <div className="flex flex-wrap items-center gap-3 text-[14px]">
+        <span className="text-muted">Reiniciar o Docker mantém os contêineres no ar.</span>
+        <ConfirmButton
+          label="Desligar o live-restore"
+          title="Desligar o live-restore?"
+          confirmLabel="Desligar"
+          onConfirm={async () => {
+            await set(false);
+          }}
+        >
+          <p>Sem ele, toda vez que o Docker reiniciar (atualização, reinício manual) todos os contêineres param junto.</p>
+        </ConfirmButton>
+        <Outcome error={a.error} done={a.done} />
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-2 rounded-[10px] bg-surface-secondary p-3">
+      <p className="flex gap-2 text-[14px] text-warning">
+        <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+        <span>O live-restore está desligado: reiniciar ou atualizar o Docker derruba todos os contêineres.</span>
+      </p>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button type="button" isPending={a.busy} onPress={() => set(true)}>
+          Ligar o live-restore
+        </Button>
+        <span className="text-[13px] text-muted">Grava no daemon.json (com cópia de segurança) e recarrega o Docker sem parar nada.</span>
+      </div>
+      <Outcome error={a.error} done={a.done} />
+    </div>
+  );
+}
+
 function State({ info }: { info: DockerInfo }) {
   const a = useAction();
   const installing = info.install.running;
@@ -98,7 +138,8 @@ function State({ info }: { info: DockerInfo }) {
           <dd>{info.live_restore ? "sim (live-restore ligado)" : "não: reiniciar o Docker derruba os contêineres"}</dd>
         </dl>
       )}
-      {warnings.map((w) => (
+      {info.running && <LiveRestore on={info.live_restore} />}
+      {warnings.filter((w) => !w.startsWith("live-restore")).map((w) => (
         <p key={w} className="flex gap-2 text-[14px] text-warning">
           <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
           <span>{w}</span>
@@ -112,7 +153,10 @@ function State({ info }: { info: DockerInfo }) {
       )}
       <Outcome error={a.error} done={a.done} />
       <p className="text-[13px] text-muted">
-        {info.installed ? "Só confere versão e plugins e diz o que falta; não remove pacotes." : "Instala pelo repositório oficial da Docker (Ubuntu e Debian), conferindo a chave. Nunca remove pacotes."} O acesso ao socket do Docker equivale a ser root no servidor: só o painel o usa.
+        {info.installed
+          ? "Só confere versão e plugins e diz o que falta; não remove pacotes."
+          : "Instala com o script oficial da Docker (get.docker.com); se ele falhar, pelo repositório oficial, conferindo a chave. Nunca remove pacotes."}{" "}
+        O acesso ao socket do Docker equivale a ser root no servidor: só o painel o usa.
       </p>
     </Section>
   );

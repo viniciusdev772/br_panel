@@ -203,6 +203,32 @@ func TestInstallRefusesConflictingPackageWithoutRemoving(t *testing.T) {
 	}
 }
 
+// Docker's official script (get.docker.com) is tried first: saved to a file and run with sh; when it
+// works, the step-by-step repository install does not run.
+func TestInstallUsesTheOfficialScript(t *testing.T) {
+	mark := filepath.Join(t.TempDir(), "rodou")
+	sh := installShims(t, dockerKeyFingerprint, map[string]string{
+		"curl": "while [ $# -gt 0 ]; do if [ \"$1\" = -o ]; then printf '#!/bin/sh\\n# https://github.com/docker/docker-install\\necho ok > " + mark + "\\n' > \"$2\"; fi; shift; done",
+		"sh":   "exec /bin/sh \"$@\"",
+	})
+	var buf bytes.Buffer
+	in := fakeInstaller(t, t.TempDir(), ubuntuRelease, &buf)
+	err := in.Install(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "não respondeu") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Stat(mark); err != nil {
+		t.Fatalf("o script oficial não rodou:\n%s", buf.String())
+	}
+	got := strings.Join(sh.log(), "\n")
+	if !strings.Contains(got, "--tlsv1.2 -o") || !strings.Contains(got, "https://get.docker.com") || !strings.Contains(got, "systemctl enable --now docker") {
+		t.Errorf("chamadas:\n%s", got)
+	}
+	if strings.Contains(got, "install -y docker-ce") || strings.Contains(got, "download.docker.com/linux/ubuntu/gpg") {
+		t.Errorf("com o script oficial o caminho manual não roda:\n%s", got)
+	}
+}
+
 // Rocky Linux: Docker's CentOS repository, its key checked before rpm trusts it, nothing removed.
 func TestInstallRPMDistro(t *testing.T) {
 	sh := installShims(t, dockerRPMKeyFingerprint, map[string]string{

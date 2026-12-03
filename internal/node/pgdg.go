@@ -94,7 +94,10 @@ func ensurePGDG(ctx context.Context, log io.Writer, names []string) error {
 	if err != nil || !codenameRe.MatchString(codename) || (id != "debian" && id != "ubuntu") {
 		return errors.New("as versões do PostgreSQL só têm repositório oficial para Debian e Ubuntu; instale manualmente nesta distribuição")
 	}
-	fmt.Fprintf(log, "adicionando o repositório oficial do PostgreSQL (%s-pgdg)\n", codename)
+	if done, err := pgdgOfficialScript(ctx, log); done || err != nil {
+		return err
+	}
+	fmt.Fprintf(log, "adicionando o repositório oficial do PostgreSQL (%s-pgdg) com a chave conferida que vem no painel\n", codename)
 	if err := os.WriteFile(pgdgKeyPath, pgdgKey, 0o644); err != nil {
 		return err
 	}
@@ -103,4 +106,32 @@ func ensurePGDG(ctx context.Context, log io.Writer, names []string) error {
 		return err
 	}
 	return runCmd(ctx, log, "apt-get", append(append([]string{}, aptOpts...), "update")...)
+}
+
+// pgdgScript is the PostgreSQL project's own setup script, shipped by the distribution's signed
+// postgresql-common package (https://www.postgresql.org/download/linux/ubuntu/, "Automated
+// repository configuration"). A variable for the tests.
+var pgdgScript = "/usr/share/postgresql-common/pgdg/apt.postgresql.org.sh"
+
+// pgdgOfficialScript sets PGDG up the way postgresql.org documents it: postgresql-common from the
+// distribution, then its apt.postgresql.org.sh -y (writes the source and the key, runs apt-get
+// update). done is false when that script is not available (an old postgresql-common): the caller
+// then writes the same source with the key embedded in the panel.
+func pgdgOfficialScript(ctx context.Context, log io.Writer) (done bool, err error) {
+	inst := append(append([]string{"DEBIAN_FRONTEND=noninteractive", "apt-get"}, aptOpts...), "install", "-y", "postgresql-common")
+	if err := runCmd(ctx, log, "env", inst...); err != nil {
+		fmt.Fprintf(log, "postgresql-common não instalou (%v): usando a chave que vem no painel\n", err)
+		return false, nil
+	}
+	if _, err := os.Stat(pgdgScript); err != nil {
+		return false, nil
+	}
+	// A source written by an older panel with another key file would conflict (apt refuses two
+	// Signed-By for the same repository): the official one replaces it.
+	_ = os.Remove(pgdgListPath)
+	fmt.Fprintln(log, "adicionando o repositório oficial do PostgreSQL com o script do próprio PostgreSQL")
+	if err := runCmd(ctx, log, "env", "DEBIAN_FRONTEND=noninteractive", "sh", pgdgScript, "-y"); err != nil {
+		return true, fmt.Errorf("o script oficial do PostgreSQL falhou: %w", err)
+	}
+	return true, nil
 }

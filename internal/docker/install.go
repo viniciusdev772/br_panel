@@ -219,6 +219,9 @@ func (in *Installer) Install(ctx context.Context) error {
 			return fmt.Errorf("o pacote %s já está instalado e conflita com o docker-ce; o painel não remove pacotes. Remova-o você mesmo (apt-get remove %s) ou instale o Docker pelo guia oficial e use o Docker existente", pkg, pkg)
 		}
 	}
+	if in.officialScript(ctx) {
+		return in.configureAndStart(ctx)
+	}
 	keyring := "/etc/apt/keyrings/docker.asc"
 	steps := [][]string{
 		append(append([]string{"apt-get"}, aptOpts...), "update"),
