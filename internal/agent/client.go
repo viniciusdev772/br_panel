@@ -135,6 +135,11 @@ func Load(dir string) (Config, tls.Certificate, error) {
 		return Config{}, tls.Certificate{}, err
 	}
 	cert, err := tls.LoadX509KeyPair(certPath, keyPath)
+	if err != nil { // a renewal that stopped between its two renames (see swapIdentity)
+		if c2, err2 := tls.LoadX509KeyPair(certPath+".new", keyPath); err2 == nil {
+			return cfg, c2, nil
+		}
+	}
 	return cfg, cert, err
 }
 
@@ -149,14 +154,20 @@ func backoff(attempt int) time.Duration {
 
 // Run keeps the tunnel to the panel open and serves h over it until ctx ends.
 func Run(ctx context.Context, dir string, h func(Config) http.Handler) error {
-	cfg, cert, err := Load(dir)
+	cfg, _, err := Load(dir)
 	if err != nil {
 		return err
 	}
 	handler := h(cfg)
 	for attempt := 0; ; attempt++ {
 		start := time.Now()
-		err := serveOnce(ctx, cfg, cert, handler)
+		_, cert, lerr := Load(dir) // read again every time: a renewal replaced the files
+		var err error
+		if lerr != nil {
+			err = lerr
+		} else {
+			err = serveOnce(ctx, dir, cfg, cert, handler)
+		}
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -179,7 +190,7 @@ func Run(ctx context.Context, dir string, h func(Config) http.Handler) error {
 var errRemoved = errors.New("este servidor foi removido do painel; rode o comando de convite de novo para religar")
 
 // serveOnce dials the panel, upgrades to the tunnel and serves until it drops.
-func serveOnce(ctx context.Context, cfg Config, cert tls.Certificate, h http.Handler) error {
+func serveOnce(ctx context.Context, dir string, cfg Config, cert tls.Certificate, h http.Handler) error {
 	d := &tls.Dialer{NetDialer: &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}, Config: pinned(cfg.Pin, cert)}
 	raw, err := d.DialContext(ctx, "tcp", cfg.Panel)
 	if err != nil {
@@ -215,12 +226,15 @@ func serveOnce(ctx context.Context, cfg Config, cert tls.Certificate, h http.Han
 		return err
 	}
 	log.Printf("ligado ao painel em %s como %q", cfg.Panel, cfg.Name)
+	wctx, wcancel := context.WithCancel(ctx)
 	srv := &http.Server{Handler: h, ReadHeaderTimeout: 30 * time.Second, ErrorLog: log.New(io.Discard, "", 0)}
+	go watchRenewal(wctx, dir, func() { _ = sess.Close() })
 	go func() {
 		select {
 		case <-ctx.Done():
 		case <-sess.CloseChan():
 		}
+		wcancel()
 		_ = srv.Close()
 		_ = sess.Close()
 	}()

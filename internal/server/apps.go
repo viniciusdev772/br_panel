@@ -2,18 +2,21 @@ package server
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/viniciusdev772/br_panel/internal/dbengine"
 
 	"github.com/viniciusdev772/br_panel/internal/deploy"
 	"github.com/viniciusdev772/br_panel/internal/githubapp"
 	"github.com/viniciusdev772/br_panel/internal/nginx"
+	"github.com/viniciusdev772/br_panel/internal/node"
 	"github.com/viniciusdev772/br_panel/internal/store"
 	"github.com/viniciusdev772/br_panel/internal/validate"
 )
@@ -146,6 +149,10 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 			name = deploy.SuggestName(strings.TrimSpace(r.PostFormValue("repo")))
 		}
 	}
+	placed := ""
+	if strings.TrimSpace(r.PostFormValue("node")) == deploy.AutoNode {
+		placed = s.autoPlace(r)
+	}
 	autoErr := s.expandAutoField(r, "domain", name)
 	if autoErr != nil {
 		r.PostForm.Set("domain", "") // read the rest of the form for the error page; autoErr wins
@@ -185,7 +192,31 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	s.store.AddEvent("app", a.Name, "Aplicação criada")
 	s.dep.Start(a.Name, "criação")
-	http.Redirect(w, r, "/apps/"+a.Name, http.StatusSeeOther)
+	dest := "/apps/" + a.Name
+	if placed != "" {
+		dest += "?msg=" + url.QueryEscape(placed)
+	}
+	http.Redirect(w, r, dest, http.StatusSeeOther)
+}
+
+// autoPlace resolves node=auto in the posted form to a real server (Docker apps always stay on
+// this one) and returns the message that says where the app will run.
+func (s *Server) autoPlace(r *http.Request) string {
+	_ = r.ParseForm()
+	rt, err := runtimeOf(r)
+	remotes := err == nil && rt != store.RuntimeDocker && s.settings().AppUser != ""
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	p := s.dep.PickServer(ctx, remotes)
+	if p.Node == "" {
+		r.PostForm.Set("node", node.LocalName)
+	} else {
+		r.PostForm.Set("node", p.Node)
+	}
+	if !remotes && p.Node == "" {
+		return "" // nothing was chosen: there was only this server
+	}
+	return p.Message()
 }
 
 // appFor loads the app named in the path, replying 404 if absent.

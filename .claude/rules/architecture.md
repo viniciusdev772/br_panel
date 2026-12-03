@@ -12,7 +12,7 @@ node        → execx, systemd, sysinfo, detect   (nunca store, settings, deploy
 cluster     → node (+ yamux)           agent → cluster, node, validate (+ yamux)   cmd/brpanel → agent (modo `brpanel agent`)
 server      → cluster, node            (o resto da linha de server acima continua valendo)
 dbengine    → execx, settings, store, systemd, validate, docker
-monitor     → store, sysinfo, systemd, docker
+monitor     → store, sysinfo, systemd, docker, node
 autoscale   → store
 nginx       → execx, settings, validate store → settings, secretbox     settings → ai, cloudflare, githubapp, nodeenv, validate
 docker      → execx, validate          (nunca importa store, settings nem deploy: recebe valores simples)

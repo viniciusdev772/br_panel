@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -50,6 +52,14 @@ func (c clusterReg) Joined(name, fp, ip string, h node.Hello) error {
 func (c clusterReg) Known(fp string) (string, bool) {
 	n, ok := c.st.NodeByFP(fp)
 	return n.Name, ok
+}
+
+func (c clusterReg) Renewed(name, oldFP, newFP string) error {
+	err := c.st.RenewNode(name, oldFP, newFP)
+	if err == nil {
+		c.st.AddEvent("app", name, "Certificado do agente renovado")
+	}
+	return err
 }
 
 func (c clusterReg) Seen(name, ip string, h node.Hello) {
@@ -130,17 +140,19 @@ func (s *Server) panelHost(r *http.Request) string {
 
 // serverView is one server on the Servidores screen.
 type serverView struct {
-	Name     string             `json:"name"`
-	Local    bool               `json:"local"`
-	Online   bool               `json:"online"`
-	PublicIP string             `json:"public_ip,omitempty"`
-	Hostname string             `json:"hostname,omitempty"`
-	OS       string             `json:"os,omitempty"`
-	Arch     string             `json:"arch,omitempty"`
-	Version  string             `json:"version,omitempty"`
-	LastSeen time.Time          `json:"last_seen,omitzero"`
-	WGIP     string             `json:"wg_ip,omitempty"` // address in the private network ("" until it was set up)
-	Host     *sysinfo.HostStats `json:"host,omitempty"`
+	Name     string    `json:"name"`
+	Local    bool      `json:"local"`
+	Online   bool      `json:"online"`
+	PublicIP string    `json:"public_ip,omitempty"`
+	Hostname string    `json:"hostname,omitempty"`
+	OS       string    `json:"os,omitempty"`
+	Arch     string    `json:"arch,omitempty"`
+	Version  string    `json:"version,omitempty"`
+	LastSeen time.Time `json:"last_seen,omitzero"`
+	// UpdateAvailable: the agent runs another version than the panel (POST /servers/{name}/update).
+	UpdateAvailable bool               `json:"update_available"`
+	WGIP            string             `json:"wg_ip,omitempty"` // address in the private network ("" until it was set up)
+	Host            *sysinfo.HostStats `json:"host,omitempty"`
 }
 
 type serversResponse struct {
@@ -163,9 +175,10 @@ func (s *Server) handleAPIServers(w http.ResponseWriter, r *http.Request) {
 		if n.WGPubKey != "" {
 			v.WGIP = n.WGIP
 		}
+		v.UpdateAvailable = n.Version != "" && n.Version != cli.Version
 		if s.hub != nil && s.hub.Online(n.Name) {
 			v.Online = true
-			h := s.hub.Node(n.Name).Host(s.cfg.DataDir)
+			h := hostWithin(s.hub.Node(n.Name), s.cfg.DataDir, 3*time.Second)
 			v.Host = &h
 		}
 		out.Servers = append(out.Servers, v)
@@ -247,6 +260,55 @@ func (s *Server) handleServerDelete(w http.ResponseWriter, r *http.Request) {
 		s.store.AddEvent("app", name, "Servidor removido do painel")
 	}
 	http.Redirect(w, r, "/app/servers/?msg="+url.QueryEscape(msg), http.StatusSeeOther)
+}
+
+// handleServerUpdate makes the agent of a server run the same program as the panel: the agent
+// downloads it from the panel, checks the SHA-256 computed here and restarts itself.
+func (s *Server) handleServerUpdate(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	msg := s.updateAgent(r.Context(), name)
+	http.Redirect(w, r, "/app/servers/?msg="+url.QueryEscape(msg), http.StatusSeeOther)
+}
+
+func (s *Server) updateAgent(ctx context.Context, name string) string {
+	n, ok := s.store.GetNode(name)
+	if !ok {
+		return "Falha: servidor não encontrado."
+	}
+	s.hubMu.Lock()
+	h := s.hub
+	s.hubMu.Unlock()
+	if h == nil || !h.Online(name) {
+		return "Falha: o servidor " + name + " está sem contato. Atualize quando ele voltar."
+	}
+	if n.Version == cli.Version {
+		return "O servidor " + name + " já está na versão " + cli.Version + "."
+	}
+	if h.Binary == nil {
+		return "Falha: este painel não tem o agente para enviar."
+	}
+	bin, err := h.Binary(n.Arch)
+	if err != nil {
+		return "Falha: " + err.Error()
+	}
+	sum := sha256.New()
+	_, err = io.Copy(sum, bin)
+	bin.Close()
+	if err != nil {
+		return "Falha ao ler o agente do painel: " + err.Error()
+	}
+	remote, ok := h.Node(name).(*node.Remote)
+	if !ok {
+		return "Falha: servidor sem contato."
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	if err := remote.UpdateAgent(ctx, hex.EncodeToString(sum.Sum(nil))); err != nil {
+		s.store.AddEvent("app", name, "Falha ao atualizar o agente: "+err.Error())
+		return "Falha ao atualizar o servidor " + name + ": " + err.Error()
+	}
+	s.store.AddEvent("app", name, "Agente atualizado para "+cli.Version)
+	return "Servidor " + name + " atualizado para " + cli.Version + ". Ele reconecta em instantes."
 }
 
 // hubCtx is the context the listener lives in: Run's, or a background one in tests (no Run).
