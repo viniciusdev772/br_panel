@@ -374,6 +374,13 @@ func (h *Hub) handleScript(w http.ResponseWriter, r *http.Request) {
 	_ = installScript.Execute(w, map[string]string{"Panel": r.Host, "Pin": h.ID.Pin()})
 }
 
+// InstallCommandRoot is the same command for a shell that is already root, or that the caller wraps
+// in sudo itself (the SSH install): without the `sudo` in the pipe, whose stdin is the script and
+// so could never read a password.
+func (h *Hub) InstallCommandRoot(addr, token string) string {
+	return fmt.Sprintf("curl -fsSk --pinnedpubkey '%s' https://%s/agent/install.sh | sh -s -- %s", h.ID.Pin(), addr, token)
+}
+
 // InstallCommand is what the user pastes on the new server (addr is host:port of the listener).
 func (h *Hub) InstallCommand(addr, token string) string {
 	return fmt.Sprintf("curl -fsSk --pinnedpubkey '%s' https://%s/agent/install.sh | sudo sh -s -- %s", h.ID.Pin(), addr, token)
