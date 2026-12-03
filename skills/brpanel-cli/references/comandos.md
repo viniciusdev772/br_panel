@@ -33,7 +33,8 @@ Convenção: em `NOME` você coloca o nome da app ou do banco; `--opção VALOR`
 |---|---|---|---|
 | `apps list` | Lista as apps com estado e domínio | | `brpanel apps list --json` |
 | `apps show NOME` | Configuração e estado de uma app (sem as variáveis) | | `brpanel apps show loja` |
-| `apps create` | Cria a app a partir de um repositório Git e já faz o 1º deploy | `--repo URL` (obrigatória, ou `--image IMAGEM` ou `--dockerfile CAMINHO` com `--runtime docker`), `--name`, `--env CHAVE=VALOR` (repetível), `--wait`, `--timeout SEGUNDOS` e as opções de configuração abaixo | `brpanel apps create --repo https://github.com/exemplo/loja --name loja --domain loja.example.com --wait` |
+| `apps move NOME` | Muda a app para outro servidor: sobe no novo e só depois sai do antigo; casos que não podem mudar são recusados com o motivo | `--to SERVIDOR` obrigatória (`local` = este servidor) | `brpanel apps move loja --to loja2` |
+| `apps create` | Cria a app a partir de um repositório Git e já faz o 1º deploy | `--repo URL` (obrigatória, ou `--image IMAGEM` ou `--dockerfile CAMINHO` com `--runtime docker`), `--name`, `--node SERVIDOR|auto|local` (servidor onde a app roda; `auto` deixa o painel escolher o com mais memória livre), `--env CHAVE=VALOR` (repetível), `--wait`, `--timeout SEGUNDOS` e as opções de configuração abaixo | `brpanel apps create --repo https://github.com/exemplo/loja --name loja --domain loja.example.com --wait` |
 | `apps set NOME` | Muda a configuração (só o que você passar). Vale após `apps deploy` | `--repo URL` e as opções de configuração abaixo | `brpanel apps set loja --replicas 2 --memory-mb 512` |
 | `apps deploy NOME` | Baixa o código, faz o build e reinicia | `--wait`, `--timeout SEGUNDOS`, `--clean` (refaz do zero, demora mais) | `brpanel apps deploy loja --wait` |
 | `apps wait NOME` | Espera o deploy em andamento; sai com erro se falhar | `--timeout SEGUNDOS` | `brpanel apps wait loja` |
@@ -141,7 +142,7 @@ serviço: não há `--replicas` nem autoscale. Se a versão nova não subir, a a
 |---|---|---|---|
 | `dbs list` | Lista os bancos | | `brpanel dbs list` |
 | `dbs show NOME` | Estado do banco e as referências `${{...}}` para as apps | | `brpanel dbs show pg` |
-| `dbs create` | Cria um banco: serviço systemd (o programa do banco precisa estar instalado) ou contêiner Docker (só precisa do Docker rodando) | `--kind` (`postgres`, `mysql`, `mariadb`, `mongodb`, `redis`) e `--name NOME`, os dois obrigatórios; `--runtime systemd` (padrão) ou `--runtime docker`; `--version TAG` escolhe a imagem do contêiner (ex. `17`; só com `--runtime docker`; `mysql` usa a imagem do MariaDB) | `brpanel dbs create --kind redis --name cache --runtime docker` |
+| `dbs create` | Cria um banco: serviço systemd (o programa do banco precisa estar instalado) ou contêiner Docker (só precisa do Docker rodando) | `--kind` (`postgres`, `mysql`, `mariadb`, `mongodb`, `redis`) e `--name NOME`, os dois obrigatórios; `--runtime systemd` (padrão) ou `--runtime docker`; `--node SERVIDOR|local` escolhe o servidor onde o banco roda (nomes em `servers list`); `--version TAG` escolhe a imagem do contêiner (ex. `17`; só com `--runtime docker`; `mysql` usa a imagem do MariaDB) | `brpanel dbs create --kind redis --name cache --runtime docker` |
 | `dbs start NOME` | Liga o banco | | `brpanel dbs start pg` |
 | `dbs stop NOME` | Desliga o banco | | `brpanel dbs stop pg` |
 | `dbs restart NOME` | Reinicia o banco | | `brpanel dbs restart pg` |
@@ -184,6 +185,8 @@ serviço: não há `--replicas` nem autoscale. Se a versão nova não subir, a a
 | `servers list` | Lista este servidor e os outros ligados ao painel (ligado ou sem contato, IP, processador, memória, disco) e os convites pendentes | | `brpanel servers list` |
 | `servers invite NOME` | Cria um convite de uso único (vale 1 hora) e mostra o comando para colar como root na VPS nova. O convite é um segredo | | `brpanel servers invite loja2` |
 | `servers remove NOME` | Tira o servidor do painel e corta o acesso do agente dele; não apaga nada na VPS | `--yes` obrigatório | `brpanel servers remove loja2 --yes` |
+| `servers drain NOME` | Move todas as apps do servidor para outro, uma de cada vez, e diz o que fica (bancos e apps que não podem mudar). Roda em segundo plano | `--to SERVIDOR` (padrão: o painel escolhe; `local` = este), `--yes` obrigatório | `brpanel servers drain loja2 --yes` |
+| `servers update NOME` | Atualiza o agente do servidor para a versão do painel (até 5 minutos; as apps continuam rodando) | | `brpanel servers update loja2` |
 
 ## Backups no S3
 
