@@ -32,6 +32,10 @@ type WGConfig struct {
 	Address    string   `json:"address"`               // this server, "10.77.0.N/24"
 	ListenPort int      `json:"listen_port,omitempty"` // UDP port; the hub listens, spokes may leave it 0
 	Peers      []WGPeer `json:"peers,omitempty"`
+	// Forward makes this server pass traffic between its peers (the hub of the star does, so a
+	// server can reach a database on another one). It is a switch, not text: the commands it adds
+	// to the configuration are the fixed ones in forwardLines, limited to this interface.
+	Forward bool `json:"forward,omitempty"`
 }
 
 // WGPeer is another server of the network.
@@ -43,7 +47,9 @@ type WGPeer struct {
 }
 
 // Zero reports whether cfg only asks for the public key.
-func (c WGConfig) Zero() bool { return c.Address == "" && c.ListenPort == 0 && len(c.Peers) == 0 }
+func (c WGConfig) Zero() bool {
+	return c.Address == "" && c.ListenPort == 0 && len(c.Peers) == 0 && !c.Forward
+}
 
 var wgHostRe = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`)
 
@@ -134,6 +140,9 @@ func (c WGConfig) Render(privateKey string, full bool) string {
 	if c.ListenPort > 0 {
 		fmt.Fprintf(&b, "ListenPort = %d\n", c.ListenPort)
 	}
+	if full && c.Forward {
+		b.WriteString(forwardLines)
+	}
 	for _, p := range c.Peers {
 		fmt.Fprintf(&b, "\n[Peer]\nPublicKey = %s\nAllowedIPs = %s\n", p.PublicKey, strings.Join(p.AllowedIPs, ", "))
 		if p.Endpoint != "" {
@@ -144,6 +153,29 @@ func (c WGConfig) Render(privateKey string, full bool) string {
 		}
 	}
 	return b.String()
+}
+
+// forwardLines let the hub pass traffic from one peer to another and nothing else: forwarding is
+// switched on for this interface only (the kernel looks at the interface a packet arrives on), and
+// the FORWARD chain accepts brpanel -> brpanel and drops brpanel -> anywhere else, ahead of the
+// rules Docker and ufw keep there. Without iptables nothing is enabled, so a missing firewall never
+// turns into an open router. wg-quick expands %i to the interface name.
+const forwardLines = "PostUp = command -v iptables >/dev/null 2>&1 && { iptables -w -C FORWARD -i %i -o %i -j ACCEPT 2>/dev/null || " +
+	"{ iptables -w -I FORWARD 1 -i %i ! -o %i -j DROP && iptables -w -I FORWARD 1 -i %i -o %i -j ACCEPT; } && " +
+	"sysctl -q -w net.ipv4.conf.%i.forwarding=1; } || true\n" +
+	"PostDown = command -v iptables >/dev/null 2>&1 && { iptables -w -D FORWARD -i %i -o %i -j ACCEPT; " +
+	"iptables -w -D FORWARD -i %i ! -o %i -j DROP; sysctl -q -w net.ipv4.conf.%i.forwarding=0; } || true\n"
+
+// forwardState tells the part of a rendered configuration that only a full restart applies: the
+// address and the PostUp/PostDown lines (wg syncconf ignores both).
+func forwardState(conf string) string {
+	var keep []string
+	for l := range strings.SplitSeq(conf, "\n") {
+		if strings.HasPrefix(l, "Address = ") || strings.HasPrefix(l, "PostUp = ") || strings.HasPrefix(l, "PostDown = ") {
+			keep = append(keep, l)
+		}
+	}
+	return strings.Join(keep, "\n")
 }
 
 // WireGuard implements Node on this machine.
@@ -204,7 +236,7 @@ func (w wgSetup) apply(ctx context.Context, cfg WGConfig) (string, error) {
 	if err := writePrivate(path, conf); err != nil {
 		return "", err
 	}
-	if active && addressLine(string(old)) == addressLine(conf) {
+	if active && forwardState(string(old)) == forwardState(conf) {
 		// Only the peers changed: swap them in without dropping the tunnels that stay.
 		peers := filepath.Join(w.dir, WGInterface+".peers")
 		if err := writePrivate(peers, cfg.Render(key, false)); err != nil {
@@ -220,15 +252,6 @@ func (w wgSetup) apply(ctx context.Context, cfg WGConfig) (string, error) {
 		}
 	}
 	return pub, nil
-}
-
-func addressLine(conf string) string {
-	for l := range strings.SplitSeq(conf, "\n") {
-		if strings.HasPrefix(l, "Address = ") {
-			return l
-		}
-	}
-	return ""
 }
 
 // ensureTools installs wireguard-tools when wg or wg-quick is missing (Debian/Ubuntu: apt-get).
