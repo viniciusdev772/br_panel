@@ -30,7 +30,8 @@ O BR Panel é um único binário Go (`cmd/brpanel`) que gerencia aplicações co
 | `internal/secretbox` | Sela segredos guardados no banco (senha de registro, canais de notificação, chaves S3) com AES-256-GCM; chave em `<data>/secret.key` (0600); só biblioteca padrão |
 | `internal/docker` | Cliente do Docker Engine: API REST sobre o socket unix (só `net/http`; versão negociada `min(daemon, 1.44)`, recusa abaixo de 1.41), contêineres, logs (demux e remontagem de linhas), stats e leitura direta do cgroup (v1 e v2), exec (mata o processo pelo PID host ao cancelar), eventos, imagens (pull com erro em banda), redes, volumes, uso de disco; CLI só para `buildx build` e `docker compose` (sanitizador de arquivos compose por lista de permitidos em `composesan.go`; ambiente em lista branca, segredos fora do argv, `DOCKER_CONFIG` descartável com um registro). Recebe valores simples e nunca importa `store`, `settings` nem `deploy` |
 | `internal/docker/dockertest` | Só para testes: daemon falso do Engine (API em memória num socket unix) e os auxiliares dos testes com daemon real (`RequireDaemon`, `RealImage`, `Cleanup`, `FreePort`) |
-| `web` | Templates e estáticos embutidos (`go:embed`) |
+| `internal/node` | O servidor onde uma app roda ([ADR 0010](adr/0010-varios-servidores.md)): interface `Node` (systemctl, journal, arquivos, porta aberta, estatísticas) e `node.Local`, que só repassa para `execx`, `systemd` e `sysinfo`. O runtime systemd do `deploy` passa por `Deployer.serverFor(app)`; o agente dos outros servidores vai servir um `Local` pelo túnel |
+| `web` | Templates e estáticos embutidos (`go:embed`); `web/app` é a interface nova compilada de `frontend/` |
 
 ### Dependências permitidas
 
@@ -42,6 +43,8 @@ graph LR
   server --> docker & notify & s3 & secretbox
   deploy --> cron & cloudflare & nodeenv & detect & nginx & githubapp & settings & store & systemd & validate & execx & dbengine & volume
   deploy --> docker
+  deploy --> node
+  node --> execx & systemd & sysinfo
   dbengine --> settings & store & systemd & validate & execx & docker
   monitor --> store & sysinfo & systemd
   monitor --> docker

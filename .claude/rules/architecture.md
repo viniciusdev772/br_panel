@@ -7,7 +7,8 @@ Direção das dependências (só para a direita/baixo; nunca o contrário):
 ```
 cmd/brpanel → server, store, cli      cmd/brpanel-cli → cli (só a CLI; compila em Windows/macOS)
 server      → ai, auth, autoscale, buildcache, cli, monorepo, templates, cloudflare, nodeenv, dbengine, deploy, detect, githubapp, monitor, nginx, settings, store, sysinfo, systemd, validate, volume, docker, execx, notify, s3, cron, secretbox, web
-deploy      → templates, buildcache, cloudflare, nodeenv, dbengine, detect, execx, githubapp, nginx, settings, store, sysinfo, systemd, validate, volume, docker, cron
+deploy      → templates, buildcache, cloudflare, nodeenv, dbengine, detect, execx, githubapp, nginx, node, settings, store, sysinfo, systemd, validate, volume, docker, cron
+node        → execx, systemd, sysinfo   (nunca store, settings, deploy nem server)
 dbengine    → execx, settings, store, systemd, validate, docker
 monitor     → store, sysinfo, systemd, docker
 autoscale   → store

@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"time"
 
-	"github.com/viniciusdev772/br_panel/internal/execx"
 	"github.com/viniciusdev772/br_panel/internal/store"
 	"github.com/viniciusdev772/br_panel/internal/systemd"
 	"github.com/viniciusdev772/br_panel/internal/validate"
@@ -62,7 +62,7 @@ func (b systemdBackend) activate(ctx context.Context, rc *runCtx, _ artifact) er
 	d.removeSurplusInstances(ctx, log, a)
 	units := systemd.ReplicaUnits(a.Name, a.Replicas)
 	for _, args := range [][]string{{"daemon-reload"}, append([]string{"enable"}, units...)} {
-		if err := execx.Run(ctx, log, "systemctl", args...); err != nil {
+		if err := d.serverFor(a).Systemctl(ctx, log, args...); err != nil {
 			return fmt.Errorf("systemctl %s: %w", args[0], err)
 		}
 	}
@@ -105,13 +105,13 @@ func (b systemdBackend) scale(ctx context.Context, a store.App, n int, log io.Wr
 			fresh = append(fresh, systemd.ReplicaUnitName(a.Name, k))
 		}
 		for _, args := range [][]string{{"daemon-reload"}, append([]string{"enable", "--now"}, fresh...)} {
-			if err := execx.Run(ctx, log, "systemctl", args...); err != nil {
+			if err := d.serverFor(a).Systemctl(ctx, log, args...); err != nil {
 				d.removeSurplusInstances(ctx, log, a) // put things back as they were
 				return fmt.Errorf("systemctl %s: %w", args[0], err)
 			}
 		}
 		for k := old; k < n; k++ {
-			if !waitListening(ctx, a.InstancePort(k), instanceReadyTimeout) {
+			if !d.serverFor(a).Listening(ctx, a.InstancePort(k), instanceReadyTimeout) {
 				d.removeSurplusInstances(ctx, log, a)
 				return fmt.Errorf("a instância %d não respondeu na porta %d em %s", k, a.InstancePort(k), instanceReadyTimeout)
 			}
@@ -140,47 +140,46 @@ func (b systemdBackend) restart(ctx context.Context, a store.App, log io.Writer)
 }
 
 func (b systemdBackend) control(_ context.Context, a store.App, action string) (string, error) {
-	return systemd.Ctl(append([]string{action}, systemd.ReplicaUnits(a.Name, a.Replicas)...)...)
+	return b.d.serverFor(a).Ctl(append([]string{action}, systemd.ReplicaUnits(a.Name, a.Replicas)...)...)
 }
 
 func (b systemdBackend) status(a store.App) Status {
-	units := systemd.ReplicaUnits(a.Name, a.Replicas)
-	return Status{State: systemd.StateUnits(units), Info: systemd.InfoAll(units)}
+	srv, units := b.d.serverFor(a), systemd.ReplicaUnits(a.Name, a.Replicas)
+	return Status{State: srv.UnitsState(units), Info: srv.UnitsInfo(units)}
 }
 
 func (b systemdBackend) state(a store.App) string {
-	return systemd.StateUnits(systemd.ReplicaUnits(a.Name, a.Replicas))
+	return b.d.serverFor(a).UnitsState(systemd.ReplicaUnits(a.Name, a.Replicas))
 }
 
 func (b systemdBackend) logs(_ context.Context, a store.App, lines int) string {
-	return systemd.JournalUnits(systemd.ReplicaUnits(a.Name, a.Replicas), lines)
+	return b.d.serverFor(a).Journal(systemd.ReplicaUnits(a.Name, a.Replicas), lines)
 }
 
 // remove disables every unit that may exist, whatever the saved instance count says, and deletes
 // the unit and environment files.
 func (b systemdBackend) remove(_ context.Context, a store.App, _ io.Writer) error {
-	d := b.d
+	d, srv := b.d, b.d.serverFor(a)
 	disable := []string{"disable", "--now"}
 	var paths []string
 	for k := 0; k < validate.MaxReplicas; k++ {
-		if _, err := os.Stat(d.unitFile(a.Name, k)); err == nil {
+		if srv.Exists(d.unitFile(a.Name, k)) {
 			disable = append(disable, systemd.ReplicaUnitName(a.Name, k))
 		}
 		paths = append(paths, d.unitFile(a.Name, k), d.Paths.EnvFileN(a.Name, k))
 	}
 	if len(disable) > 2 { // one systemctl for all of them, and none for units that were never written
-		_, _ = systemd.Ctl(disable...)
+		_, _ = srv.Ctl(disable...)
 	}
 	for _, p := range paths {
-		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+		if err := srv.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 	}
-	_, _ = systemd.Ctl("daemon-reload")
+	_, _ = srv.Ctl("daemon-reload")
 	return nil
 }
 
 func (b systemdBackend) published(a store.App) bool {
-	_, err := os.Stat(b.d.unitFile(a.Name, 0))
-	return err == nil
+	return b.d.serverFor(a).Exists(b.d.unitFile(a.Name, 0))
 }
