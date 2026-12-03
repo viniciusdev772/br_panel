@@ -44,7 +44,7 @@ func TestGitHubSetupRoutesRequireSessionAndCSRF(t *testing.T) {
 	if w := do(h, "POST", "/github/domain", url.Values{"domain": {"p.example.com"}}, c); w.Code != http.StatusForbidden {
 		t.Errorf("sem CSRF: %d", w.Code)
 	}
-	csrf := csrfOf(t, h, "/github", c)
+	csrf := csrfOf(t, h, "/", c)
 	w := do(h, "POST", "/github/domain", url.Values{"csrf": {csrf}, "domain": {"p.example.com"}, "acme_email": {"a@example.com"}}, c)
 	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "Configure a Cloudflare") {
 		t.Errorf("sem Cloudflare: %d", w.Code)
@@ -66,13 +66,13 @@ func TestGitHubAppNewPage(t *testing.T) {
 	}
 	publishedPanel(t, s, "example.com")
 	w := do(h, "GET", "/github/app/new", nil, c)
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `name="manifest"`) || !strings.Contains(w.Body.String(), "https://github.com/settings/apps/new?state=") {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `name="manifest"`) || !strings.Contains(w.Body.String(), "https://github.com/settings/apps/new?state=") || strings.Contains(w.Body.String(), "<script") {
 		t.Fatalf("página: %d %s", w.Code, w.Body.String())
 	}
 	if csp := w.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "form-action 'self' https://github.com") {
 		t.Errorf("CSP = %q", csp)
 	}
-	if do(h, "GET", "/github", nil, c).Header().Get("Content-Security-Policy") == w.Header().Get("Content-Security-Policy") {
+	if do(h, "GET", "/api/v1/github", nil, c).Header().Get("Content-Security-Policy") == w.Header().Get("Content-Security-Policy") {
 		t.Error("o CSP relaxado deve valer só na página de criação")
 	}
 	if s.ghState == "" {
@@ -147,13 +147,13 @@ func TestGitHubPublishRetryRoute(t *testing.T) {
 	if w := do(h, "POST", "/github/publish", url.Values{}, c); w.Code != http.StatusForbidden {
 		t.Errorf("sem CSRF: %d", w.Code)
 	}
-	csrf := csrfOf(t, h, "/github", c)
+	csrf := csrfOf(t, h, "/", c)
 	if w := do(h, "POST", "/github/publish", url.Values{"csrf": {csrf}}, c); w.Code != http.StatusUnprocessableEntity {
 		t.Errorf("sem domínio: %d", w.Code)
 	}
 }
 
-func TestGitHubPageShowsPublicationState(t *testing.T) {
+func TestGitHubReadShowsPublicationState(t *testing.T) {
 	s, h := newTestServer(t)
 	c := setup(t, s, h, nil)
 	set := s.settings()
@@ -164,16 +164,16 @@ func TestGitHubPageShowsPublicationState(t *testing.T) {
 	s.pubMu.Lock()
 	s.pubRunning = true
 	s.pubMu.Unlock()
-	body := do(h, "GET", "/github", nil, c).Body.String()
-	if !strings.Contains(body, `data-refresh="5"`) || strings.Contains(body, "Tentar de novo") {
-		t.Errorf("publicando: deve atualizar sozinha e sem botão\n%s", body)
+	body := do(h, "GET", "/api/v1/github", nil, c).Body.String()
+	if !strings.Contains(body, `"publishing":true`) || strings.Contains(body, "publish_error") {
+		t.Errorf("publicando: a leitura deve dizer que está em andamento\n%s", body)
 	}
 	s.pubMu.Lock()
 	s.pubRunning, s.pubErr = false, "o certificado não foi emitido (Detail: NXDOMAIN)"
 	s.pubMu.Unlock()
-	body = do(h, "GET", "/github", nil, c).Body.String()
-	if !strings.Contains(body, "Tentar de novo") || !strings.Contains(body, "NXDOMAIN") || strings.Contains(body, "data-refresh") {
-		t.Errorf("falhou: deve mostrar o motivo e o botão\n%s", body)
+	body = do(h, "GET", "/api/v1/github", nil, c).Body.String()
+	if !strings.Contains(body, "NXDOMAIN") || strings.Contains(body, `"publishing":true`) {
+		t.Errorf("falhou: deve mostrar o motivo\n%s", body)
 	}
 }
 

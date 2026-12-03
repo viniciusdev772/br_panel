@@ -132,7 +132,7 @@ func run(rt http.RoundTripper, args []string, in io.Reader, out, errw io.Writer)
 				rt, base, remote = bearerRT{cfg.Token, http.DefaultTransport}, cfg.Server, true
 			} else if runtime.GOOS != "linux" && !x.set("data") { // the panel's socket exists only on the Linux server
 				return report(errw, fail("você ainda não entrou em nenhum servidor",
-					"DICA: crie um token na aba CLI do painel e rode: brpanel login ENDEREÇO-DO-PAINEL",
+					"DICA: crie um token em Configurações > Acesso remoto, no painel e rode: brpanel login ENDEREÇO-DO-PAINEL",
 					"DICA: o guia completo é: brpanel guide"), asJSON)
 			} else {
 				data := DefaultData

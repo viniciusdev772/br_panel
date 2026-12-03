@@ -32,16 +32,8 @@ func (s *Server) announceSetup() {
 		log.Fatal(err)
 	}
 	host, port, _ := net.SplitHostPort(s.cfg.Addr)
-	log.Printf("PRIMEIRO INÍCIO: abra o link http://%s/setup?code=%s", net.JoinHostPort(linkHost(host), port), s.setupToken)
+	log.Printf("PRIMEIRO INÍCIO: abra o link http://%s/setup/?code=%s", net.JoinHostPort(linkHost(host), port), s.setupToken)
 	log.Printf("(o token também está em %s e é removido ao concluir)", file)
-}
-
-// validCode returns code when it is the current setup token, so a wrong one never hides the field.
-func (s *Server) validCode(code string) string {
-	if code = strings.TrimSpace(code); auth.ConstEqual(code, s.setupToken) {
-		return code
-	}
-	return ""
 }
 
 // linkHost picks the address to print in the setup link: the listen host when it is specific,
@@ -59,18 +51,9 @@ func linkHost(listen string) string {
 	return "<IP-do-servidor>"
 }
 
-func (s *Server) handleSetupForm(w http.ResponseWriter, r *http.Request) {
-	code := s.validCode(r.URL.Query().Get("code")) // the link printed at install time carries it
-	if code != "" {
-		w.Header().Set("Referrer-Policy", "no-referrer")
-	}
-	s.render(w, r, "settings", page{Title: "Configuração inicial", Setup: true, SetupCode: code, Set: settings.Default(), AppUserDefault: defaultAppUser(), Checks: settings.CheckSystem(), Form: map[string]string{}})
-}
-
-func (s *Server) setupError(w http.ResponseWriter, r *http.Request, code int, set settings.Settings, msg string) {
+func (s *Server) setupError(w http.ResponseWriter, r *http.Request, code int, msg string) {
 	w.WriteHeader(code)
-	s.render(w, r, "settings", page{Title: "Configuração inicial", Setup: true, SetupCode: s.validCode(r.PostFormValue("token")), Set: set, AppUserDefault: defaultAppUser(), Checks: settings.CheckSystem(), Error: msg,
-		Form: map[string]string{"username": strings.TrimSpace(r.PostFormValue("username"))}})
+	s.render(w, r, page{Error: msg})
 }
 
 // handleSetup completes the first-run wizard: admin account plus initial settings.
@@ -87,12 +70,12 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	ip := auth.ClientIP(r)
 	if s.auth.Locked(ip) {
-		s.setupError(w, r, http.StatusTooManyRequests, set, "Muitas tentativas. Aguarde um minuto.")
+		s.setupError(w, r, http.StatusTooManyRequests, "Muitas tentativas. Aguarde um minuto.")
 		return
 	}
 	if !auth.ConstEqual(strings.TrimSpace(r.PostFormValue("token")), s.setupToken) {
 		s.auth.Fail(ip)
-		s.setupError(w, r, http.StatusForbidden, set, "Código de instalação inválido. Ele aparece na tela do terminal onde o painel foi instalado.")
+		s.setupError(w, r, http.StatusForbidden, "Código de instalação inválido. Ele aparece na tela do terminal onde o painel foi instalado.")
 		return
 	}
 
@@ -119,7 +102,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		err = s.applySettings(set)
 	}
 	if err != nil {
-		s.setupError(w, r, http.StatusUnprocessableEntity, set, err.Error())
+		s.setupError(w, r, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
 
@@ -204,26 +187,11 @@ func readSettingsForm(r *http.Request, cur settings.Settings, setup bool) settin
 	return set
 }
 
-// viewSettings hides stored secrets before they are sent to the browser.
-func viewSettings(set settings.Settings) settings.Settings {
-	set.AdminHash, set.GitHubKey, set.GitHubWebhookSecret, set.CloudflareToken, set.AIKey = "", "", "", "", ""
-	return set
-}
-
-func (s *Server) handleSettingsForm(w http.ResponseWriter, r *http.Request) {
-	cur := s.settings()
-	items := s.dep.Cache.Items()
-	s.render(w, r, "settings", page{Title: "Configurações", Set: viewSettings(cur), Checks: settings.CheckSystem(),
-		HasKey: cur.GitHubKey != "", HasSecret: cur.GitHubWebhookSecret != "", HasCF: cur.CloudflareToken != "", HasAI: cur.AIKey != "", Form: map[string]string{"username": cur.AdminUser},
-		CacheItems: items, CacheTotal: s.dep.Cache.Total()})
-}
-
 func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	cur := s.settings()
 	fail := func(code int, msg string) {
 		w.WriteHeader(code)
-		s.render(w, r, "settings", page{Title: "Configurações", Set: viewSettings(readSettingsForm(r, cur, false)), Checks: settings.CheckSystem(),
-			HasKey: cur.GitHubKey != "", HasSecret: cur.GitHubWebhookSecret != "", HasCF: cur.CloudflareToken != "", HasAI: cur.AIKey != "", Error: msg, Form: map[string]string{"username": cur.AdminUser}})
+		s.render(w, r, page{Error: msg})
 	}
 	set := readSettingsForm(r, cur, false)
 	passwordChanged := false

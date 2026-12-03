@@ -130,10 +130,7 @@ func (s *Server) handleHookManage(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, map[string]string{"flash": "URL de deploy pronta.", "token": secret, "url": s.hookBase(r) + hookPath})
 			return
 		}
-		p := s.appPage(a)
-		p.Flash = "URL de deploy pronta. Copie agora: o segredo não será mostrado de novo."
-		p.NewToken, p.HookBase = secret, s.hookBase(r)
-		s.render(w, r, "app", p)
+		s.render(w, r, page{Flash: "URL de deploy pronta. Copie agora: o segredo não será mostrado de novo.", NewToken: secret})
 	default:
 		fail("ação inválida (use create, regenerate ou off)")
 	}

@@ -34,7 +34,7 @@ O painel roda no próprio servidor do usuário (o "servidor principal"), atrás 
 ## Capabilities and Constraints
 
 - Interface e mensagens em pt-BR; código e comentários em inglês.
-- Frontend novo: Next.js exportado (sem servidor Node), Tailwind CSS v4 e HeroUI v3, embutido no binário Go e servido em `/app` durante a migração ([ADR 0009](docs/adr/0009-interface-nextjs-estatica.md)). A interface antiga (Material Web) continua em `/` até ser substituída.
+- Frontend: Next.js exportado (sem servidor Node), Tailwind CSS v4 e HeroUI v3, embutido no binário Go e servido na raiz ([ADR 0009](docs/adr/0009-interface-nextjs-estatica.md)). É a única interface.
 - CSP estrita: `script-src 'self'` mais os hashes dos scripts do próprio build; nada de CDN.
 - Toda mudança de estado é POST com proteção CSRF; a UI, a CLI e a IA compartilham os mesmos handlers, e a UI nova fala só JSON.
 - Docker é opcional e por app (o systemd continua o padrão); sem variáveis de ambiente, só as flags `-addr` e `-data`.

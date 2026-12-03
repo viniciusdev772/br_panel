@@ -14,7 +14,7 @@ func TestAutoDomain(t *testing.T) {
 	csrf := csrfOf(t, h, "/apps/new", c)
 
 	// Unknown IP: no button, and "auto" is refused with the way out.
-	if b := do(h, "GET", "/apps/new", nil, c).Body.String(); strings.Contains(b, "data-auto-domain") {
+	if b := do(h, "GET", "/api/v1/new-project", nil, c).Body.String(); strings.Contains(b, "auto_base") {
 		t.Error("botão sem IP conhecido")
 	}
 	img := url.Values{"csrf": {csrf}, "name": {"site"}, "runtime": {"docker"}, "source": {"image"}, "image": {"nginx:1.27"}, "container_port": {"80"}, "domain": {"auto"}}
@@ -24,7 +24,7 @@ func TestAutoDomain(t *testing.T) {
 
 	// The interface IP when it is public.
 	s.detectIP = func() (string, error) { return "192.0.2.10", nil }
-	if b := do(h, "GET", "/apps/new", nil, c).Body.String(); !strings.Contains(b, `data-auto-domain="192-0-2-10.sslip.io"`) {
+	if b := do(h, "GET", "/api/v1/new-project", nil, c).Body.String(); !strings.Contains(b, `"auto_base":"192-0-2-10.sslip.io"`) {
 		t.Error("formulário sem o botão do endereço automático")
 	}
 	if w := do(h, "POST", "/apps", img, c); w.Code != http.StatusSeeOther {
@@ -33,7 +33,7 @@ func TestAutoDomain(t *testing.T) {
 	if a, _ := s.store.Get("site"); a.Domain != "site.192-0-2-10.sslip.io" {
 		t.Fatalf("domínio: %q", a.Domain)
 	}
-	page := do(h, "GET", "/apps/site", nil, c).Body.String()
+	page := do(h, "GET", "/api/v1/apps/site", nil, c).Body.String()
 	if !strings.Contains(page, "http://site.192-0-2-10.sslip.io") || !strings.Contains(page, "só em HTTP") {
 		t.Error("Como acessar não explica o endereço automático")
 	}
@@ -49,7 +49,7 @@ func TestAutoDomain(t *testing.T) {
 	if w := do(h, "POST", "/settings", form, c); w.Code != http.StatusSeeOther || s.settings().PublicIP != "198.51.100.4" {
 		t.Fatalf("salvar IP: %d %q", w.Code, s.settings().PublicIP)
 	}
-	if b := do(h, "GET", "/settings", nil, c).Body.String(); !strings.Contains(b, `name="public_ip"`) || !strings.Contains(b, "198.51.100.4") {
+	if b := do(h, "GET", "/api/v1/settings", nil, c).Body.String(); !strings.Contains(b, `"public_ip":"198.51.100.4"`) {
 		t.Error("Configurações sem o IP público")
 	}
 
@@ -69,9 +69,6 @@ func TestAutoDomain(t *testing.T) {
 	}
 	if r := tplPost(t, h, c, tcsrf, "vaultwarden", url.Values{"name": {"cofre"}, "domain": {"auto"}}); r.Code != http.StatusUnprocessableEntity || !strings.Contains(r.Body, "HTTPS") {
 		t.Errorf("vaultwarden em HTTP: %d", r.Code)
-	}
-	if b := do(h, "GET", "/templates/vaultwarden", nil, c).Body.String(); strings.Contains(b, "data-auto-domain") {
-		t.Error("vaultwarden oferece o endereço automático")
 	}
 
 	// CLI.

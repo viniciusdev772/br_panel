@@ -15,28 +15,10 @@ import (
 
 	"github.com/viniciusdev772/br_panel/internal/deploy"
 	"github.com/viniciusdev772/br_panel/internal/githubapp"
-	"github.com/viniciusdev772/br_panel/internal/nginx"
 	"github.com/viniciusdev772/br_panel/internal/node"
 	"github.com/viniciusdev772/br_panel/internal/store"
 	"github.com/viniciusdev772/br_panel/internal/validate"
 )
-
-func (s *Server) handleApps(w http.ResponseWriter, r *http.Request) {
-	cards, edges := s.canvas()
-	s.render(w, r, "apps", page{Title: "Servidor", Cards: cards, Edges: edges, Events: s.store.Events(30), Kinds: s.dbm.Kinds()})
-}
-
-func (s *Server) handleNewForm(w http.ResponseWriter, r *http.Request) {
-	a := store.App{Branch: "main"}
-	if r.URL.Query().Get("runtime") == "docker" {
-		a.Runtime = store.RuntimeDocker
-		a.Docker = store.DockerSpec{Source: "image"}
-		if src := r.URL.Query().Get("source"); src == "dockerfile" || src == "auto" || src == "compose" {
-			a.Docker.Source = src
-		}
-	}
-	s.render(w, r, "app_form", page{Title: "Nova aplicação", App: a, HasKey: s.githubApp() != nil})
-}
 
 func appFromForm(r *http.Request, name string) (store.App, error) {
 	return appFromFormFor(r, name, nil)
@@ -180,7 +162,7 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		w.WriteHeader(http.StatusUnprocessableEntity)
-		s.render(w, r, "app_form", page{Title: "Nova aplicação", App: a, Error: err.Error(), HasKey: s.githubApp() != nil})
+		s.render(w, r, page{Error: err.Error()})
 		return
 	}
 	if a.Port == 0 {
@@ -231,40 +213,6 @@ func (s *Server) appFor(w http.ResponseWriter, r *http.Request) (store.App, bool
 	return store.App{}, false
 }
 
-func (s *Server) handleApp(w http.ResponseWriter, r *http.Request) {
-	if a, ok := s.appFor(w, r); ok {
-		p := s.appPage(a)
-		s.addTargetInfo(&p, r, "app", a.Name)
-		s.render(w, r, "app", p)
-	}
-}
-
-// appPage is everything the app page shows; handlers that answer a POST with the page itself
-// (a secret shown once) start from it.
-func (s *Server) appPage(a store.App) page {
-	missing, optional := s.dep.MissingEnv(a)
-	st := s.dep.Status(a)
-	seq := 0
-	var releases []store.Release
-	if a.IsDocker() {
-		if rel, ok := s.store.ActiveRelease(a.Name); ok {
-			seq = rel.Seq
-		}
-		releases = s.store.ListReleases(a.Name, 50)
-	}
-	return page{Title: a.Name, App: a, ActiveSeq: seq, Releases: releases, EnvMissing: missing, EnvOptional: optional, PortNote: s.dep.PortNote(a.Name), Mono: s.dep.RepoScan(a.Name), State: st.State, Info: st.Info,
-		SSL: a.Domain != "" && nginx.FromSettings(s.settings()).HasCert(a.Domain), VarGroups: s.varGroups(), Bdg: appBadge(a.Kind),
-		Mounts: s.store.ListMounts(a.Name), VolumeBackups: s.dep.VolumeBackups(a.Name),
-		VolumeSchedule: s.store.VolumeBackup(a.Name), VolumeBusy: s.dep.VolumeBusy(a.Name),
-		HookOn: s.store.HasDeployToken(a.Name), Jobs: s.jobViews(a), Access: s.accessLinks(a), Guide: appGuide(a), Creds: appCredentials(a)}
-}
-
-func (s *Server) handleEditForm(w http.ResponseWriter, r *http.Request) {
-	if a, ok := s.appFor(w, r); ok {
-		s.render(w, r, "app_form", page{Title: "Editar " + a.Name, App: a, Editing: true})
-	}
-}
-
 func (s *Server) handleEdit(w http.ResponseWriter, r *http.Request) {
 	old, ok := s.appFor(w, r)
 	if !ok {
@@ -307,7 +255,7 @@ func (s *Server) handleEdit(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		w.WriteHeader(http.StatusUnprocessableEntity)
-		s.render(w, r, "app_form", page{Title: "Editar " + old.Name, App: a, Editing: true, Error: err.Error()})
+		s.render(w, r, page{Error: err.Error()})
 		return
 	}
 	if a.Port == 0 {

@@ -6,7 +6,10 @@ import (
 
 	"github.com/viniciusdev772/br_panel/internal/cli"
 	"github.com/viniciusdev772/br_panel/internal/nginx"
+	"github.com/viniciusdev772/br_panel/internal/store"
+	"github.com/viniciusdev772/br_panel/internal/systemd"
 	"github.com/viniciusdev772/br_panel/internal/validate"
+	"github.com/viniciusdev772/br_panel/internal/volume"
 )
 
 // Read-only JSON for the project page of the new interface (docs/adr/0009): what only the classic
@@ -109,6 +112,40 @@ type serviceView struct {
 	State    string `json:"state"`
 	Restarts int    `json:"restarts"`
 	Uptime   int64  `json:"uptime"` // seconds, 0 when not running
+}
+
+// appData is what the project page shows, gathered from the store, the deployer and the settings.
+type appData struct {
+	State          string
+	Info           systemd.ServiceInfo
+	SSL            bool
+	Bdg            badge
+	Guide          string
+	Creds          []credView
+	Access         []accessLink
+	VarGroups      []varGroup
+	Mounts         []store.Mount
+	VolumeBackups  []volume.Info
+	VolumeSchedule string
+	VolumeBusy     string
+	Releases       []store.Release // docker apps: the versions, newest first
+	HookOn         bool
+	Jobs           []jobView
+}
+
+func (s *Server) appPage(a store.App) appData {
+	st := s.dep.Status(a)
+	var releases []store.Release
+	if a.IsDocker() {
+		releases = s.store.ListReleases(a.Name, 50)
+	}
+	return appData{
+		State: st.State, Info: st.Info, Releases: releases,
+		SSL: a.Domain != "" && nginx.FromSettings(s.settings()).HasCert(a.Domain), VarGroups: s.varGroups(), Bdg: appBadge(a.Kind),
+		Mounts: s.store.ListMounts(a.Name), VolumeBackups: s.dep.VolumeBackups(a.Name),
+		VolumeSchedule: s.store.VolumeBackup(a.Name), VolumeBusy: s.dep.VolumeBusy(a.Name),
+		HookOn: s.store.HasDeployToken(a.Name), Jobs: s.jobViews(a), Access: s.accessLinks(a), Guide: appGuide(a), Creds: appCredentials(a),
+	}
 }
 
 // handleAPIAppDetail answers GET /api/v1/apps/{name}.

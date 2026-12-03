@@ -5,7 +5,7 @@ Linux (systemd)**, com Docker como runtime opcional por app.
 
 Informe um repositório Git, branch, comando de build e de início: o painel clona, compila, cria uma
 unit `brpanel-<app>.service` e sobe a aplicação. Opcionalmente publica um domínio com Nginx + SSL
-automático e faz deploy a cada push via GitHub App. UI em Material 3 (Material Web 2.x), com todos os assets embutidos (sem CDN).
+automático e faz deploy a cada push via GitHub App. Interface em Next.js exportado (HeroUI), com todos os arquivos embutidos no binário (sem CDN).
 
 ## Instalação e primeiro início
 
@@ -44,7 +44,7 @@ sudo systemctl enable --now brpanel
 sudo journalctl -u brpanel | grep "PRIMEIRO INÍCIO"   # mostra o link de configuração
 ```
 
-Abra `http://<IP-do-servidor>:8080/setup`. A tela pede só três coisas:
+Abra `http://<IP-do-servidor>:8080/setup/`. A tela pede só três coisas:
 
 1. **Código de instalação** — já vem no link do log (também em `/var/lib/brpanel/setup_token`); sem o link, digite-o.
    Impede que outra pessoa configure o painel antes de você; é apagado ao concluir.
@@ -196,7 +196,7 @@ Inspirado nos formulários por template do EasyPanel e nas variáveis mágicas d
 - **Login** (`Template.Credentials`): o quadro **Como acessar** da app mostra usuário e senha lidos das variáveis da app (senha oculta, com botões mostrar e copiar), ou um valor fixo quando o próprio programa define o login inicial (Umami `admin`/`umami`).
 - **Uso de cada endereço** (`MainLabel`, `MainUse` com `{{url}}`): por exemplo a URL de webhooks do n8n, o `<script>` do Umami ou o `/wp-admin` do WordPress.
 - **Domínio obrigatório** (`NeedsDomain`): Vaultwarden (os apps Bitwarden exigem HTTPS) e Ghost (grava o endereço nos links) recusam a instalação sem domínio.
-- **Catálogo** (`/templates`): busca por nome (ignora acentos) e filtro por categoria, e etiquetas em cada cartão (Docker, systemd, mostra o login, domínio da API, pede domínio, banco criado junto). `brpanel templates show ID` lista as perguntas com o padrão de cada uma.
+- **Catálogo** (`/templates/`): busca por nome (ignora acentos) e filtro por categoria, e etiquetas em cada cartão (Docker, systemd, mostra o login, domínio da API, pede domínio, banco criado junto). `brpanel templates show ID` lista as perguntas com o padrão de cada uma.
 
 Testado com contêineres reais: pgweb recusa sem login (401) e abre conectado ao PostgreSQL com a URL gerada; Grafana aceita o usuário escolhido e recusa `admin`/`admin`; Adminer mostra o servidor escolhido já preenchido.
 
@@ -347,7 +347,7 @@ O mesmo binário é uma linha de comando: `sudo brpanel apps list`, `sudo brpane
   Depois crie um token na aba **CLI** do painel (ou `sudo brpanel tokens create --name notebook` no servidor) e rode `brpanel login painel.exemplo.com` (a CLI pede o token sem mostrá-lo; em scripts e agentes: `printf '%s' 'brp_…' | brpanel login ENDEREÇO --token-stdin`). `brpanel whoami` mostra o servidor ativo e `brpanel logout` volta ao socket local. O instalador baixa o binário da última release, confere o SHA-256 e instala sem administrador (`~/.local/bin` ou `%LOCALAPPDATA%\Programs\brpanel`). Pelo IP o painel responde em `http://IP:8080` sem SSL; a CLI avisa e exige confirmação (`--allow-http`), então prefira o domínio do painel com SSL.
   Os tokens (`brp_` + 256 bits) valem o mesmo que a tela: só o hash SHA-256 fica no banco, o segredo aparece uma única vez, há até 20, e revogar corta o acesso na hora. Tentativas com token errado bloqueiam o IP por um minuto.
 - **Feita para agentes de IA, até os pequenos (4B).** Toda resposta começa com `OK:` ou `ERRO:` e traz linhas `DICA:`, `USO:` e `EXEMPLO:` com o próximo passo; códigos de saída 0 (certo), 1 (o painel recusou) e 2 (comando mal escrito). Erros de digitação sugerem o comando certo, plural/singular e sinônimos funcionam (`app ls`, `apps rm`, `apps env set`), opções desconhecidas listam as válidas e o que apaga dados exige `--yes`. Senhas nunca vão na linha de comando (`--password-stdin`). `--json` em qualquer comando; `--wait` espera o deploy e diz se deu certo.
-- **Um catálogo só.** `internal/cli/catalog.go` gera o `--help`, a página `/cli` e o guia para agentes (`brpanel guide`, também em `/cli/guide.txt`), e um teste confere que todo exemplo documentado é aceito pelo parser. Para um agente, cole o bloco da página **CLI** no prompt do sistema ou salve o guia como `AGENTS.md`/`CLAUDE.md` do projeto.
+- **Um catálogo só.** `internal/cli/catalog.go` gera o `--help`, a tela Configurações > Acesso remoto e o guia para agentes (`brpanel guide`, também em `/cli/guide.txt`), e um teste confere que todo exemplo documentado é aceito pelo parser. Para um agente, cole o bloco da página **CLI** no prompt do sistema ou salve o guia como `AGENTS.md`/`CLAUDE.md` do projeto.
 - **Atualização pela própria CLI.** `brpanel version` mostra a versão (gravada no build com `-ldflags -X`; builds locais são `dev`). `brpanel update --check` só diz se há release nova; `brpanel update` pergunta `[s/N]` antes de baixar o binário certo da última release, conferir o `.sha256` e trocá-lo (o anterior fica em `.bak`; no servidor reinicia o `brpanel`). Sem terminal e sem `--yes` ele apenas informa. No terminal, a CLI avisa em uma linha no stderr quando há versão nova, consultando o GitHub no máximo uma vez por dia (2 s de limite), nunca com `--json`; `brpanel update --notice off` silencia. O estado fica em `update.json` na pasta de configuração do usuário.
 - **Skills para agentes.** A pasta [`skills/`](../skills/README.md) traz sete skills no formato `SKILL.md` (`brpanel-cli`, `-deploy`, `-dados`, `-site`, `-templates`, `-remoto`, `-diagnostico`) com regras, receitas, uma tabela de erros e a referência de todos os comandos, escritas para funcionar até com modelos pequenos. Copie-as para `~/.claude/skills/` (ou para a pasta de skills do seu agente). Um teste (`internal/cli/skills_test.go`) passa todo comando citado por elas no parser da CLI e exige que cada comando e opção do catálogo esteja na referência, então elas não ensinam comando que não existe.
 
@@ -417,7 +417,7 @@ nova execução ao final.
 
 ## Notificações e URL de deploy (CI)
 
-**Canais** (`/integrations`, `brpanel notify ...`): `kind` = `discord`, `slack`, `telegram`, `ntfy` ou `webhook`. A configuração (endereço, token, chat) fica em `notify_channels.config`, JSON cifrado com `secretbox`. O `Store` entrega cada evento com assunto (`AddEventT`) a uma fila de envio de `server` (2 trabalhadores, 128 eventos; o excedente é descartado e continua no feed de atividades). Assuntos: `deploy_ok`, `deploy_fail`, `rollback`, `backup_fail`, `backup_ok`, `unhealthy`, `oom`, `crash`, `job_fail`, `disk_low`. Sem assuntos escolhidos o canal recebe todos menos `backup_ok`; o filtro de aplicações compara com o recurso do evento (app ou banco).
+**Canais** (Configurações > Integrações, `brpanel notify ...`): `kind` = `discord`, `slack`, `telegram`, `ntfy` ou `webhook`. A configuração (endereço, token, chat) fica em `notify_channels.config`, JSON cifrado com `secretbox`. O `Store` entrega cada evento com assunto (`AddEventT`) a uma fila de envio de `server` (2 trabalhadores, 128 eventos; o excedente é descartado e continua no feed de atividades). Assuntos: `deploy_ok`, `deploy_fail`, `rollback`, `backup_fail`, `backup_ok`, `unhealthy`, `oom`, `crash`, `job_fail`, `disk_low`. Sem assuntos escolhidos o canal recebe todos menos `backup_ok`; o filtro de aplicações compara com o recurso do evento (app ou banco).
 
 | Tipo | Endereço | Corpo / cabeçalhos |
 |---|---|---|
@@ -437,7 +437,7 @@ Tabelas `jobs` e `job_runs` (migração 13). `internal/cron` lê a agenda (`* , 
 
 ## Backups no S3
 
-**Destinos** (`/integrations`, `brpanel backup-target ...`): tabela `backup_targets` (migração 14) com `endpoint`, `region`, `bucket`, `prefix` (pasta no bucket, sempre `a/b/`), `access_key`, `secret_key` (cifrada com `secretbox`), `path_style` e `keep` (padrão 14, de 1 a 365). `apps.backup_target` e `databases.backup_target` guardam o nome do destino de cada app ou banco (`''` = só local). Remover um destino desliga quem o usava e não apaga nada no bucket.
+**Destinos** (Configurações > Integrações, `brpanel backup-target ...`): tabela `backup_targets` (migração 14) com `endpoint`, `region`, `bucket`, `prefix` (pasta no bucket, sempre `a/b/`), `access_key`, `secret_key` (cifrada com `secretbox`), `path_style` e `keep` (padrão 14, de 1 a 365). `apps.backup_target` e `databases.backup_target` guardam o nome do destino de cada app ou banco (`''` = só local). Remover um destino desliga quem o usava e não apaga nada no bucket.
 
 **Pacote `internal/s3`** (folha, só biblioteca padrão): assinatura SigV4 no cabeçalho (`Authorization`), testada com os vetores da documentação da AWS. Sobre `https` o corpo vai com `x-amz-content-sha256: UNSIGNED-PAYLOAD`; sobre `http` o painel calcula o SHA-256 real do arquivo (lendo-o duas vezes). Arquivos acima de 64 MiB sobem em partes de 64 MiB (`CreateMultipartUpload`, `UploadPart`, `Complete`; falha → `Abort`; a parte cresce se passaria de 10 000 partes). Há `List` (paginado), `Get`, `Delete` e `Check` (lista, grava e apaga `.brpanel-teste`). Estilo caminho (`https://host/bucket/chave`, padrão) ou subdomínio (`https://bucket.host/chave`). Redirecionamentos não são seguidos.
 
@@ -451,7 +451,7 @@ O painel está ganhando um segundo runtime por app e por banco, o **Docker**, ao
 [ADR 0008](adr/0008-docker-e-systemd.md)). Os pacotes de trabalho chegam em ordem; esta seção descreve só o que
 já existe. **Nada disso muda o comportamento de apps e bancos atuais.**
 
-**Configurações `docker_*`** (ficam na tabela `settings`; a aba Configuração da tela `/docker` as edita).
+**Configurações `docker_*`** (ficam na tabela `settings`; a aba Configuração de Configurações > Docker as edita).
 Valor vazio vale o padrão; um valor presente fora da faixa é recusado.
 
 | Chave | Padrão | Faixa / significado |
@@ -468,7 +468,7 @@ Valor vazio vale o padrão; um valor presente fora da faixa é recusado.
 | `docker_host_subnet` | vazio | bloco privado (RFC 1918) de `/16` a `/24` para as redes dos bancos do servidor vistos por contêineres; vazio = escolhido na primeira vez |
 | `docker_block_metadata` | `1` | `1` liga a regra que bloqueia o endereço de metadados da nuvem; vazio desliga |
 
-`docker` aparece como item opcional na verificação do servidor (`/setup` e `/settings`).
+`docker` aparece como item opcional na verificação do servidor (`/setup/` e Configurações).
 
 **Blocos de construção** (todos testados, nenhum ligado a uma tela ainda): `internal/secretbox` (selo AES-256-GCM
 e `<dados>/secret.key`), `internal/validate/docker.go` (referência de imagem com o prefixo `brpanel/` reservado,
@@ -513,7 +513,7 @@ repasse não depende de `brpaneldb-<banco>.service`.
 
 ### Tela Docker, instalador e daemon.json
 
-A tela `/docker` (`internal/server/docker.go`, `web/templates/docker.html`) tem três abas: Visão geral, Registros e
+A tela Configurações > Docker (`/settings/docker/`; os handlers estão em `internal/server/docker.go`) tem três abas: Visão geral, Registros e
 Configuração. Aqui o painel **não** cria nenhum app ou banco em contêiner ainda.
 
 - **`GET /api/docker`** (`cli.DockerInfo`): instalado, rodando, versões (Engine, API, buildx, compose), driver de

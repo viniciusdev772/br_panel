@@ -14,17 +14,17 @@ Nas visitas seguintes, a entrada é pela tela de login.
 
 ## Tela inicial
 
-A tela inicial mostra o seu servidor como um mapa. Cada projeto e cada banco de dados é um bloco, e as setas indicam quem usa quem. Daí você abre qualquer item, vê se ele está funcionando e acompanha o uso de processador e de memória do servidor inteiro.
+A tela inicial lista os seus projetos e bancos de dados, avisa o que precisa de atenção, mostra com linhas quem usa quem e acompanha o uso de processador, memória e disco do servidor. Daí você abre qualquer item e vê se ele está funcionando.
 
-![Mapa do servidor com projetos e bancos de dados](img/09-arquitetura.png)
+![Tela inicial, com projetos, bancos de dados e o uso do servidor](img/09-arquitetura.png)
 
-O menu Criar, no alto da tela, leva para as três coisas que você mais faz: publicar uma aplicação, instalar um programa pronto ou criar um banco de dados.
+O botão **Novo projeto**, no alto do menu, abre um passo a passo para as coisas que você mais faz: publicar do GitHub, instalar um programa pronto, rodar uma imagem Docker ou criar um banco de dados.
 
-![Menu Criar](img/05-menu-criar.png)
+![Passo a passo de novo projeto](img/05-novo-projeto.png)
 
 O painel tem tema escuro e tema claro, e troca com um clique.
 
-![Tela inicial no tema claro](img/10-arquitetura-tema-claro.png)
+![Tela inicial no tema escuro](img/10-arquitetura-tema-escuro.png)
 
 ## Publicar um projeto
 
@@ -110,7 +110,7 @@ O painel cria bancos PostgreSQL, MySQL (ou MariaDB), MongoDB e Redis. Cada banco
 - As cópias de segurança são manuais ou agendadas, com opção de baixar e de restaurar.
 - **No servidor ou em contêiner Docker.** Ao criar o banco você escolhe como ele roda. Em contêiner (os quatro motores; o MySQL roda como MariaDB oficial) não é preciso instalar nada no servidor, só ter o Docker rodando; você pode escolher a versão da imagem. O banco reinicia sozinho com o servidor e tem rede própria: só os projetos que citam o banco enxergam o contêiner dele. O resto (senha, cópias, tabelas, acesso externo) funciona igual. Atenção: com acesso externo ligado, o firewall do servidor (UFW) não bloqueia a porta de um banco em contêiner.
 
-![Criação de banco de dados](img/07-novo-banco-postgres.png)
+![Criação de banco de dados](img/05-novo-banco.png)
 
 ## Docker (opcional)
 
@@ -194,7 +194,7 @@ Na tela **Integrações** você cadastra um destino S3 (AWS S3, MinIO, Backblaze
 
 ## Controle por linha de comando e por inteligência artificial
 
-O painel também responde a comandos escritos, como `brpanel apps list`. Dá para controlar um servidor de longe, a partir do notebook, do celular (no Termux, no Android) ou de um computador com Windows ou macOS. A página CLI do painel lista todos os comandos, com exemplos.
+O painel também responde a comandos escritos, como `brpanel apps list`. Dá para controlar um servidor de longe, a partir do notebook, do celular (no Termux, no Android) ou de um computador com Windows ou macOS. A tela Configurações > Acesso remoto lista todos os comandos, com exemplos.
 
 ![Página de comandos](img/29-cli.png)
 

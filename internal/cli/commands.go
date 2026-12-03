@@ -195,9 +195,21 @@ func cmdAppsList(x *call) error {
 		fmt.Fprintln(x.out, "Nenhuma aplicação. Crie uma com: brpanel apps create --repo https://github.com/exemplo/app")
 		return nil
 	}
-	rows := [][]string{{"NOME", "ESTADO", "STATUS", "INSTÂNCIAS", "DOMÍNIO", "REPOSITÓRIO"}}
+	withNode := false
 	for _, a := range apps {
-		rows = append(rows, []string{a.Name, dash(a.State), dash(a.Status), strconv.Itoa(a.Replicas), dash(a.Domain), a.Repo})
+		withNode = withNode || a.Node != ""
+	}
+	head := []string{"NOME", "ESTADO", "STATUS", "INSTÂNCIAS", "DOMÍNIO", "REPOSITÓRIO"}
+	if withNode {
+		head = append(head, "SERVIDOR")
+	}
+	rows := [][]string{head}
+	for _, a := range apps {
+		row := []string{a.Name, dash(a.State), dash(a.Status), strconv.Itoa(a.Replicas), dash(a.Domain), a.Repo}
+		if withNode {
+			row = append(row, dflt(a.Node, "local"))
+		}
+		rows = append(rows, row)
 	}
 	table(x.out, rows)
 	return nil
@@ -214,7 +226,7 @@ func cmdAppsShow(x *call) error {
 		return nil
 	}
 	rows := [][]string{
-		{"nome:", a.Name}, {"estado:", dash(a.State)}, {"status do deploy:", dash(a.Status)}, {"último deploy:", dash(a.LastDeploy)},
+		{"nome:", a.Name}, {"servidor:", dflt(a.Node, "local")}, {"estado:", dash(a.State)}, {"status do deploy:", dash(a.Status)}, {"último deploy:", dash(a.LastDeploy)},
 		{"repositório:", a.Repo}, {"branch:", a.Branch}, {"pasta no repositório:", dash(a.RootDir)}, {"pastas extras:", dash(strings.ReplaceAll(a.WatchPaths, "\n", ", "))}, {"tipo detectado:", dash(a.Kind)},
 		{"build:", dash(a.BuildCmd)}, {"início:", dash(a.StartCmd)}, {"porta:", strconv.Itoa(a.Port)},
 		{"domínio:", dash(a.Domain)}, {"url:", dash(a.URL)},
@@ -415,6 +427,9 @@ func cmdAppsCreate(x *call) error {
 	}
 	form.Set("env", strings.Join(x.list("env"), "\n"))
 	form.Set("name", x.s("name"))
+	if x.set("node") {
+		form.Set("node", strings.TrimSpace(x.s("node")))
+	}
 	_, loc, err := x.c.act("POST", "/apps", form)
 	if err != nil {
 		return err
@@ -757,9 +772,21 @@ func cmdDBList(x *call) error {
 		fmt.Fprintln(x.out, "Nenhum banco. Crie um com: brpanel dbs create --kind postgres --name pg")
 		return nil
 	}
-	rows := [][]string{{"NOME", "TIPO", "EXECUÇÃO", "ESTADO", "STATUS", "PORTA", "USADO POR"}}
+	withNode := false
 	for _, d := range dbs {
-		rows = append(rows, []string{d.Name, d.Kind, dash(d.Runtime), dash(d.State), dash(d.Status), strconv.Itoa(d.Port), dash(strings.Join(d.UsedBy, ","))})
+		withNode = withNode || d.Node != ""
+	}
+	head := []string{"NOME", "TIPO", "EXECUÇÃO", "ESTADO", "STATUS", "PORTA", "USADO POR"}
+	if withNode {
+		head = append(head, "SERVIDOR")
+	}
+	rows := [][]string{head}
+	for _, d := range dbs {
+		row := []string{d.Name, d.Kind, dash(d.Runtime), dash(d.State), dash(d.Status), strconv.Itoa(d.Port), dash(strings.Join(d.UsedBy, ","))}
+		if withNode {
+			row = append(row, dflt(d.Node, "local"))
+		}
+		rows = append(rows, row)
 	}
 	table(x.out, rows)
 	return nil
@@ -780,7 +807,7 @@ func cmdDBShow(x *call) error {
 			writeJSON(x.out, d)
 			return nil
 		}
-		table(x.out, [][]string{{"nome:", d.Name}, {"tipo:", d.Kind}, {"execução:", dash(d.Runtime)}, {"estado:", dash(d.State)}, {"status:", dash(d.Status)},
+		table(x.out, [][]string{{"nome:", d.Name}, {"tipo:", d.Kind}, {"servidor:", dflt(d.Node, "local")}, {"execução:", dash(d.Runtime)}, {"estado:", dash(d.State)}, {"status:", dash(d.Status)},
 			{"porta:", strconv.Itoa(d.Port)}, {"acesso externo:", yesNo(d.Public)}, {"backup agendado:", dash(d.Schedule)},
 			{"criado em:", d.Created}, {"usado por:", dash(strings.Join(d.UsedBy, ", "))}})
 		fmt.Fprintln(x.out, "Para conectar uma app, use estas referências nas variáveis (brpanel apps env-set APP CHAVE='${{...}}'):")
@@ -797,7 +824,7 @@ func cmdDBCreate(x *call) error {
 		return usageErr(x.cmd, "faltou --kind e/ou --name")
 	}
 	form := url.Values{"kind": {x.s("kind")}, "name": {x.s("name")}}
-	for _, f := range []string{"runtime", "version"} {
+	for _, f := range []string{"runtime", "version", "node"} {
 		if x.set(f) {
 			form.Set(f, x.s(f))
 		}

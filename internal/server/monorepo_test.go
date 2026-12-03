@@ -161,11 +161,8 @@ func TestMonorepoFieldsInTheFormAndCLI(t *testing.T) {
 	if a, _ := s.store.Get("mono-web"); a.RootDir != "apps/web" || a.WatchPaths != "packages/ui/**\n!**/*.md" {
 		t.Fatalf("o valor deveria ser normalizado: %+v", a)
 	}
-	if body := do(h, "GET", "/apps/mono-web", nil, c).Body.String(); !strings.Contains(body, "apps/web") {
+	if body := do(h, "GET", "/api/v1/apps/mono-web", nil, c).Body.String(); !strings.Contains(body, "apps/web") || !strings.Contains(body, "packages/ui") {
 		t.Error("a página da aplicação deveria mostrar a pasta")
-	}
-	if body := do(h, "GET", "/apps/mono-web/edit", nil, c).Body.String(); !strings.Contains(body, `value="apps/web"`) || !strings.Contains(body, "packages/ui/**") {
-		t.Error("o formulário de edição deveria trazer a pasta e os caminhos extras")
 	}
 
 	// the CLI sees and changes the same fields

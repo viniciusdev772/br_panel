@@ -70,7 +70,7 @@ func sessionCookie(w *httptest.ResponseRecorder) *http.Cookie {
 	return nil
 }
 
-var csrfRe = regexp.MustCompile(`name="csrf" value="([^"]+)"`)
+var csrfRe = regexp.MustCompile(`"csrf":"([^"]+)"`)
 
 // setup completes the first-run wizard and returns the admin session cookie.
 func setup(t *testing.T, s *Server, h http.Handler, extra url.Values) *http.Cookie {
@@ -92,7 +92,7 @@ func setup(t *testing.T, s *Server, h http.Handler, extra url.Values) *http.Cook
 
 func csrfOf(t *testing.T, h http.Handler, path string, c *http.Cookie) string {
 	t.Helper()
-	m := csrfRe.FindStringSubmatch(do(h, "GET", path, nil, c).Body.String())
+	m := csrfRe.FindStringSubmatch(do(h, "GET", "/api/v1/session", nil, c).Body.String()) // path is kept for the callers; the token is the session's
 	if m == nil {
 		t.Fatalf("sem token CSRF em %s", path)
 	}
@@ -101,29 +101,39 @@ func csrfOf(t *testing.T, h http.Handler, path string, c *http.Cookie) string {
 
 func TestFirstRunGate(t *testing.T) {
 	_, h := newTestServer(t)
-	for _, p := range []string{"/", "/login", "/apps/new", "/settings"} {
-		if w := do(h, "GET", p, nil); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/setup" {
-			t.Errorf("%s deveria ir para /setup: %d %s", p, w.Code, w.Header().Get("Location"))
+	// the interface's own pages and files are public before setup: they draw the setup screen
+	for _, p := range []string{"/", "/login/", "/setup/", "/settings/", "/apps/qualquer/", "/icon.svg"} {
+		if w := do(h, "GET", p, nil); w.Code != http.StatusOK {
+			t.Errorf("%s deveria servir a interface antes do setup: %d", p, w.Code)
+		}
+	}
+	// everything else goes to the setup screen
+	for _, p := range []string{"/api/overview", "/apps/x/log", "/api/v1/apps/x"} {
+		if w := do(h, "GET", p, nil); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/setup/" {
+			t.Errorf("%s deveria ir para /setup/: %d %s", p, w.Code, w.Header().Get("Location"))
 		}
 	}
 	if w := do(h, "POST", "/webhooks/github", nil); w.Code != http.StatusNotFound {
 		t.Errorf("webhook antes do setup: %d", w.Code)
 	}
-	if w := do(h, "GET", "/static/app.css", nil); w.Code != http.StatusOK {
-		t.Errorf("estáticos devem servir no setup: %d", w.Code)
+	if w := do(h, "GET", "/api/v1/session", nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"configured":false`) {
+		t.Errorf("sessão antes do setup: %d %s", w.Code, w.Body.String())
 	}
-	if w := do(h, "GET", "/setup", nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Código de instalação") {
-		t.Errorf("/setup: %d", w.Code)
+	w := do(h, "GET", "/setup/", nil)
+	if csp := w.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self'") {
+		t.Errorf("a interface tem a CSP própria por página: %q", csp)
 	}
 }
 
-func TestSetupLinkCarriesCode(t *testing.T) {
+func TestSetupLinkIsNotLeakedThroughReferrer(t *testing.T) {
 	s, h := newTestServer(t)
-	if w := do(h, "GET", "/setup?code="+s.setupToken, nil); !strings.Contains(w.Body.String(), `type="hidden" name="token" value="`+s.setupToken+`"`) {
-		t.Error("link com o código deveria preencher o token e esconder o campo")
+	w := do(h, "GET", "/setup/?code="+s.setupToken, nil)
+	if w.Code != http.StatusOK || w.Header().Get("Referrer-Policy") != "no-referrer" {
+		t.Errorf("link com o código: %d, Referrer-Policy %q", w.Code, w.Header().Get("Referrer-Policy"))
 	}
-	if w := do(h, "GET", "/setup?code=errado", nil); strings.Contains(w.Body.String(), s.setupToken) || !strings.Contains(w.Body.String(), "Código de instalação") {
-		t.Error("código errado deve mostrar o campo e nunca vazar o token")
+	// without the trailing slash the page redirects and keeps the code
+	if w := do(h, "GET", "/setup?code=abc", nil); w.Code != http.StatusPermanentRedirect || w.Header().Get("Location") != "/setup/?code=abc" {
+		t.Errorf("/setup sem barra: %d %s", w.Code, w.Header().Get("Location"))
 	}
 }
 
@@ -155,8 +165,8 @@ func TestSetupRequiresTokenAndStrongPassword(t *testing.T) {
 	if !s.configured.Load() || s.setupToken != "" {
 		t.Error("setup concluído deve invalidar o token")
 	}
-	if w := do(h, "GET", "/setup", nil); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/login" {
-		t.Errorf("/setup depois de configurado: %d %s", w.Code, w.Header().Get("Location"))
+	if w := do(h, "GET", "/setup/", nil); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/login/" {
+		t.Errorf("/setup/ depois de configurado: %d %s", w.Code, w.Header().Get("Location"))
 	}
 	if _, err := os.Stat(filepath.Join(s.cfg.DataDir, "setup_token")); !os.IsNotExist(err) {
 		t.Error("arquivo do token deve ser removido")
@@ -167,7 +177,7 @@ func TestLoginAndCSRF(t *testing.T) {
 	s, h := newTestServer(t)
 	setup(t, s, h, nil)
 
-	if w := do(h, "GET", "/", nil); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/login" {
+	if w := do(h, "GET", "/api/overview", nil); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/login" {
 		t.Errorf("sem sessão: %d", w.Code)
 	}
 	if w := do(h, "POST", "/login", url.Values{"username": {"admin"}, "password": {"errada"}}); w.Code != http.StatusUnauthorized {
@@ -221,10 +231,10 @@ func TestAppCRUDAndValidation(t *testing.T) {
 	if _, ok := s.store.Get("x"); ok || len(s.store.List()) != 0 {
 		t.Error("nada deveria ter sido criado")
 	}
-	if w := do(h, "GET", "/apps/..%2fetc", nil, c); w.Code != http.StatusNotFound {
+	if w := do(h, "GET", "/apps/..%2fetc/log", nil, c); w.Code != http.StatusNotFound {
 		t.Errorf("path traversal: %d", w.Code)
 	}
-	if w := do(h, "GET", "/apps/inexistente", nil, c); w.Code != http.StatusNotFound {
+	if w := do(h, "GET", "/apps/inexistente/log", nil, c); w.Code != http.StatusNotFound {
 		t.Errorf("app inexistente: %d", w.Code)
 	}
 
@@ -337,18 +347,17 @@ func TestDatabaseRoutesRequireSessionAndCSRF(t *testing.T) {
 	s.store.SetDatabaseStatus("pg", store.DBReady)
 
 	// everything needs a session
-	for _, p := range []string{"/databases/new", "/databases/pg", "/databases/pg/log", "/databases/pg/metrics", "/databases/pg/data", "/api/overview"} {
+	for _, p := range []string{"/databases/pg/log", "/databases/pg/metrics", "/databases/pg/data", "/api/overview"} {
 		if w := do(h, "GET", p, nil); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/login" {
 			t.Errorf("%s sem sessão: %d", p, w.Code)
 		}
 	}
-	// the page renders for the admin and shows connection info, masked by default
-	w := do(h, "GET", "/databases/pg", nil, c)
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "postgresql://postgres:pw@127.0.0.1:5433/app") {
-		t.Fatalf("página do banco: %d", w.Code)
+	// the connection data is a read for the admin only, and the password leaves only through /secrets
+	if w := do(h, "GET", "/api/v1/databases/pg/secrets", nil); w.Code != http.StatusSeeOther {
+		t.Errorf("segredos sem sessão: %d", w.Code)
 	}
-	if strings.Contains(strings.ReplaceAll(w.Body.String(), "data-value", ""), `class="kv-value" data-secret="true" data-value="">`) {
-		t.Error("valor secreto não pode ser vazio")
+	if w := do(h, "GET", "/api/v1/databases/pg", nil, c); w.Code != http.StatusOK || strings.Contains(w.Body.String(), `"pw"`) {
+		t.Errorf("leitura do banco: %d %s", w.Code, w.Body.String())
 	}
 	// state-changing routes: POST + CSRF
 	for _, action := range []string{"delete", "regenerate", "backup", "public", "restart"} {
@@ -363,7 +372,7 @@ func TestDatabaseRoutesRequireSessionAndCSRF(t *testing.T) {
 		t.Fatal("o banco não pode ter sido apagado sem CSRF")
 	}
 	// names are validated (path traversal / unknown)
-	for _, p := range []string{"/databases/..%2fetc", "/databases/inexistente", "/databases/pg/backups/..%2f..%2fetc%2fpasswd", "/databases/pg/backups/20261030-000000.dump"} {
+	for _, p := range []string{"/databases/..%2fetc/log", "/databases/inexistente/log", "/databases/pg/backups/..%2f..%2fetc%2fpasswd", "/databases/pg/backups/20261030-000000.dump"} {
 		if w := do(h, "GET", p, nil, c); w.Code != http.StatusNotFound {
 			t.Errorf("%s deveria ser 404: %d", p, w.Code)
 		}
@@ -403,8 +412,8 @@ func TestCreateDatabaseFailsWhenEngineMissing(t *testing.T) {
 	if len(s.store.ListDatabases()) != 0 {
 		t.Error("nada deve ser criado")
 	}
-	if w := do(h, "GET", "/databases/new?kind=mongodb", nil, c); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "não instalado") {
-		t.Errorf("página de instalação: %d", w.Code)
+	if w := do(h, "GET", "/api/v1/database-kinds", nil, c); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"mongodb"`) {
+		t.Errorf("tipos de banco: %d", w.Code)
 	}
 }
 
@@ -429,16 +438,6 @@ func TestAppVariablesReferenceDatabases(t *testing.T) {
 	}
 	if w := save("DATABASE_URL=${{pg.DATABASE_URL}}"); w.Code != http.StatusSeeOther || strings.Contains(w.Header().Get("Location"), "N%C3%A3o") {
 		t.Errorf("salvar: %d %s", w.Code, w.Header().Get("Location"))
-	}
-	// the canvas draws an edge from the app to the database it references
-	body := do(h, "GET", "/", nil, c).Body.String()
-	if !strings.Contains(body, `data-edges="web>pg;"`) {
-		t.Errorf("aresta app→banco ausente no canvas")
-	}
-	for _, want := range []string{`data-res="web"`, `data-res="pg"`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("faltou o card %s", want)
-		}
 	}
 	// a database cannot take the name of an app, nor the reverse
 	if err := s.store.CreateDatabase(store.Database{Name: "web", Kind: "redis", Port: 6380, Username: "u", Password: "p"}); err == nil {

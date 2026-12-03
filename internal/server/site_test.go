@@ -138,8 +138,8 @@ func TestAppSiteRoutes(t *testing.T) {
 	}
 
 	// The page lists everything and never prints the hash.
-	page := do(h, "GET", "/apps/web", nil, c).Body.String()
-	for _, want := range []string{"shop.example.com", "www.web.example.com", "ana", "ligada"} {
+	page := do(h, "GET", "/api/v1/apps/web", nil, c).Body.String()
+	for _, want := range []string{"shop.example.com", "www.web.example.com"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("a página não mostra %q", want)
 		}

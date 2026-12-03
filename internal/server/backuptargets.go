@@ -257,29 +257,6 @@ func (s *Server) handleAPIRemoteBackups(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, files)
 }
 
-// addTargetInfo gives the app or database page what its backup section needs: the destinations to
-// pick from, the current one and, when the page was opened with ?remote=1, the remote list. The
-// list is never fetched by default: an unreachable bucket must not slow the page down.
-func (s *Server) addTargetInfo(p *page, r *http.Request, kind, name string) {
-	p.Targets = s.targetViews()
-	p.TargetKind = kind
-	if kind == "db" {
-		p.CurTarget = s.store.DatabaseBackupTarget(name)
-	} else {
-		p.CurTarget = s.store.AppBackupTarget(name)
-	}
-	if p.CurTarget == "" || r.URL.Query().Get("remote") != "1" {
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), s3Timeout)
-	defer cancel()
-	p.RemoteShown = true
-	var err error
-	if p.Remote, err = s.remoteBackups(ctx, kind, name); err != nil {
-		p.RemoteErr = err.Error()
-	}
-}
-
 func targetBack(w http.ResponseWriter, r *http.Request, msg string) {
 	http.Redirect(w, r, "/integrations?msg="+url.QueryEscape(msg)+"#s3", http.StatusSeeOther)
 }

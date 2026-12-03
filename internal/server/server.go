@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,13 +19,10 @@ import (
 
 	"github.com/viniciusdev772/br_panel/internal/auth"
 	"github.com/viniciusdev772/br_panel/internal/autoscale"
-	"github.com/viniciusdev772/br_panel/internal/buildcache"
-	"github.com/viniciusdev772/br_panel/internal/cli"
 	"github.com/viniciusdev772/br_panel/internal/cloudflare"
 	"github.com/viniciusdev772/br_panel/internal/cluster"
 	"github.com/viniciusdev772/br_panel/internal/dbengine"
 	"github.com/viniciusdev772/br_panel/internal/deploy"
-	"github.com/viniciusdev772/br_panel/internal/detect"
 	"github.com/viniciusdev772/br_panel/internal/githubapp"
 	"github.com/viniciusdev772/br_panel/internal/monitor"
 	"github.com/viniciusdev772/br_panel/internal/node"
@@ -34,10 +30,6 @@ import (
 	"github.com/viniciusdev772/br_panel/internal/secretbox"
 	"github.com/viniciusdev772/br_panel/internal/settings"
 	"github.com/viniciusdev772/br_panel/internal/store"
-	"github.com/viniciusdev772/br_panel/internal/sysinfo"
-	"github.com/viniciusdev772/br_panel/internal/systemd"
-	"github.com/viniciusdev772/br_panel/internal/templates"
-	"github.com/viniciusdev772/br_panel/internal/volume"
 	"github.com/viniciusdev772/br_panel/web"
 )
 
@@ -128,7 +120,7 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 	if err := s.applySettings(set); err != nil {
 		return nil, err
 	}
-	if err := s.loadTemplates(); err != nil {
+	if err := s.loadUI(); err != nil {
 		return nil, err
 	}
 	_ = os.RemoveAll(filepath.Join(cfg.DataDir, "tmp"))       // leftovers of interrupted detections
@@ -225,64 +217,38 @@ func (s *Server) applySettings(set settings.Settings) error {
 	return nil
 }
 
-func (s *Server) loadTemplates() error {
-	s.tmpl = map[string]*template.Template{}
-	static, err := fs.Sub(web.FS, "static")
-	if err == nil {
-		s.assets, err = loadAssets(static)
-	}
-	if err != nil {
-		return err
-	}
+// loadUI reads the embedded export of the interface (docs/adr/0009) and prepares its per-page CSP.
+func (s *Server) loadUI() error {
 	appFS, err := fs.Sub(web.App, "app")
 	if err == nil {
 		s.app, err = loadAppUI(appFS)
 	}
 	if err != nil {
-		return fmt.Errorf("interface nova: %w", err)
-	}
-	funcs := template.FuncMap{
-		"asset": s.assets.url, // versioned address of a static file (cached for a year, see static.go)
-		"dict": func(kv ...any) map[string]any {
-			m := map[string]any{}
-			for i := 0; i+1 < len(kv); i += 2 {
-				m[kv[i].(string)] = kv[i+1]
-			}
-			return m
-		},
-		"bytes":          humanBytes,
-		"iso":            func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
-		"join":           strings.Join,
-		"split":          strings.Split,
-		"hasCap":         func(list []string, c string) bool { return slices.Contains(list, c) },
-		"publishLines":   publishLines,
-		"tplVersionHint": tplVersionHint,
-		"tplHasVersion":  tplHasVersion,
-		"tplCategories":  templates.Categories,
-		"autoBase":       s.autoBase,
-		"publicIP":       s.publicIP,
-	}
-	for _, page := range []string{"login", "apps", "app_form", "app", "github", "github_create", "github_done", "settings", "database", "database_new", "cli", "templates", "template", "ai", "docker", "integrations"} {
-		t, err := template.New("").Funcs(funcs).ParseFS(web.FS, "templates/layout.html", "templates/"+page+".html")
-		if err != nil {
-			return err
-		}
-		s.tmpl[page] = t
+		return fmt.Errorf("interface: %w", err)
 	}
 	return nil
 }
 
 func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
-	mux.Handle("GET /static/", s.assets.handler())
-	mux.HandleFunc("GET /login", s.handleLoginForm)
+	// The interface itself: static pages and files from the export, public (every screen asks
+	// /api/v1/session first). Any path no route below claims lands here, and /app/… (the address of
+	// the first builds) goes to the same page without the prefix.
+	mux.Handle("GET /", s.app.handler())
+	mux.HandleFunc("GET /app/", legacyRedirect)
+	mux.HandleFunc("GET /app", legacyRedirect)
+	// Classic page addresses that bookmarks and old messages still carry.
+	for from, to := range map[string]string{
+		"/integrations": "/settings/integrations/", "/docker": "/settings/docker/", "/github": "/settings/github/",
+		"/cli": "/settings/access/", "/apps/new": "/new/", "/ai": "/",
+	} {
+		mux.Handle("GET "+from, redirectTo(to))
+	}
+	mux.HandleFunc("GET /apps/{name}/edit", handleEditRedirect)
 	mux.HandleFunc("POST /login", s.handleLogin)
 	mux.HandleFunc("POST /logout", s.protected(s.handleLogout))
-	mux.HandleFunc("GET /setup", s.handleSetupForm)
 	mux.HandleFunc("POST /setup", s.handleSetup)
-	mux.HandleFunc("GET /settings", s.protected(s.handleSettingsForm))
 	mux.HandleFunc("POST /settings", s.protected(s.handleSettings))
-	mux.HandleFunc("GET /docker", s.protected(s.handleDocker))
 	mux.HandleFunc("GET /api/docker", s.protected(s.handleAPIDocker))
 	mux.HandleFunc("POST /docker/install", s.protected(s.handleDockerInstall))
 	mux.HandleFunc("GET /docker/install/log", s.protected(s.handleDockerInstallLog))
@@ -298,7 +264,6 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/docker/exposure", s.protected(s.handleAPIDockerExposure))
 	mux.HandleFunc("POST /docker/prune", s.protected(s.handleDockerPrune))
 	mux.HandleFunc("POST /docker/{kind}/{id}/{action}", s.protected(s.handleDockerObject))
-	mux.HandleFunc("GET /ai", s.protected(s.handleAIPage))
 	mux.HandleFunc("POST /ai/chat", s.protected(s.handleAIChat))
 	mux.HandleFunc("GET /api/cache", s.protected(s.handleAPICache))
 	mux.HandleFunc("POST /cache/prune", s.protected(s.handleCachePrune))
@@ -306,7 +271,6 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /webhooks/github", s.handleGitHubWebhook)
 	mux.HandleFunc("POST /hooks/deploy/{token}", s.handleDeployHook) // the secret in the path is the credential
 	mux.HandleFunc("POST /hooks/deploy", s.handleDeployHook)         // same, with Authorization: Bearer
-	mux.HandleFunc("GET /integrations", s.protected(s.handleIntegrations))
 	mux.HandleFunc("GET /api/notify", s.protected(s.handleAPINotify))
 	mux.HandleFunc("POST /notify", s.protected(s.handleNotifyAdd))
 	mux.HandleFunc("POST /notify/{id}/{action}", s.protected(s.handleNotifyAction))
@@ -323,16 +287,11 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /apps/{name}/jobs", s.protected(s.handleJobAdd))
 	mux.HandleFunc("POST /apps/{name}/jobs/{id}/{action}", s.protected(s.handleJobAction))
 	mux.HandleFunc("GET /apps/{name}/jobs/{id}/runs", s.protected(s.handleJobRuns))
-	mux.HandleFunc("GET /github", s.protected(s.handleGitHub))
 	mux.HandleFunc("POST /github/domain", s.protected(s.handleGitHubDomain))
 	mux.HandleFunc("POST /github/publish", s.protected(s.handleGitHubPublish))
 	mux.HandleFunc("GET /github/app/new", s.protected(s.handleGitHubAppNew))
 	mux.HandleFunc("GET /github/app/callback", s.handleGitHubCallback) // reached from github.com: validated by its single-use state
-	mux.HandleFunc("GET /{$}", s.protected(s.handleApps))
-	mux.HandleFunc("GET /apps/new", s.protected(s.handleNewForm))
 	mux.HandleFunc("POST /apps", s.protected(s.handleCreate))
-	mux.HandleFunc("GET /apps/{name}", s.protected(s.handleApp))
-	mux.HandleFunc("GET /apps/{name}/edit", s.protected(s.handleEditForm))
 	mux.HandleFunc("POST /apps/{name}/edit", s.protected(s.handleEdit))
 	mux.HandleFunc("GET /apps/{name}/log", s.protected(s.handleLog))
 	mux.HandleFunc("GET /apps/{name}/logs", s.protected(s.handleLogs))
@@ -345,12 +304,9 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/databases", s.protected(s.handleAPIDatabases))
 	mux.HandleFunc("GET /api/tokens", s.protected(s.handleAPITokens))
 	mux.HandleFunc("GET /api/templates", s.protected(s.handleAPITemplates))
-	mux.HandleFunc("GET /templates", s.protected(s.handleTemplates))
-	mux.HandleFunc("GET /templates/{id}", s.protected(s.handleTemplateForm))
 	mux.HandleFunc("POST /templates/{id}", s.protected(s.handleTemplateInstall))
 	mux.HandleFunc("POST /cli/tokens", s.protected(s.handleTokenCreate))
 	mux.HandleFunc("POST /cli/tokens/{id}/revoke", s.protected(s.handleTokenRevoke))
-	mux.HandleFunc("GET /cli", s.protected(s.handleCLIPage))
 	mux.HandleFunc("GET /cli/guide.txt", s.protected(s.handleCLIGuide))
 	mux.HandleFunc("GET /api/github/repos", s.protected(s.handleGitHubRepos))
 	mux.HandleFunc("POST /tools/node/install", s.protected(s.handleNodeInstall))
@@ -361,11 +317,9 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /apps/{name}/rollback", s.protected(s.handleRollback))
 	mux.HandleFunc("POST /apps/{name}/release-delete", s.protected(s.handleReleaseDelete))
 	mux.HandleFunc("POST /apps/{name}/exec", s.protected(s.handleExec))
-	mux.HandleFunc("GET /databases/new", s.protected(s.handleDBNew))
 	mux.HandleFunc("POST /databases", s.protected(s.handleDBCreate))
 	mux.HandleFunc("POST /databases/install", s.protected(s.handleDBInstall))
 	mux.HandleFunc("GET /databases/install/status", s.protected(s.handleInstallStatus))
-	mux.HandleFunc("GET /databases/{name}", s.protected(s.handleDBPage))
 	mux.HandleFunc("GET /databases/{name}/log", s.protected(s.handleDBLog))
 	mux.HandleFunc("GET /databases/{name}/metrics", s.protected(s.handleDBMetrics))
 	mux.HandleFunc("GET /databases/{name}/data", s.protected(s.handleDBData))
@@ -377,7 +331,6 @@ func (s *Server) routes() http.Handler {
 	// interface nova: página do projeto (só leitura; os valores das variáveis só em /secrets)
 	mux.HandleFunc("GET /api/v1/apps/{name}", s.protected(s.handleAPIAppDetail))
 	mux.HandleFunc("GET /api/v1/apps/{name}/secrets", s.protected(s.handleAPIAppSecrets))
-	mux.Handle("GET /app/", s.app.handler()) // public static files: every screen asks /api/v1/session first
 	mux.HandleFunc("GET /api/v1/session", s.handleSession)
 	mux.HandleFunc("GET /api/v1/events", s.protected(s.handleEvents))
 	mux.HandleFunc("GET /api/v1/servers", s.protected(s.handleAPIServers))
@@ -423,165 +376,21 @@ func securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
+// page is the outcome a handler reports after a POST: the CLI and the interface both read it as JSON.
 type page struct {
-	Title         string
-	Nav           string // active top-bar tab: arch | settings | github
-	Authed        bool
-	Docker        cli.DockerInfo // /docker page
-	DockerTab     string
-	DockerPreview dockerPreview
-	CSRF          string
-	Flash         string
-	Error         string
-	Apps          []store.App
-	App           store.App
-	States        map[string]string
-	State         string
-	Info          systemd.ServiceInfo
-	Host          sysinfo.HostStats
-	Latest        map[string]store.Point
-	Editing       bool
-	SSL           bool
-	Access        []accessLink // "Como acessar" card of the app page
-	Guide         string       // what to do with an app installed from a template
-	Creds         []credView   // logins of an app installed from a template
-	TplFields     []fieldView  // template install form: the questions of the template
-	GH            ghStatus
-
-	Bdg badge
-
-	CacheItems []buildcache.Item // build cache card on the settings page
-	CacheTotal int64
-
-	Cards  []card
-	Edges  []edge
-	Events []store.Event
-
-	Kinds          []dbengine.KindStatus
-	KindSel        dbengine.KindStatus
-	DefaultName    string
-	InstallRunning bool
-	InstallErr     string
-	DB             store.Database
-	DBSpec         dbengine.Spec
-	DBVersion      string
-	DBRuntimeSel   string // new-database form: "systemd" or "docker"
-	DockerReady    bool   // the Docker daemon answers
-	DockerKind     bool   // the selected engine can run in a container
-	DockerVersion  string // version typed for a container database
-	DockerDefault  string // default image tag of the selected engine
-	Fwd            dbengine.ForwardInfo
-	Conns          []dbengine.Connection
-	Console        string
-	Backups        []dbengine.BackupInfo
-	Busy           string
-	UsedBy         []string
-	VarGroups      []varGroup
-
-	PortNote    string          // the last deploy's port warning, if any (app page)
-	EnvMissing  []detect.EnvVar // variables the code reads and the app does not set (app page)
-	EnvOptional []detect.EnvVar
-	Mono        deploy.RepoScan // what the last deploy saw in the repository
-
-	Mounts         []store.Mount
-	VolumeBackups  []volume.Info
-	VolumeSchedule string
-	VolumeBusy     string
-	ActiveSeq      int             // docker apps: the release number in service
-	Releases       []store.Release // docker apps: the versions, newest first
-
-	Tpls []templates.Template
-	Tpl  templates.Template
-
-	CLIGroups []cli.Group
-	CLIPrompt string
-	CLICount  int
-
-	Tokens       []store.Token
-	NewToken     string // shown once, right after creation
-	NewTokenName string
-	HookOn       bool   // the app has a deploy URL (app page)
-	HookBase     string // address CI calls, set only when the secret is shown
-
-	Channels    []notifyView // integrations page
-	Jobs        []jobView    // "Tarefas" tab of the app page
-	Targets     []targetView // S3 backup destinations (integrations page; app and database backup sections)
-	CurTarget   string       // destination of this app or database, "" = local only
-	TargetKind  string       // app | db
-	Remote      []remoteFile // backups found at the destination, only with ?remote=1
-	RemoteShown bool
-	RemoteErr   string
-	NotifyKinds []string
-	TopicOpts   []topicOpt
-	AppNames    []string
-	PanelHost   string
-
-	SetupCode      string // setup only: code already known from the install link
-	AppUserDefault string // setup only: system user submitted silently with the form
-	Setup          bool
-	Set            settings.Settings
-	HasKey         bool
-	HasSecret      bool
-	HasCF          bool
-	HasAI          bool // an API key for the assistant is saved
-	AIReady        bool // the assistant has a model and can be used
-	Checks         []settings.Check
-	Form           map[string]string // submitted values to refill on errors
+	Flash    string // what happened
+	Error    string // why it did not
+	NewToken string // a secret shown once (API token, deploy URL)
 }
 
-type ghStatus struct {
-	WebhookEnabled bool
-	AppEnabled     bool
-	WebhookURL     string
-
-	// One-click App creation (manifest flow).
-	HasCloudflare bool
-	PanelDomain   string
-	PanelReady    bool // domain set and certificate issued
-	OnPanelDomain bool // the browser is already on the panel domain
-	NeedEmail     bool // no Let's Encrypt e-mail saved yet
-	Publishing    bool // Nginx/SSL for the panel domain is being set up right now
-	PublishErr    string
-	InstallURL    string
-	CreateURL     string
-	Manifest      string
-}
-
-func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, p page) {
-	if viaCLI(r) { // the CLI wants the outcome, not the page
+// render answers with the outcome in page: the CLI gets its own small shape, everyone else the
+// interface's result (renderJSON). There are no server-rendered pages anymore.
+func (s *Server) render(w http.ResponseWriter, r *http.Request, p page) {
+	if viaCLI(r) {
 		writeJSON(w, map[string]string{"error": p.Error, "flash": p.Flash, "token": p.NewToken})
 		return
 	}
-	if wantsJSON(r) { // the new interface: same outcome, its own shape
-		renderJSON(w, p)
-		return
-	}
-	p.CSRF, p.Authed = s.auth.Session(r)
-	if p.Authed { // the floating help sheet is on every screen and needs to know if the assistant is set up
-		p.AIReady = s.settings().AIModel != ""
-	}
-	if p.Nav == "" {
-		switch name {
-		case "settings":
-			p.Nav = "settings"
-		case "github":
-			p.Nav = "github"
-		case "login":
-		default:
-			p.Nav = "arch"
-		}
-	}
-	if p.Flash == "" {
-		p.Flash = r.URL.Query().Get("msg")
-	}
-	var buf strings.Builder
-	if err := s.tmpl[name].ExecuteTemplate(&buf, "layout", p); err != nil {
-		log.Printf("template %s: %v", name, err)
-		http.Error(w, "erro interno", http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = w.Write([]byte(buf.String()))
+	renderJSON(w, p)
 }
 
 // protected requires a session and, for POST, a valid CSRF token.
@@ -600,15 +409,11 @@ func (s *Server) protected(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-func (s *Server) handleLoginForm(w http.ResponseWriter, r *http.Request) {
-	s.render(w, r, "login", page{Title: "Entrar"})
-}
-
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	ip := auth.ClientIP(r)
 	if s.auth.Locked(ip) {
 		w.WriteHeader(http.StatusTooManyRequests)
-		s.render(w, r, "login", page{Title: "Entrar", Error: "Muitas tentativas. Aguarde um minuto."})
+		s.render(w, r, page{Error: "Muitas tentativas. Aguarde um minuto."})
 		return
 	}
 	set := s.settings()
@@ -621,29 +426,31 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if len(pw) > settings.MaxPassword || !settings.VerifyPassword(pw, hash) || hash == s.dummyHash {
 		s.auth.Fail(ip)
 		w.WriteHeader(http.StatusUnauthorized)
-		s.render(w, r, "login", page{Title: "Entrar", Error: "Usuário ou senha incorretos."})
+		s.render(w, r, page{Error: "Usuário ou senha incorretos."})
 		return
 	}
 	s.auth.Start(w, r)
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
-// gate sends everything to /setup until the first-run wizard has been completed,
-// and hides the wizard afterwards.
+// gate sends everything to /setup until the first-run wizard has been completed, and hides the
+// wizard afterwards. The interface's own files stay reachable before setup (it draws the setup
+// screen) and its pages are public: what they show comes from the protected API.
 func (s *Server) gate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
+		setup := p == "/setup" || p == "/setup/"
 		if s.configured.Load() {
-			if p == "/setup" {
-				http.Redirect(w, r, "/login", http.StatusSeeOther)
+			if setup {
+				http.Redirect(w, r, "/login/", http.StatusSeeOther)
 				return
 			}
-		} else if p != "/setup" && p != "/api/v1/session" && !strings.HasPrefix(p, "/static/") && !strings.HasPrefix(p, appPrefix) {
+		} else if !setup && p != "/api/v1/session" && !(r.Method == http.MethodGet && s.app.resolve(strings.TrimPrefix(p, "/")) != "") {
 			if p == "/webhooks/github" || isHookPath(p) {
 				http.NotFound(w, r)
 				return
 			}
-			http.Redirect(w, r, "/setup", http.StatusSeeOther)
+			http.Redirect(w, r, "/setup/", http.StatusSeeOther)
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -652,7 +459,7 @@ func (s *Server) gate(next http.Handler) http.Handler {
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	s.auth.Logout(w, r)
-	http.Redirect(w, r, "/login", http.StatusSeeOther)
+	http.Redirect(w, r, "/login/", http.StatusSeeOther)
 }
 
 func humanBytes(n int64) string {

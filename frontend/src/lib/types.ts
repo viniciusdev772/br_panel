@@ -16,6 +16,7 @@ export type AppInfo = {
   image?: string;
   replicas: number;
   missing_env?: string[];
+  node?: string; // server it runs on: "" = this one
 };
 
 export type DBInfo = {

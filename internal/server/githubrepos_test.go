@@ -23,8 +23,8 @@ func TestGitHubReposRoute(t *testing.T) {
 	if w := do(h, "GET", "/api/github/repos", nil, c); w.Code != http.StatusNotFound {
 		t.Errorf("sem GitHub App: %d", w.Code)
 	}
-	if body := do(h, "GET", "/apps/new", nil, c).Body.String(); strings.Contains(body, `id="repo-search"`) {
-		t.Error("sem GitHub App o formulário não deve mostrar o seletor")
+	if body := do(h, "GET", "/api/v1/new-project", nil, c).Body.String(); strings.Contains(body, `"github":true`) {
+		t.Error("sem GitHub App o assistente não deve oferecer o seletor")
 	}
 
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -64,8 +64,8 @@ func TestGitHubReposRoute(t *testing.T) {
 	if w.Header().Get("Cache-Control") != "no-store" || strings.Contains(w.Body.String(), "ghs_x") {
 		t.Error("a resposta não deve ser cacheada nem conter token")
 	}
-	if body := do(h, "GET", "/apps/new", nil, c).Body.String(); !strings.Contains(body, `id="repo-search"`) {
-		t.Error("com GitHub App o formulário deve mostrar o seletor")
+	if body := do(h, "GET", "/api/v1/new-project", nil, c).Body.String(); !strings.Contains(body, `"github":true`) {
+		t.Error("com GitHub App o assistente deve oferecer o seletor")
 	}
 
 	fake.Close() // GitHub unreachable: a clear error, not a hang or a 500

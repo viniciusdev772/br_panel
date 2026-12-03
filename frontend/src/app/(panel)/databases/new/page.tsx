@@ -6,13 +6,18 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { FormError } from "@/components/form-error";
+import { ServerSelect, serverChoices } from "@/components/server-select";
 import { act, errorText, getJSON } from "@/lib/api";
+import type { ServersResponse } from "@/lib/types";
 import { dbHref, kindLine, type Kind, type KindsResponse } from "../shared";
 
 type InstallStatus = { running: boolean; error: string; installed: boolean; log: string };
 
 export default function NewDatabasePage() {
   const { data, mutate } = useSWR("/api/v1/database-kinds", getJSON<KindsResponse>);
+  const servers = useSWR("/api/v1/servers", getJSON<ServersResponse>);
+  const places = serverChoices(servers.data?.servers, { onlyPrivate: true });
+  const [where, setWhere] = useState("local");
   const [kind, setKind] = useState("postgres");
   const [names, setNames] = useState<Record<string, string>>({});
   const [runtime, setRuntime] = useState<"systemd" | "docker">("systemd");
@@ -22,15 +27,17 @@ export default function NewDatabasePage() {
 
   const sel = data?.kinds.find((k) => k.kind === kind);
   const name = names[kind] ?? sel?.suggested_name ?? "";
-  const container = runtime === "docker";
-  const needsInstall = !!sel && !container && !sel.installed;
+  const remote = where !== "local";
+  const container = !remote && runtime === "docker";
+  const needsInstall = !!sel && !container && !remote && !sel.installed;
+  const blocked = remote && !!sel && !sel.remote;
 
   const create = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setBusy(true);
     setError("");
     try {
-      await act("/databases", { kind, name: name.trim(), runtime: container ? "docker" : "systemd", version: container ? version.trim() : "" });
+      await act("/databases", { kind, name: name.trim(), runtime: container ? "docker" : "systemd", version: container ? version.trim() : "", node: remote ? where : undefined });
       window.location.assign(dbHref(name.trim()));
     } catch (err) {
       setError(errorText(err));
@@ -50,11 +57,24 @@ export default function NewDatabasePage() {
       </header>
 
       <Form className="flex flex-col gap-8" onSubmit={create}>
+        {places.length > 1 && (
+          <div className="flex flex-col gap-2">
+            <ServerSelect label="Onde vai rodar?" value={where} onChange={setWhere} choices={places} />
+            {remote && (
+              <p className="text-[13px] text-muted">
+                {blocked
+                  ? `${sel?.label} só roda neste servidor. Escolha outro tipo ou volte para "Este servidor".`
+                  : `O painel instala ${sel?.label ?? "o banco"} sozinho em ${where} e o banco só escuta na rede privada entre os servidores.`}
+              </p>
+            )}
+          </div>
+        )}
+
         <div role="radiogroup" aria-label="Tipo de banco" className="grid gap-3 sm:grid-cols-2">
           {!data
             ? [0, 1, 2, 3].map((i) => <div key={i} className="h-[92px] animate-pulse rounded-[14px] bg-surface-secondary motion-reduce:animate-none" />)
             : data.kinds.map((k) => (
-                <KindCard key={k.kind} k={k} selected={k.kind === kind} onSelect={() => setKind(k.kind)} />
+                <KindCard key={k.kind} k={k} selected={k.kind === kind} onSelect={() => setKind(k.kind)} remote={remote} />
               ))}
         </div>
 
@@ -64,6 +84,7 @@ export default function NewDatabasePage() {
           <Description>Só para você reconhecer. Letras minúsculas, números e -.</Description>
         </TextField>
 
+        {!remote && (
         <details className="group rounded-[14px] border border-border bg-surface">
           <summary className="cursor-pointer list-none px-4 py-3 font-medium select-none">
             Avançado <span className="font-normal text-muted">· versão e onde o banco roda</span>
@@ -104,6 +125,7 @@ export default function NewDatabasePage() {
             )}
           </div>
         </details>
+        )}
 
         <FormError message={error} />
 
@@ -111,7 +133,7 @@ export default function NewDatabasePage() {
           <Install k={sel} onInstalled={mutate} onUseContainer={sel.docker && data?.docker_ready ? () => setRuntime("docker") : undefined} />
         ) : (
           <div>
-            <Button type="submit" isPending={busy} isDisabled={!sel || (container && data ? !data.docker_ready : false)}>
+            <Button type="submit" isPending={busy} isDisabled={!sel || blocked || (container && data ? !data.docker_ready : false)}>
               {({ isPending }) => (
                 <>
                   {isPending && <Spinner color="current" size="sm" />}
@@ -126,14 +148,17 @@ export default function NewDatabasePage() {
   );
 }
 
-function KindCard({ k, selected, onSelect }: { k: Kind; selected: boolean; onSelect: () => void }) {
+function KindCard({ k, selected, onSelect, remote }: { k: Kind; selected: boolean; onSelect: () => void; remote: boolean }) {
+  const off = remote && !k.remote;
   return (
     <button
       type="button"
       role="radio"
       aria-checked={selected}
+      aria-disabled={off}
+      disabled={off}
       onClick={onSelect}
-      className={`relative flex min-h-[92px] cursor-pointer flex-col items-start gap-1 rounded-[14px] border bg-surface p-4 text-left transition-colors duration-150 hover:bg-surface-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${
+      className={`relative disabled:cursor-not-allowed disabled:opacity-60 flex min-h-[92px] cursor-pointer flex-col items-start gap-1 rounded-[14px] border bg-surface p-4 text-left transition-colors duration-150 hover:bg-surface-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${
         selected ? "border-accent ring-1 ring-accent" : "border-border"
       }`}
     >
@@ -143,7 +168,11 @@ function KindCard({ k, selected, onSelect }: { k: Kind; selected: boolean; onSel
         {selected && <Check className="ml-auto size-4 text-accent" aria-hidden="true" />}
       </span>
       <span className="text-[13px] text-muted">{kindLine[k.kind] ?? k.description}</span>
-      {!k.installed && <span className="mt-auto text-[12px] text-muted">Ainda não instalado no servidor</span>}
+      {off ? (
+        <span className="mt-auto text-[12px] text-muted">Só roda neste servidor</span>
+      ) : (
+        !remote && !k.installed && <span className="mt-auto text-[12px] text-muted">Ainda não instalado no servidor</span>
+      )}
     </button>
   );
 }

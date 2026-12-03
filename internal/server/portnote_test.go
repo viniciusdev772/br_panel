@@ -19,7 +19,7 @@ func TestPortNoteReachesTheScreens(t *testing.T) {
 	}
 	const note = "a instância 0 escuta na porta 3090, mas o painel espera a 3001 (variável PORT): o código fixa a porta"
 
-	if body := do(h, "GET", "/apps/web", nil, c).Body.String(); strings.Contains(body, "Porta.") {
+	if body := do(h, "GET", "/api/v1/apps/web", nil, c).Body.String(); strings.Contains(body, "port_note") {
 		t.Error("sem verificação salva a página não mostra aviso")
 	}
 	if _, out, _ := runCLI(t, s, "", "apps", "show", "web"); strings.Contains(out, "aviso de porta") {
@@ -35,7 +35,7 @@ func TestPortNoteReachesTheScreens(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if body := do(h, "GET", "/apps/web", nil, c).Body.String(); !strings.Contains(body, "escuta na porta 3090") || !strings.Contains(body, "Porta.") {
+	if body := do(h, "GET", "/api/v1/apps/web", nil, c).Body.String(); !strings.Contains(body, "escuta na porta 3090") {
 		t.Error("a página do app deveria mostrar o aviso")
 	}
 	code, out, _ := runCLI(t, s, "", "apps", "show", "web")
@@ -56,7 +56,7 @@ func TestPortNoteReachesTheScreens(t *testing.T) {
 	if code, _, _ := runCLI(t, s, "", "apps", "show", "web"); code != 0 {
 		t.Error("arquivo de verificação corrompido não pode quebrar o apps show")
 	}
-	if w := do(h, "GET", "/apps/web", nil, c); w.Code != 200 {
+	if w := do(h, "GET", "/api/v1/apps/web", nil, c); w.Code != 200 {
 		t.Errorf("página com arquivo corrompido: %d", w.Code)
 	}
 }

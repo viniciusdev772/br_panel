@@ -89,6 +89,35 @@ export function AddServer({ open, port, known, onClose, onJoined }: { open: bool
   );
 }
 
+/** adoptCommand turns the invitation command into the one that adopts a VPS that already has a BR Panel. */
+export function adoptCommand(invite: string): string {
+  const pin = /--pinnedpubkey '(sha256\/\/[^']+)'/.exec(invite)?.[1];
+  const addr = /https:\/\/([^/\s]+)\/agent\/install\.sh/.exec(invite)?.[1];
+  const token = /sh -s -- (\S+)\s*$/.exec(invite.trim())?.[1];
+  if (!pin || !addr || !token) return "";
+  return `printf '%s' '${token}' | sudo brpanel cluster join --panel ${addr} --pin '${pin}'`;
+}
+
+/** Adopt explains how to bring in a VPS that already runs its own BR Panel (brpanel cluster join). */
+function Adopt({ command }: { command: string }) {
+  const cmd = adoptCommand(command);
+  if (!cmd) return null;
+  return (
+    <details className="rounded-[10px] border border-border p-3">
+      <summary className="cursor-pointer text-[14px] font-medium select-none">Já tem BR Panel nessa VPS?</summary>
+      <div className="mt-3 flex flex-col gap-3">
+        <p className="text-[13px] text-muted">
+          Em vez do comando acima, rode este na VPS. Os projetos dela passam a aparecer neste painel, continuam rodando sem parar, e o painel antigo é desligado para o agente assumir.
+        </p>
+        <CopyBox value={cmd} />
+        <p className="text-[13px] text-muted">
+          Não são levados: bancos de dados, projetos em Docker, modelos prontos, pastas guardadas e tarefas agendadas. Se houver algum, o comando avisa e não muda nada; resolva no painel antigo e rode de novo.
+        </p>
+      </div>
+    </details>
+  );
+}
+
 // The invitation command: the person runs it in the new server's terminal.
 function CommandInstall({
   name,
@@ -186,6 +215,9 @@ function CommandInstall({
             <Spinner size="sm" aria-hidden="true" />
             Esperando o servidor se ligar…
           </p>
+        </li>
+        <li>
+          <Adopt command={invite.command} />
         </li>
         <li className="rounded-[10px] bg-surface-secondary p-3 text-[13px] text-muted">
           Se não ligar: libere a porta <code>{port}</code> (TCP) para entrada <strong>neste</strong> servidor, no firewall da sua hospedagem.
