@@ -10,6 +10,7 @@ import { Meter } from "@/components/meter";
 import { act, errorText, getJSON } from "@/lib/api";
 import { ago, bytes } from "@/lib/format";
 import type { ServersResponse, ServerView } from "@/lib/types";
+import { DrainServer } from "./drain";
 
 export default function ServersPage() {
   const { data, mutate } = useSWR("/api/v1/servers", getJSON<ServersResponse>, { refreshInterval: 15000 });
@@ -38,7 +39,7 @@ export default function ServersPage() {
           <ul className="grid gap-4 md:grid-cols-2">
             {data.servers.map((s) => (
               <li key={s.name}>
-                <ServerCard s={s} onRemoved={() => mutate()} />
+                <ServerCard s={s} servers={data.servers} onRemoved={() => mutate()} />
               </li>
             ))}
           </ul>
@@ -73,7 +74,7 @@ export default function ServersPage() {
   );
 }
 
-function ServerCard({ s, onRemoved }: { s: ServerView; onRemoved: () => void }) {
+function ServerCard({ s, servers, onRemoved }: { s: ServerView; servers: ServerView[]; onRemoved: () => void }) {
   const h = s.host;
   const title = s.local ? "Este servidor" : s.name;
   return (
@@ -118,7 +119,8 @@ function ServerCard({ s, onRemoved }: { s: ServerView; onRemoved: () => void }) 
         )}
       </Card.Content>
       {!s.local && (
-        <Card.Footer className="justify-end">
+        <Card.Footer className="justify-end gap-1">
+          <DrainServer s={s} servers={servers} onDone={onRemoved} />
           <RemoveServer name={s.name} onRemoved={onRemoved} />
         </Card.Footer>
       )}
@@ -211,6 +213,7 @@ function RemoveServer({ name, onRemoved }: { name: string; onRemoved: () => void
                 <AlertDialog.Body className="flex flex-col gap-3">
                   <p>O agente perde o acesso na hora. O que já roda lá continua rodando, mas o painel deixa de ver e de controlar.</p>
                   <FormError message={error} />
+                  {/ainda tem/.test(error) && <p className="text-[13px] text-muted">Feche esta janela e use Esvaziar neste cartão para levar os projetos para outro servidor; depois remova.</p>}
                 </AlertDialog.Body>
                 <AlertDialog.Footer>
                   <Button variant="ghost" slot="close">
