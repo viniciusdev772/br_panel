@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/viniciusdev772/br_panel/internal/auth"
+	"github.com/viniciusdev772/br_panel/internal/cluster"
 	"github.com/viniciusdev772/br_panel/internal/sshinstall"
 )
 
@@ -50,8 +51,10 @@ type sshCheckResult struct {
 	Root        bool   `json:"root"`
 	Sudo        bool   `json:"sudo"`
 	Ready       bool   `json:"ready"` // can install: systemd, supported processor, root or working sudo
-	Warning     string `json:"warning,omitempty"`
-	Error       string `json:"error,omitempty"`
+	// NeedPassphrase: the key pasted is encrypted and key_passphrase is missing or was not enough.
+	NeedPassphrase bool   `json:"need_passphrase,omitempty"`
+	Warning        string `json:"warning,omitempty"`
+	Error          string `json:"error,omitempty"`
 }
 
 // sshTarget reads and validates the form. The caller must Wipe the target.
@@ -80,14 +83,14 @@ func sshTarget(w http.ResponseWriter, r *http.Request) (t sshinstall.Target, msg
 		return t, "Usuário inválido."
 	}
 	pass, key := r.PostFormValue("password"), r.PostFormValue("key")
-	if len(pass) > maxSSHPassword || len(key) > maxSSHKey {
+	if len(pass) > maxSSHPassword || len(key) > maxSSHKey || len(r.PostFormValue("key_passphrase")) > maxSSHPassword {
 		return t, "Senha ou chave grande demais."
 	}
 	fp := strings.TrimSpace(r.PostFormValue("fingerprint"))
 	if fp != "" && !sshFPRe.MatchString(fp) {
 		return t, "Impressão digital inválida: ela começa com SHA256:."
 	}
-	t = sshinstall.Target{Host: host, Port: port, User: user, Password: []byte(pass), Key: []byte(strings.TrimSpace(key)), HostKeyFP: fp}
+	t = sshinstall.Target{Host: host, Port: port, User: user, Password: []byte(pass), Key: []byte(strings.TrimSpace(key)), KeyPassphrase: []byte(r.PostFormValue("key_passphrase")), HostKeyFP: fp}
 	return t, ""
 }
 
@@ -135,7 +138,7 @@ func sshMessage(err error) string {
 		return err.Error()
 	case errors.Is(err, sshinstall.ErrHostKeyMismatch), errors.Is(err, sshinstall.ErrNoSystemd),
 		errors.Is(err, sshinstall.ErrArch), errors.Is(err, sshinstall.ErrNoSudo), errors.Is(err, sshinstall.ErrSudoPassword),
-		errors.Is(err, sshinstall.ErrKey), errors.Is(err, sshinstall.ErrNoFingerprint):
+		errors.Is(err, sshinstall.ErrKey), errors.Is(err, sshinstall.ErrNeedPassphrase), errors.Is(err, sshinstall.ErrNoFingerprint):
 		m := err.Error()
 		return strings.ToUpper(m[:1]) + m[1:] + "."
 	}
@@ -165,7 +168,16 @@ func (s *Server) handleSSHCheck(w http.ResponseWriter, r *http.Request) {
 			writeJSONStatus(w, http.StatusBadGateway, sshCheckResult{Error: sshMessage(err)})
 			return
 		}
-		writeJSON(w, sshCheckResult{OK: true, Step: "host_key", Fingerprint: fp})
+		res := sshCheckResult{OK: true, Step: "host_key", Fingerprint: fp}
+		if len(t.Key) > 0 {
+			need, kerr := sshinstall.KeyNeedsPassphrase(t.Key)
+			if kerr != nil {
+				writeJSONStatus(w, http.StatusUnprocessableEntity, sshCheckResult{Error: sshMessage(kerr)})
+				return
+			}
+			res.NeedPassphrase = need && len(t.KeyPassphrase) == 0
+		}
+		writeJSON(w, res)
 		return
 	}
 	if len(t.Password) == 0 && len(t.Key) == 0 {
@@ -179,7 +191,10 @@ func (s *Server) handleSSHCheck(w http.ResponseWriter, r *http.Request) {
 			s.sshFail(keys)
 			code = http.StatusUnauthorized
 		}
-		writeJSONStatus(w, code, sshCheckResult{Error: sshMessage(err)})
+		if errors.Is(err, sshinstall.ErrNeedPassphrase) || errors.Is(err, sshinstall.ErrKey) {
+			code = http.StatusUnprocessableEntity
+		}
+		writeJSONStatus(w, code, sshCheckResult{Error: sshMessage(err), NeedPassphrase: errors.Is(err, sshinstall.ErrNeedPassphrase)})
 		return
 	}
 	res := sshCheckResult{OK: true, Step: "system", Fingerprint: info.Fingerprint, System: info.System, Distro: info.Distro,
@@ -248,6 +263,9 @@ func (s *Server) handleSSHInstall(w http.ResponseWriter, r *http.Request) {
 		}
 		fmt.Fprintf(w, "\n[erro] %s\n", sshMessage(err))
 		_ = rc.Flush()
+		// The invitation this attempt created must not outlive it: a command nobody runs is
+		// still a credential until it expires.
+		s.store.RevokeInviteHash(cluster.TokenHash(inv.token))
 		s.store.AddEvent("app", name, "Instalação por SSH falhou")
 		return
 	}

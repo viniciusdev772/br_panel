@@ -9,12 +9,16 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/hashicorp/yamux"
+
 	"github.com/viniciusdev772/br_panel/internal/agent"
+	"github.com/viniciusdev772/br_panel/internal/docker/dockertest"
 	"github.com/viniciusdev772/br_panel/internal/node"
 	"github.com/viniciusdev772/br_panel/internal/settings"
 	"github.com/viniciusdev772/br_panel/internal/store"
@@ -35,6 +39,7 @@ type fakeServer struct {
 	owners         []string
 	pkgs           [][]string
 	units          map[string]string
+	listenOn       func(host string, port int) bool
 }
 
 func (f *fakeServer) mp(s string) string { return strings.ReplaceAll(s, f.center, f.remote) }
@@ -74,10 +79,14 @@ func (f *fakeServer) UnitsState(units []string) string {
 func (f *fakeServer) WriteFile(p string, d []byte, perm os.FileMode) error {
 	return f.Local.WriteFile(f.mp(p), d, perm)
 }
-func (f *fakeServer) Remove(p string) error                                      { return f.Local.Remove(f.mp(p)) }
-func (f *fakeServer) Exists(p string) bool                                       { return f.Local.Exists(f.mp(p)) }
-func (f *fakeServer) RemoveAll(p string) error                                   { return f.Local.RemoveAll(f.mp(p)) }
-func (f *fakeServer) Listening(context.Context, string, int, time.Duration) bool { return true }
+func (f *fakeServer) Remove(p string) error    { return f.Local.Remove(f.mp(p)) }
+func (f *fakeServer) Exists(p string) bool     { return f.Local.Exists(f.mp(p)) }
+func (f *fakeServer) RemoveAll(p string) error { return f.Local.RemoveAll(f.mp(p)) }
+
+// Listening says yes for every port unless a test narrows it with listenOn.
+func (f *fakeServer) Listening(_ context.Context, host string, port int, _ time.Duration) bool {
+	return f.listenOn == nil || f.listenOn(host, port)
+}
 func (f *fakeServer) EnsureUser(n string) error {
 	f.mu.Lock()
 	f.users = append(f.users, n)
@@ -113,13 +122,21 @@ func (f *fakeServer) Exec(ctx context.Context, c node.Cmd, out io.Writer) error 
 	return f.Local.Exec(ctx, c, out)
 }
 
-// InstallPackages "installs" fake redis programs.
+// InstallPackages "installs" fake redis (or valkey) programs; packages of other engines install nothing.
 func (f *fakeServer) InstallPackages(_ context.Context, _ io.Writer, names []string) error {
 	f.mu.Lock()
 	f.pkgs = append(f.pkgs, names)
 	f.mu.Unlock()
-	cli := "#!/bin/sh\nwhile [ $# -gt 0 ]; do if [ \"$1\" = \"--rdb\" ]; then shift; printf 'RDBDATA' > \"$1\"; exit 0; fi; shift; done\ncat > /dev/null\necho OK\n"
-	for name, body := range map[string]string{"redis-server": "#!/bin/sh\nexit 0\n", "redis-cli": cli} {
+	var progs map[string]string
+	switch {
+	case slices.Contains(names, "mongodb-org"):
+		progs = fakeMongoPrograms(f.bin)
+	case len(names) > 0 && names[0] == "valkey-server":
+		progs = map[string]string{"valkey-server": "#!/bin/sh\nexit 0\n", "valkey-cli": fakeRedisCLI(f.bin)}
+	case len(names) > 0 && names[0] == "redis-server":
+		progs = map[string]string{"redis-server": "#!/bin/sh\nexit 0\n", "redis-cli": fakeRedisCLI(f.bin)}
+	}
+	for name, body := range progs {
 		if err := os.WriteFile(filepath.Join(f.bin, name), []byte(body), 0o755); err != nil {
 			return err
 		}
@@ -149,6 +166,8 @@ type remoteHarness struct {
 	m    *Manager
 	f    *fakeServer
 	root string // the panel's data folder
+	set  *settings.Settings
+	dk   *dockertest.Server // the Docker daemon of srv2, behind the agent's proxy
 }
 
 func newRemoteHarness(t *testing.T) *remoteHarness {
@@ -161,7 +180,7 @@ func newRemoteHarness(t *testing.T) *remoteHarness {
 			t.Fatal(err)
 		}
 	}
-	for _, tool := range []string{"sh", "cat", "chmod", "cp", "rm", "ls", "mktemp", "gzip"} {
+	for _, tool := range []string{"sh", "cat", "chmod", "cp", "rm", "ls", "mktemp", "gzip", "grep"} {
 		p := ""
 		for _, d := range []string{"/usr/bin", "/bin"} { // not LookPath: a wrapper may shadow the real tool
 			if _, err := os.Stat(filepath.Join(d, tool)); err == nil {
@@ -200,17 +219,44 @@ func newRemoteHarness(t *testing.T) *remoteHarness {
 
 	// The agent's own handler and policy, reached through an in-memory "tunnel".
 	l := &memListener{conns: make(chan net.Conn), done: make(chan struct{})}
-	srv := &http.Server{Handler: agent.Handler(f, agent.Policy{Roots: []string{f.center, set.UnitDir}})}
+	dkr := dockertest.New(t)
+	for img, spec := range remoteDockerImages {
+		dkr.AddImage(img, spec)
+	}
+	srv := &http.Server{Handler: agent.Handler(f, agent.Policy{Roots: []string{f.center, set.UnitDir}, DockerSocket: dkr.Sock})}
 	go srv.Serve(l)
 	t.Cleanup(func() { srv.Close() })
+	// One yamux session, as in production: closing a stream only ends the writing side, which the
+	// exec with stdin relies on (a bare net.Pipe would close both directions).
+	c1, c2 := net.Pipe()
+	cli, err := yamux.Client(c1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srvSess, err := yamux.Server(c2, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cli.Close(); srvSess.Close() })
+	go func() {
+		for {
+			s, err := srvSess.Accept()
+			if err != nil {
+				return
+			}
+			select {
+			case l.conns <- s:
+			case <-l.done:
+				return
+			}
+		}
+	}()
 	rn := node.NewRemote("srv2", func(context.Context) (net.Conn, error) {
-		a, b := net.Pipe()
-		select {
-		case l.conns <- b:
-			return a, nil
-		case <-l.done:
+		s, err := cli.Open()
+		if err != nil {
 			return nil, errors.New("fechado")
 		}
+		return s, nil
 	})
 	t.Cleanup(rn.Close)
 	m.Servers = func(name string) node.Node {
@@ -219,7 +265,7 @@ func newRemoteHarness(t *testing.T) *remoteHarness {
 		}
 		return nil
 	}
-	return &remoteHarness{m: m, f: f, root: f.center}
+	return &remoteHarness{m: m, f: f, root: f.center, set: &set, dk: dkr}
 }
 
 func waitFor(t *testing.T, what string, cond func() bool) {
@@ -250,11 +296,10 @@ func TestRemoteCreateRefusals(t *testing.T) {
 		o    CreateOpts
 		want string
 	}{
-		"docker remoto":         {Redis, CreateOpts{Node: "srv2", Runtime: store.RuntimeDocker}, "Docker"},
-		"mongodb":               {MongoDB, CreateOpts{Node: "srv2"}, "MongoDB"},
 		"servidor inexistente":  {Redis, CreateOpts{Node: "nada"}, "não existe"},
 		"servidor com injeção":  {Redis, CreateOpts{Node: "srv2; id"}, "inválido"},
-		"versão sem docker":     {Redis, CreateOpts{Node: "srv2", Version: "7"}, "Docker"},
+		"versão sem docker":     {MySQL, CreateOpts{Node: "srv2", Version: "11.8"}, "Docker"},
+		"versão desconhecida":   {Redis, CreateOpts{Node: "srv2", Version: "7"}, "versão inválida"},
 		"execução desconhecida": {Redis, CreateOpts{Node: "srv2", Runtime: "lxc"}, "execução"},
 	} {
 		if _, err := m.CreateWith("cache", c.k, c.o); err == nil || !strings.Contains(err.Error(), c.want) {

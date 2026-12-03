@@ -26,6 +26,9 @@ type dockerRuntime struct {
 	listMu sync.Mutex
 	lists  map[string]*listEntry // by server name ("" = this one)
 
+	guardMu sync.Mutex      // guards guarded
+	guarded map[string]bool // servers whose metadata block rule was installed in this run
+
 	buildMu  sync.Mutex // guards buildSem, created at the first build with the size of the setting
 	buildSem chan struct{}
 	// diskFree reports the free and total bytes of the filesystem of a folder (a hook for tests).
@@ -164,10 +167,7 @@ func (b dockerBackend) artifactOf(ctx context.Context, dk *docker.Client, a stor
 		art.ImageVolumes = append(art.ImageVolumes, v)
 	}
 	sort.Strings(art.ImageVolumes)
-	art.Owner = "0:0" // storage is not supported on another server: the owner of a folder never matters there
-	if !a.Remote() {
-		art.Owner = b.d.resolveOwner(ctx, dk, a, image, info.Config.User, log)
-	}
+	art.Owner = b.d.resolveOwner(ctx, dk, a, image, info.Config.User, log)
 	return art, nil
 }
 
@@ -207,11 +207,12 @@ func (d *Deployer) prepareSetup(ctx context.Context, dk *docker.Client, a store.
 		Labels: map[string]string{labelManaged: "1", labelKind: "net", labelApp: a.Name}}); err != nil {
 		return su, fmt.Errorf("criar a rede do app: %w", err)
 	}
-	if a.Remote() {
-		return su, nil // no databases or storage on another server (docker_remote.go refuses them first)
-	}
 	var err error
-	if su.dbc, err = d.dockerDBContext(ctx, a, log); err != nil {
+	if a.Remote() { // databases are reached at their address in the private network
+		if su.dbc, err = d.remoteDBContextOpen(a); err != nil {
+			return su, err
+		}
+	} else if su.dbc, err = d.dockerDBContext(ctx, a, log); err != nil {
 		return su, err
 	}
 	if su.mounts, err = d.prepareDockerMounts(ctx, a, art.Owner); err != nil {
@@ -229,7 +230,7 @@ func (d *Deployer) startSet(ctx context.Context, log io.Writer, dk *docker.Clien
 	}
 	var out []cand
 	if slices.Contains(ks, 0) {
-		logPublish(log, a)
+		d.logPublishFor(log, a)
 	}
 	fail := func(err error) ([]cand, error) {
 		removeContainers(dk, 0, ids(out)...)

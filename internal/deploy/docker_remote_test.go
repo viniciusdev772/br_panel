@@ -31,6 +31,7 @@ func newRemoteRig(t *testing.T) *remoteRig {
 	r := &remoteRig{dockerRig: newDockerRig(t), far: dockertest.New(t)}
 	r.far.AddRemoteImage("nginx:alpine", dockertest.ImageSpec{ExposedPorts: []string{"80/tcp"}})
 	ts := httptest.NewServer(agent.Handler(node.Local{}, agent.Policy{
+		Roots:        []string{r.d.DataDir},
 		DockerSocket: r.far.Sock,
 		// Containers have no real address here: every probe reaches the rig's listener.
 		ProbeDial: func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -122,26 +123,32 @@ func remoteApp(t *testing.T, r *remoteRig, name string) store.App {
 	return a
 }
 
-// The panel never builds on another server: only a ready-made image, no storage, no databases.
+// What still stays on this server: compose (it reads and writes the checkout and the models from
+// the panel's file system), and references to databases that do not exist.
 func TestRemoteDockerRefusesWhatItCannotDo(t *testing.T) {
 	r := newRemoteRig(t)
 	for name, a := range map[string]store.App{
-		"dockerfile":  {Name: "a1", Port: 3310, Docker: store.DockerSpec{Source: "dockerfile"}},
-		"compose":     {Name: "a2", Port: 3311, Docker: store.DockerSpec{Source: "compose"}},
-		"banco":       {Name: "a3", Port: 3312, Env: "DB=${{pg.URL}}"},
-		"porta extra": {Name: "a4", Port: 3313, Docker: store.DockerSpec{Publish: []store.PublishedPort{{Host: 9000, Container: 9000}}}},
+		"compose": {Name: "a2", Port: 3311, Docker: store.DockerSpec{Source: "compose"}},
+		"banco":   {Name: "a3", Port: 3312, Env: "DB=${{nao-existe.URL}}"},
 	} {
 		if err := r.d.CheckRemoteDocker(withNode(a)); err == nil {
 			t.Errorf("%s: deveria ser recusado", name)
 		}
 	}
-	if err := r.d.CheckRemoteDocker(withNode(store.App{Name: "ok", Runtime: store.RuntimeDocker, Docker: store.DockerSpec{Source: "image"}})); err != nil {
-		t.Errorf("imagem pronta deveria passar: %v", err)
+	for name, a := range map[string]store.App{
+		"imagem pronta": {Name: "ok", Runtime: store.RuntimeDocker, Docker: store.DockerSpec{Source: "image"}},
+		"dockerfile":    {Name: "a1", Port: 3310, Docker: store.DockerSpec{Source: "dockerfile"}},
+		"automática":    {Name: "a5", Port: 3314, Docker: store.DockerSpec{Source: "auto"}},
+		"porta extra":   {Name: "a4", Port: 3313, Docker: store.DockerSpec{Publish: []store.PublishedPort{{Host: 9000, Container: 9000}}}},
+	} {
+		if err := r.d.CheckRemoteDocker(withNode(a)); err != nil {
+			t.Errorf("%s deveria passar: %v", name, err)
+		}
 	}
-	a := r.createRemote(t, store.App{Name: "c1", Port: 3320, Docker: store.DockerSpec{Source: "dockerfile", Image: "x"}})
+	a := r.createRemote(t, store.App{Name: "c1", Port: 3320, Docker: store.DockerSpec{Source: "compose", ComposeInline: "services: {}", Image: "x"}})
 	_ = a
 	if _, err := r.deploy(t, "c1"); err == nil || !errors.Is(err, ErrRemoteDockerSource) {
-		t.Errorf("deploy com Dockerfile: %v", err)
+		t.Errorf("deploy com compose: %v", err)
 	}
 	// Nothing was built or started anywhere.
 	if len(r.far.ContainerNames()) != 0 || len(r.srv.ContainerNames()) != 0 {

@@ -6,11 +6,22 @@ import useSWR from "swr";
 import { FormError } from "@/components/form-error";
 import { errorText, getJSON } from "@/lib/api";
 import { itemNoun, type DBDetail } from "../shared";
+import { StatsCard } from "./stats";
 
 type Preview = { columns: string[] | null; rows: string[][] | null; total: number };
 
-/** DataTab is a read-only look at what is inside: the list, and the first rows of one item. */
+/** DataTab shows the database's numbers, then a read-only look at what is inside. */
 export function DataTab({ db }: { db: DBDetail }) {
+  return (
+    <div className="flex flex-col gap-6">
+      <StatsCard db={db} />
+      <DataBrowser db={db} />
+    </div>
+  );
+}
+
+/** DataBrowser is the list, and the first rows of one item. */
+function DataBrowser({ db }: { db: DBDetail }) {
   const base = `/databases/${encodeURIComponent(db.name)}/data`;
   const noun = itemNoun[db.kind] ?? { one: "item", many: "itens" };
   const [item, setItem] = useState("");

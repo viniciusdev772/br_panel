@@ -22,6 +22,10 @@ export type SettingsView = {
   unit_dir: string;
   cluster_port: string;
   cluster_port_default: number;
+  wg_mode: "star" | "mesh";
+  wg_port: string; // "" = the default
+  wg_port_default: number;
+  wg_firewall: "on" | "off";
   cloudflare: { has_token: boolean; email: string };
   ai: { format: string; base_url: string; model: string; has_key: boolean };
   github: { app_id: string; has_key: boolean; has_webhook_secret: boolean; app_enabled: boolean; webhook_enabled: boolean; install_url?: string };

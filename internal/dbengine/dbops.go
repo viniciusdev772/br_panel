@@ -64,17 +64,34 @@ func (m *Manager) opsFor(name string) (Instance, dbOps, error) {
 		return Instance{}, nil, errors.New("banco não encontrado")
 	}
 	inst := m.Instance(d)
-	if d.Runtime == store.RuntimeDocker {
-		ops, err := m.dockerOpsFor(inst)
-		return inst, ops, err
-	}
-	inst, e, bins, err := m.get(name)
+	ops, err := m.opsOf(inst)
 	if err != nil {
 		return Instance{}, nil, err
 	}
+	return inst, ops, nil
+}
+
+// opsOf is the operations of an instance, wherever it runs (also one the record does not point at
+// yet, as in a move).
+func (m *Manager) opsOf(inst Instance) (dbOps, error) {
+	if inst.Runtime == store.RuntimeDocker {
+		return m.dockerOpsFor(inst)
+	}
+	e, err := engineOf(Kind(inst.Kind))
+	if err != nil {
+		return nil, err
+	}
+	var f finder = localFinder{}
+	if inst.Remote() {
+		f = m.runnerFor(inst)
+	}
+	bins, err := e.locateOn(f)
+	if err != nil {
+		return nil, err
+	}
 	ops := hostOps{e: e, bins: bins, r: m.runnerFor(inst)}
 	if inst.Remote() {
-		return inst, remoteOps{ops}, nil
+		return remoteOps{ops}, nil
 	}
-	return inst, ops, nil
+	return ops, nil
 }

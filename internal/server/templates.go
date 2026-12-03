@@ -180,12 +180,15 @@ func (s *Server) handleTemplateInstall(w http.ResponseWriter, r *http.Request) {
 		err = s.checkEndpointDomains(form["name"], form["domain"], plan.Docker.Endpoints)
 	}
 	a := store.App{Name: form["name"], Repo: plan.Repo, Branch: plan.Branch, BuildCmd: plan.Build, StartCmd: plan.Start,
-		Domain: form["domain"], Env: plan.Env, Replicas: 1}
+		Domain: form["domain"], Env: plan.Env, Replicas: 1, Node: formNode(r, nil)}
 	var mounts []store.Mount
 	if err == nil && plan.Runtime == templates.RuntimeDocker {
 		err = s.planDocker(&a, plan, &mounts)
 	} else if err == nil {
 		err = s.planSystemd(&a, plan, &mounts)
+	}
+	if err == nil {
+		err = s.checkTemplateNode(a, plan)
 	}
 	if err == nil {
 		_, appTaken := s.store.Get(a.Name)
@@ -213,7 +216,7 @@ func (s *Server) handleTemplateInstall(w http.ResponseWriter, r *http.Request) {
 	}
 	if err == nil {
 		// The endpoints are published right after the app's own block, on loopback only.
-		if a.Port = s.dep.PickPortRange("", a.Slots()+len(eps)); a.Port == 0 {
+		if a.Port = s.dep.PickPortRangeOn(a.Node, "", a.Slots()+len(eps)); a.Port == 0 {
 			err = errors.New("não há porta livre para a aplicação")
 		}
 	}
@@ -318,6 +321,9 @@ func (s *Server) planDocker(a *store.App, plan templates.Plan, mounts *[]store.M
 			return err
 		}
 		*mounts = append(*mounts, sm)
+	}
+	if a.Remote() {
+		return nil // the daemon that matters is the other server's; the first deploy says if it is missing
 	}
 	return s.dockerReady()
 }

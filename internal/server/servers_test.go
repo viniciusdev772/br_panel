@@ -113,6 +113,18 @@ func TestServersInviteJoinAndRemove(t *testing.T) {
 		t.Fatalf("servidor ligado: %+v", l)
 	}
 
+	// The heartbeat's round trip shows up as the tunnel's latency; the network is a star by default.
+	for l.Servers[1].LatencyMS == 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("sem latência do heartbeat: %+v", l.Servers[1])
+		}
+		time.Sleep(100 * time.Millisecond)
+		l = servers(t, h, c)
+	}
+	if l.Mode != "star" {
+		t.Fatalf("modo da rede: %q", l.Mode)
+	}
+
 	// Removing it closes the tunnel and the agent stops, saying why.
 	w = doJSON(h, "POST", "/servers/srv2/delete", url.Values{}, csrf, c)
 	if res := decodeResult(t, w); !res.OK || !strings.Contains(res.Message, "removido") {

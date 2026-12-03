@@ -75,10 +75,11 @@ func (d *Deployer) PickPortRangeOn(srv, except string, n int) int {
 		}
 	}
 	n = max(n, 1)
+	listening := d.remoteListening(srv) // one question to the other server, not one per port
 	for p := firstAutoPort; p+n-1 <= lastAutoPort; p++ {
 		ok := true
 		for k := 0; k < n && ok; k++ {
-			if used[p+k] {
+			if used[p+k] || listening[p+k] {
 				ok = false
 				continue
 			}

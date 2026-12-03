@@ -22,6 +22,7 @@ type Check = {
   root?: boolean;
   sudo?: boolean;
   ready?: boolean;
+  need_passphrase?: boolean;
   warning?: string;
   error?: string;
 };
@@ -45,6 +46,8 @@ export function SshInstall({ name, known, onClose, onJoined, onLock }: { name: s
   const [showPass, setShowPass] = useState(false);
   const [key, setKey] = useState("");
   const [useKey, setUseKey] = useState(false);
+  const [keyPass, setKeyPass] = useState("");
+  const [needPass, setNeedPass] = useState(false);
   const [fp, setFp] = useState("");
   const [info, setInfo] = useState<Check | null>(null);
   const [error, setError] = useState("");
@@ -54,8 +57,8 @@ export function SshInstall({ name, known, onClose, onJoined, onLock }: { name: s
   const joined = known.includes(name);
 
   const creds = useMemo(
-    () => ({ host: host.trim(), port: port.trim() || "22", user: user.trim() || "root", password: useKey ? "" : password, key: useKey ? key : "" }),
-    [host, port, user, password, key, useKey],
+    () => ({ host: host.trim(), port: port.trim() || "22", user: user.trim() || "root", password: useKey ? "" : password, key: useKey ? key : "", key_passphrase: useKey ? keyPass : "" }),
+    [host, port, user, password, key, useKey, keyPass],
   );
   const stream = parseStream(log);
 
@@ -80,6 +83,7 @@ export function SshInstall({ name, known, onClose, onJoined, onLock }: { name: s
   const wipe = () => {
     setPassword("");
     setKey("");
+    setKeyPass("");
   };
 
   const hostKey = async (e: React.FormEvent) => {
@@ -90,7 +94,13 @@ export function SshInstall({ name, known, onClose, onJoined, onLock }: { name: s
     setBusy(true);
     setError("");
     try {
-      const r = (await act("/servers/ssh/check", { host: creds.host, port: creds.port, user: creds.user })) as unknown as Check;
+      // The key goes along so the panel can say whether it is encrypted before the fingerprint step.
+      const r = (await act("/servers/ssh/check", { host: creds.host, port: creds.port, user: creds.user, key: creds.key, key_passphrase: creds.key_passphrase })) as unknown as Check;
+      if (r.need_passphrase) {
+        setNeedPass(true);
+        setError("Esta chave é protegida por uma frase. Digite a frase da chave para continuar.");
+        return;
+      }
       setFp(r.fingerprint ?? "");
       setPhase("confirm");
     } catch (err) {
@@ -173,6 +183,13 @@ export function SshInstall({ name, known, onClose, onJoined, onLock }: { name: s
                 <Label>Chave privada</Label>
                 <TextArea className="mono min-h-32" rows={6} placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" autoComplete="off" spellCheck={false} />
                 <Description>A chave é usada só agora e não fica guardada.</Description>
+              </TextField>
+            )}
+            {useKey && needPass && (
+              <TextField name="key_passphrase" type="password" value={keyPass} onChange={setKeyPass} isRequired autoFocus>
+                <Label>Frase da chave</Label>
+                <Input autoComplete="off" spellCheck={false} />
+                <Description>A frase que protege a chave privada. Também não fica guardada.</Description>
               </TextField>
             )}
             <button type="button" className="self-start text-[13px] font-semibold text-accent hover:underline" onClick={() => setUseKey((v) => !v)}>

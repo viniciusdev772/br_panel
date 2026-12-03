@@ -46,6 +46,8 @@ func newDockerFix(t *testing.T) dockerFix {
 	dk := dockertest.New(t)
 	m.Docker = func() *docker.Client { return dk.Client() }
 	dk.AddImage("postgres:17", dockertest.ImageSpec{User: "999:999", ExposedPorts: []string{"5432/tcp"}, Healthcheck: []string{"CMD-SHELL", "true"}, Cmd: []string{"postgres"}})
+	dk.AddImage("postgres:18", dockertest.ImageSpec{User: "999:999", ExposedPorts: []string{"5432/tcp"}, Healthcheck: []string{"CMD-SHELL", "true"}, Cmd: []string{"postgres"}})
+	dk.AddImage("valkey/valkey:8-alpine", dockertest.ImageSpec{User: "999:999", ExposedPorts: []string{"6379/tcp"}, Healthcheck: []string{"CMD-SHELL", "true"}, Cmd: []string{"valkey-server"}})
 	dk.AddImage("redis:7-alpine", dockertest.ImageSpec{User: "999:999", ExposedPorts: []string{"6379/tcp"}, Healthcheck: []string{"CMD-SHELL", "true"}, Cmd: []string{"redis-server"}})
 	dk.AddImage("mariadb:11.8", dockertest.ImageSpec{User: "999:999", ExposedPorts: []string{"3306/tcp"}, Healthcheck: []string{"CMD", "true"}, Cmd: []string{"mariadbd"}})
 	dk.AddImage("mongo:8", dockertest.ImageSpec{User: "999:999", ExposedPorts: []string{"27017/tcp"}, Healthcheck: []string{"CMD-SHELL", "true"}, Cmd: []string{"mongod"}})
@@ -137,9 +139,12 @@ func TestDockerImage(t *testing.T) {
 		want    string
 		bad     bool
 	}{
-		{Postgres, "", "postgres:17", false},
+		{Postgres, "", "postgres:18", false},
+		{Postgres, "17", "postgres:17", false},
 		{Postgres, "16.4", "postgres:16.4", false},
-		{Redis, "", "redis:7-alpine", false},
+		{Redis, "", "valkey/valkey:8-alpine", false},
+		{Redis, "valkey", "valkey/valkey:8-alpine", false},
+		{Redis, "redis", "redis:7-alpine", false},
 		{Redis, "7.4", "redis:7.4-alpine", false},
 		{Redis, "7.4-bookworm", "redis:7.4-bookworm", false},
 		{Postgres, "17 --privileged", "", true},
@@ -233,7 +238,7 @@ func contains(l []string, v string) bool {
 func TestCreateDockerPostgresProvisions(t *testing.T) {
 	f := newDockerFix(t)
 	d := f.create(t, "pg1", Postgres)
-	if d.Runtime != "docker" || d.Image != "postgres:17" || d.Port == 0 {
+	if d.Runtime != "docker" || d.Image != "postgres:18" || d.Port == 0 {
 		t.Fatalf("registro: %+v", d)
 	}
 	if got := f.dk.ContainerNames(); len(got) != 1 || got[0] != "brpaneldb-pg1" {
@@ -291,7 +296,7 @@ func TestCreateDockerRedisWritesConfOutsideArgv(t *testing.T) {
 		t.Errorf("modo %v", st.Mode().Perm())
 	}
 	body := f.createBody(t)
-	if strings.Contains(string(f.dk.CallsTo("POST /containers/create")[0].Body), `"Cmd":["redis-server","/conf/redis.conf"`) == false {
+	if strings.Contains(string(f.dk.CallsTo("POST /containers/create")[0].Body), `"Cmd":["valkey-server","/conf/redis.conf"`) == false {
 		t.Errorf("cmd: %v", body["Cmd"])
 	}
 	for _, a := range body["Cmd"].([]any) {

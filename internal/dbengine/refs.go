@@ -12,7 +12,7 @@ import (
 // PrivateHost is how apps on the same server reach a database.
 const PrivateHost = "127.0.0.1"
 
-var refRe = regexp.MustCompile(`\$\{\{\s*([a-z][a-z0-9-]{1,31})\.([A-Z][A-Z0-9_]*)\s*\}\}`)
+var refRe = regexp.MustCompile(`\$\{\{\s*([a-z][a-z0-9-]{1,31})\.(?:users\.([a-z][a-z0-9_]{0,30})\.)?([A-Z][A-Z0-9_]*)\s*\}\}`)
 
 // Vars returns the variables a database offers to other services, in the spirit of
 // "reference variables": ${{<name>.<VAR>}}. host is the address apps should use.
@@ -36,7 +36,40 @@ func VarsAt(d store.Database, host string, port int) map[string]string {
 			vars["MONGODB_URI"] = u
 		}
 	}
+	if d.PoolPort > 0 && Kind(d.Kind) == Postgres { // the pooler's own variables; the others stay as they are
+		for k, v := range poolVarsAt(d, host, d.PoolPort) {
+			vars[k] = v
+		}
+	}
 	return vars
+}
+
+// varsOf is VarsAt for the main account (user == "") or for an extra account of d, referenced as
+// ${{db.users.<user>.VAR}}. An account that does not exist yields no variables.
+func varsOf(d store.Database, user, host string, port int) map[string]string {
+	if user == "" {
+		return VarsAt(d, host, port)
+	}
+	for _, u := range d.Users {
+		if u.Name == user {
+			d.Username, d.Password, d.DBName = u.Name, u.Password, u.DBName
+			return VarsAt(d, host, port)
+		}
+	}
+	return nil
+}
+
+// refLabel names a reference for error messages: "db.VAR" or "db.users.<user>.VAR".
+func refLabel(sub []string) string {
+	if sub[2] != "" {
+		return sub[1] + ".users." + sub[2] + "." + sub[3]
+	}
+	return sub[1] + "." + sub[3]
+}
+
+// UserRef is the reference an app uses for an extra account of database db.
+func UserRef(db, user, variable string) string {
+	return "${{" + db + ".users." + user + "." + variable + "}}"
 }
 
 // VarNames lists a database's variable names, sorted (URL first).
@@ -67,6 +100,9 @@ type Target struct {
 	// hostPort). TargetForNode fills both.
 	Node    string
 	NodeIPs map[string]string
+	// HubIP is the panel's own address in the private network ("" while no server has joined it):
+	// where a process on another server reaches a database of the panel's server.
+	HubIP string
 }
 
 // TargetForNode is the Target of a process on the server called node ("" = the panel's own).
@@ -75,6 +111,7 @@ func TargetForNode(node string, nodes []store.Node) Target {
 	for _, n := range nodes {
 		if n.WGIP != "" && n.WGPubKey != "" {
 			t.NodeIPs[n.Name] = n.WGIP
+			t.HubIP = store.WGHub
 		}
 	}
 	return t
@@ -89,19 +126,22 @@ func TargetForNode(node string, nodes []store.Node) Target {
 //	                           which listens on the private address only) and <wg ip> : d.Port
 //	                           for everyone else, through the private network (via the panel's
 //	                           server when both ends are other servers)
-//	DB of the panel's server   unknown for a process on another server (it listens on loopback)
+//	DB of the panel's server   <hub ip> : d.Port for a process on another server: 10.77.0.1, where
+//	                           ExposeOnHub puts a forwarder (unknown while no server joined)
 func (t Target) hostPort(d store.Database) (host string, port int, ok bool) {
 	switch {
 	case d.Node != "":
-		if !t.Docker && t.Node == d.Node && Kind(d.Kind) != MySQL {
+		// A systemd MariaDB listens on the private address only; its container publishes on loopback too.
+		if !t.Docker && t.Node == d.Node && (Kind(d.Kind) != MySQL || isDockerDB(d)) {
 			return PrivateHost, d.Port, true
 		}
 		ip := t.NodeIPs[d.Node]
 		return ip, d.Port, ip != ""
 	case t.Node != "":
-		// A database of the panel's own server listens on its loopback only: 127.0.0.1 on another
-		// server is that server itself, so the reference is reported instead of pointing there.
-		return "", 0, false
+		// A database of the panel's own server listens on its loopback, which on another server is
+		// that server itself: it is reached at the panel's address of the private network, where
+		// ExposeOnHub puts a forwarder. Without that network the reference is reported instead.
+		return t.HubIP, d.Port, t.HubIP != ""
 	case !t.Docker:
 		return PrivateHost, d.Port, true
 	case d.Runtime == store.RuntimeDocker:
@@ -129,14 +169,20 @@ func ResolveFor(value string, dbs []store.Database, t Target) (string, []string)
 	out := refRe.ReplaceAllStringFunc(value, func(m string) string {
 		sub := refRe.FindStringSubmatch(m)
 		d, ok := byName[sub[1]]
-		if ok {
+		if ok && sub[2] == "" && isPoolVar(sub[3]) { // sub[2] is the extra user, sub[3] the variable
+			if host, port, ok := t.poolHostPort(d); ok {
+				if v, ok := poolVarsAt(d, host, port)[sub[3]]; ok {
+					return v
+				}
+			}
+		} else if ok {
 			if host, port, ok := t.hostPort(d); ok {
-				if v, ok := VarsAt(d, host, port)[sub[2]]; ok {
+				if v, ok := varsOf(d, sub[2], host, port)[sub[3]]; ok {
 					return v
 				}
 			}
 		}
-		unknown = append(unknown, sub[1]+"."+sub[2])
+		unknown = append(unknown, refLabel(sub))
 		return m
 	})
 	return out, unknown
@@ -164,8 +210,8 @@ func CheckRefs(text string, dbs []store.Database) error {
 	var unknown []string
 	for _, m := range refRe.FindAllStringSubmatch(text, -1) { // existence only: where it points depends on the reader
 		d, ok := byName[m[1]]
-		if _, has := VarsAt(d, PrivateHost, d.Port)[m[2]]; !ok || !has {
-			unknown = append(unknown, m[1]+"."+m[2])
+		if _, has := varsOf(d, m[2], PrivateHost, d.Port)[m[3]]; !ok || !has {
+			unknown = append(unknown, refLabel(m))
 		}
 	}
 	if len(unknown) > 0 {

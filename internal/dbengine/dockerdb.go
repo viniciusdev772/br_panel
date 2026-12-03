@@ -22,7 +22,7 @@ import (
 // dockerProvision builds a database from its image: folders, ownership, config, network and
 // container, then waits until it answers. Called by doProvision for Runtime == docker.
 func (m *Manager) dockerProvision(ctx context.Context, inst Instance, log io.Writer) error {
-	dk, err := m.dockerClient()
+	dk, err := m.dockerFor(inst.Database)
 	if err != nil {
 		return err
 	}
@@ -32,6 +32,9 @@ func (m *Manager) dockerProvision(ctx context.Context, inst Instance, log io.Wri
 	}
 	if _, err := dk.Ping(ctx); err != nil {
 		return err
+	}
+	if inst.Remote() {
+		return m.remoteDockerProvision(ctx, dk, inst, k, log)
 	}
 	for _, d := range []string{inst.Dir, inst.DataDir(), inst.RunDir(), filepath.Join(inst.Dir, "conf")} {
 		if err := os.MkdirAll(d, 0o750); err != nil {
@@ -191,7 +194,7 @@ func retry(ctx context.Context, total time.Duration, f func() error) error {
 // dockerControl starts, stops or restarts the container; a container that vanished (a prune, a
 // manual remove) is created again from the record.
 func (m *Manager) dockerControl(ctx context.Context, d store.Database, action string) error {
-	dk, err := m.dockerClient()
+	dk, err := m.dockerFor(d)
 	if err != nil {
 		return err
 	}
@@ -248,7 +251,7 @@ func (m *Manager) appsOnNetwork(ctx context.Context, dk *docker.Client, db strin
 // are attached to the network (they would lose their database under them), unless force, which
 // disconnects them first.
 func (m *Manager) dockerDelete(ctx context.Context, d store.Database, force bool) error {
-	dk, err := m.dockerClient()
+	dk, err := m.dockerFor(d)
 	if err != nil {
 		return err
 	}
@@ -272,6 +275,9 @@ func (m *Manager) dockerDelete(ctx context.Context, d store.Database, force bool
 			return fmt.Errorf("remover a rede do banco: %w", err)
 		}
 	}
+	if d.Node != "" { // the data of a database on another server is a volume there
+		return remoteDockerRemove(ctx, dk, d.Name)
+	}
 	return nil
 }
 
@@ -281,7 +287,7 @@ func (m *Manager) dockerDelete(ctx context.Context, d store.Database, force bool
 // unknown), whichever runtime the database has. A stopped Docker daemon is "unknown", never
 // "inactive".
 func (m *Manager) State(d store.Database) string {
-	if d.Node != "" {
+	if d.Node != "" && !isDockerDB(d) {
 		return m.serverFor(d).UnitsState([]string{systemd.DBUnitName(d.Name)})
 	}
 	if !isDockerDB(d) {
@@ -293,7 +299,7 @@ func (m *Manager) State(d store.Database) string {
 
 // Status is State plus uptime, restarts and PID.
 func (m *Manager) Status(d store.Database) (string, systemd.ServiceInfo) {
-	if d.Node != "" {
+	if d.Node != "" && !isDockerDB(d) {
 		units := []string{systemd.DBUnitName(d.Name)}
 		srv := m.serverFor(d)
 		return srv.UnitsState(units), srv.UnitsInfo(units)
@@ -305,7 +311,7 @@ func (m *Manager) Status(d store.Database) (string, systemd.ServiceInfo) {
 }
 
 func (m *Manager) dockerStatus(d store.Database) (string, systemd.ServiceInfo) {
-	dk, err := m.dockerClient()
+	dk, err := m.dockerFor(d)
 	if err != nil {
 		return "unknown", systemd.ServiceInfo{State: "unknown", SubState: "Docker parado"}
 	}
@@ -339,13 +345,13 @@ func (m *Manager) dockerStatus(d store.Database) (string, systemd.ServiceInfo) {
 
 // Logs returns the last lines of the database's service log (journal or container logs).
 func (m *Manager) Logs(d store.Database, lines int) string {
-	if d.Node != "" {
+	if d.Node != "" && !isDockerDB(d) {
 		return m.serverFor(d).Journal([]string{systemd.DBUnitName(d.Name)}, lines)
 	}
 	if !isDockerDB(d) {
 		return systemd.JournalUnit(systemd.DBUnitName(d.Name), lines)
 	}
-	dk, err := m.dockerClient()
+	dk, err := m.dockerFor(d)
 	if err != nil {
 		return "Docker parado: " + err.Error()
 	}
@@ -371,10 +377,12 @@ type dockerOps struct {
 	dk   *docker.Client
 	k    dockerKind
 	kind Kind
+	// remote: the container is in the daemon of another server (see dockerdb_remote.go).
+	remote bool
 }
 
 func (m *Manager) dockerOpsFor(inst Instance) (dbOps, error) {
-	dk, err := m.dockerClient()
+	dk, err := m.dockerFor(inst.Database)
 	if err != nil {
 		return nil, err
 	}
@@ -382,20 +390,29 @@ func (m *Manager) dockerOpsFor(inst Instance) (dbOps, error) {
 	if err != nil {
 		return nil, err
 	}
-	return dockerOps{dk: dk, k: k, kind: Kind(inst.Kind)}, nil
+	return dockerOps{dk: dk, k: k, kind: Kind(inst.Kind), remote: inst.Remote()}, nil
 }
 
 // view is the runner that execs in the container and the instance as seen from inside it.
 func (o dockerOps) view(inst Instance) (runner, Instance) {
 	inst.Port = o.k.cport
-	return runner{ct: &containerRunner{dk: o.dk, id: DockerContainerName(inst.Name)}}, inst
+	if o.remote {
+		inst.BindIP = "" // the client is inside the container: loopback
+	}
+	return runner{ct: &containerRunner{dk: o.dk, id: DockerContainerName(inst.Name), remote: o.remote}}, inst
 }
 
-func (o dockerOps) backupExt() string    { return o.k.host.backupExt() }
-func (o dockerOps) restoreOffline() bool { return o.k.host.restoreOffline() }
+func (o dockerOps) backupExt() string { return o.k.host.backupExt() }
+
+// restoreOffline: a Redis container of another server is swapped from inside (see
+// redisRemoteRestore), so the manager never stops it around the restore.
+func (o dockerOps) restoreOffline() bool { return !o.remote && o.k.host.restoreOffline() }
 
 func (o dockerOps) backup(ctx context.Context, inst Instance, dst string, log io.Writer) error {
 	r, vi := o.view(inst)
+	if o.remote && (o.kind == Postgres || o.kind == Redis) {
+		return o.remoteBackup(ctx, r, vi, dst, log)
+	}
 	switch o.kind {
 	case MySQL:
 		return mysqlDockerBackup(ctx, r.ct, vi, dst, log)
@@ -406,10 +423,13 @@ func (o dockerOps) backup(ctx context.Context, inst Instance, dst string, log io
 }
 
 func (o dockerOps) restore(ctx context.Context, inst Instance, src string, log io.Writer) error {
+	r, vi := o.view(inst)
+	if o.remote && (o.kind == Postgres || o.kind == Redis) {
+		return o.remoteRestore(ctx, r, vi, src, log)
+	}
 	if o.kind == Redis { // offline: the dataset file is put in place while the container is stopped
 		return restoreRedisFiles(inst, src, log)
 	}
-	r, vi := o.view(inst)
 	switch o.kind {
 	case MySQL:
 		return mysqlDockerRestore(ctx, r.ct, vi, src, log)
@@ -488,8 +508,26 @@ func restoreRedisFiles(inst Instance, src string, log io.Writer) error {
 // reconfigure rewrites the config files of a Docker database after a password change.
 func (m *Manager) dockerReconfigure(inst Instance) error {
 	k, err := kindOf(inst)
-	if err != nil || k.configure == nil {
+	if err != nil {
 		return err
+	}
+	if inst.Remote() { // no config file there: the password is part of the container's command
+		if k.remoteCmd == nil {
+			return nil
+		}
+		dk, err := m.dockerFor(inst.Database)
+		if err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		if err := m.dockerRecreate(ctx, dk, inst, k, io.Discard); err != nil {
+			return err
+		}
+		return waitDockerReady(ctx, dk, DockerContainerName(inst.Name), dockerProvisionWait)
+	}
+	if k.configure == nil {
+		return nil
 	}
 	o, _ := ownerOf(inst.DataDir())
 	return k.configure(inst, o)
@@ -500,10 +538,13 @@ func (m *Manager) createDocker(name string, k Kind, o CreateOpts) (store.Databas
 	if err := validate.Name(name); err != nil {
 		return store.Database{}, err
 	}
+	version, exts, err := m.planCreate(k, store.RuntimeDocker, "", o)
+	if err != nil {
+		return store.Database{}, err
+	}
 	image := o.Image
 	if image == "" {
-		var err error
-		if image, err = DockerImage(k, o.Version); err != nil {
+		if image, err = dockerImageFor(k, version, exts); err != nil {
 			return store.Database{}, err
 		}
 	}
@@ -521,7 +562,7 @@ func (m *Manager) createDocker(name string, k Kind, o CreateOpts) (store.Databas
 	}
 	sp, _ := SpecOf(k)
 	d := store.Database{Name: name, Kind: string(k), Port: m.pickPort(sp.BasePort), Username: defaultUser(k), Password: GeneratePassword(),
-		DBName: defaultDB(k), Runtime: store.RuntimeDocker, Image: image}
+		DBName: defaultDB(k), Runtime: store.RuntimeDocker, Image: image, Version: version, Extensions: exts}
 	if k == MySQL {
 		d.Username = "root"
 	}
@@ -545,7 +586,7 @@ func (m *Manager) dockerSetPublic(name string, d store.Database, public bool) er
 	if d.Public == public {
 		return nil
 	}
-	dk, err := m.dockerClient()
+	dk, err := m.dockerFor(d)
 	if err != nil {
 		return err
 	}

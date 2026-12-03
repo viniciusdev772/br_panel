@@ -85,9 +85,10 @@ func (s *Server) handleDBCreate(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(r.PostFormValue("name"))
 	runtime := strings.TrimSpace(r.PostFormValue("runtime"))
 	version := strings.TrimSpace(r.PostFormValue("version"))
+	extensions := r.PostForm["extensions"] // ids, repeated or comma separated
 	nodeName, err := s.formDatabaseNode(r, runtime)
 	if err == nil {
-		_, err = s.dbm.CreateWith(name, kind, dbengine.CreateOpts{Runtime: runtime, Version: version, Node: nodeName})
+		_, err = s.dbm.CreateWith(name, kind, dbengine.CreateOpts{Runtime: runtime, Version: version, Node: nodeName, Extensions: extensions})
 	}
 	if err != nil {
 
@@ -101,7 +102,7 @@ func (s *Server) handleDBCreate(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleDBInstall(w http.ResponseWriter, r *http.Request) {
 	kind := dbengine.Kind(r.PostFormValue("kind"))
 	msg := ""
-	if err := s.dbm.Install(kind); err != nil {
+	if err := s.dbm.InstallWith(kind, strings.TrimSpace(r.PostFormValue("version"))); err != nil {
 		msg = "&msg=" + url.QueryEscape(err.Error())
 	}
 	http.Redirect(w, r, "/databases/new?kind="+url.QueryEscape(string(kind))+msg, http.StatusSeeOther)
@@ -275,12 +276,6 @@ func (s *Server) handleDBAction(w http.ResponseWriter, r *http.Request) {
 			msg += " Faça um novo deploy de: " + strings.Join(used, ", ") + "."
 		}
 		flash(msg, "conectar")
-	case "public":
-		if err := s.dbm.SetPublic(d.Name, r.PostFormValue("public") == "on"); err != nil {
-			fail(err, "configuracoes")
-			return
-		}
-		flash("Acesso externo atualizado.", "configuracoes")
 	case "forward-on":
 		if err := s.dbm.EnableForward(d.Name); err != nil {
 			fail(err, "configuracoes")

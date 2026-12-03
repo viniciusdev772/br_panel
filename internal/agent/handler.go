@@ -42,12 +42,18 @@ type Policy struct {
 	DockerSocket string
 	// ProbeDial opens the connections of the container probe (nil = net.Dialer); a hook for tests.
 	ProbeDial func(ctx context.Context, network, addr string) (net.Conn, error)
+	// DockerBin is the docker CLI of builds and compose ("" = "docker" in PATH); a hook for tests.
+	DockerBin string
+	// DockerInstall replaces the real installation of Docker Engine; a hook for tests.
+	DockerInstall func(ctx context.Context, log io.Writer) error
 }
 
 var shaRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// unitRe matches the units the panel creates: brpanel-<app>, brpanelr<k>-<app>, brpaneldb-<db>.
-var unitRe = regexp.MustCompile(`^brpanel(r[0-9]{1,3}|db)?-[a-z0-9][a-z0-9-]{0,62}(\.service)?$`)
+// unitRe matches the units the panel creates: brpanel-<app>, brpanelr<k>-<app>, brpaneldb-<db>,
+// brpaneldbfw-<db> (the firewall of a database's external access) and, for the standard-port
+// forward of a database (a socket and the service behind it), brpanelfwd-<db>.socket / .service.
+var unitRe = regexp.MustCompile(`^(brpanel(r[0-9]{1,3}|db|dbfw)?-[a-z0-9][a-z0-9-]{0,62}(\.service)?|brpanelfwd-[a-z0-9][a-z0-9-]{0,62}\.(service|socket))$`)
 
 func unitsOK(units []string) error {
 	if len(units) == 0 || len(units) > 128 {
@@ -100,7 +106,8 @@ func (p Policy) pathOK(path string) bool {
 			// The systemd folder is shared with the whole machine: only the panel's own unit files,
 			// directly in it (no drop-in folder of another service, no other unit).
 			base := filepath.Base(path)
-			return filepath.Dir(path) == root && strings.HasSuffix(base, ".service") && unitRe.MatchString(base)
+			isSocket := strings.HasSuffix(base, ".socket") && strings.HasPrefix(base, "brpanelfwd-")
+			return filepath.Dir(path) == root && (strings.HasSuffix(base, ".service") || isSocket) && unitRe.MatchString(base)
 		}
 		return true
 	}
@@ -414,7 +421,10 @@ func Handler(n node.Node, p Policy) http.Handler {
 		}
 		return n.Host(dir), nil
 	})
+	registerNetwork(mux, n)
+	registerVolumes(mux, n, p)
 	registerDocker(mux, p)
+	registerRuntimes(mux, n, p)
 	return mux
 }
 

@@ -142,13 +142,28 @@ serviço: não há `--replicas` nem autoscale. Se a versão nova não subir, a a
 |---|---|---|---|
 | `dbs list` | Lista os bancos | | `brpanel dbs list` |
 | `dbs show NOME` | Estado do banco e as referências `${{...}}` para as apps | | `brpanel dbs show pg` |
-| `dbs create` | Cria um banco: serviço systemd (o programa do banco precisa estar instalado) ou contêiner Docker (só precisa do Docker rodando) | `--kind` (`postgres`, `mysql`, `mariadb`, `mongodb`, `redis`) e `--name NOME`, os dois obrigatórios; `--runtime systemd` (padrão) ou `--runtime docker`; `--node SERVIDOR|local` escolhe o servidor onde o banco roda (nomes em `servers list`); `--version TAG` escolhe a imagem do contêiner (ex. `17`; só com `--runtime docker`; `mysql` usa a imagem do MariaDB) | `brpanel dbs create --kind redis --name cache --runtime docker` |
+| `dbs create` | Cria um banco: serviço systemd (o programa do banco precisa estar instalado) ou contêiner Docker (só precisa do Docker rodando) | `--kind` (`postgres`, `mysql`, `mariadb`, `mongodb`, `redis`) e `--name NOME`, os dois obrigatórios; `--runtime systemd` (padrão) ou `--runtime docker`; `--node SERVIDOR|local` escolhe o servidor onde o banco roda (nomes em `servers list`); `--version VERSAO` escolhe a versão: PostgreSQL `18` (padrão), `17`, `16`, `15` ou `14`; Redis `valkey` (padrão, quando o servidor tem o pacote) ou `redis`; com `--runtime docker` vale qualquer tag da imagem (ex. `7.4`; `mysql` usa a imagem do MariaDB); a versão não muda depois de criado; `--extensions LISTA` (só PostgreSQL, separadas por vírgula: `pgvector`, `postgis`, `pg_trgm`, `uuid-ossp`, `citext`, `hstore`, `pg_stat_statements`; em Docker só `pgvector` ou `postgis`, não os dois) | `brpanel dbs create --kind redis --name cache --runtime docker` |
+| `dbs extension NOME EXTENSAO` | Liga uma extensão num PostgreSQL já criado; `pg_stat_statements` reinicia o banco; em contêiner, `pgvector` e `postgis` só em bancos criados com elas | | `brpanel dbs extension pg pgvector` |
+| `dbs limits NOME` | Limite de memória e de CPU do banco (0 = sem limite); o banco reinicia | `--memory-mb MB` (32 a 1048576), `--cpu-percent PERCENTUAL` (5 a 6400; 100 = um núcleo) | `brpanel dbs limits pg --memory-mb 512 --cpu-percent 100` |
 | `dbs start NOME` | Liga o banco | | `brpanel dbs start pg` |
 | `dbs stop NOME` | Desliga o banco | | `brpanel dbs stop pg` |
 | `dbs restart NOME` | Reinicia o banco | | `brpanel dbs restart pg` |
 | `dbs backup NOME` | Backup agora (segundo plano) | | `brpanel dbs backup pg` |
 | `dbs regenerate NOME` | Troca a senha do banco; as apps que o usam precisam de novo deploy | `--yes` obrigatório | `brpanel dbs regenerate pg --yes` |
+| `dbs pool-on NOME` | Liga o pooler de conexões (PgBouncer, modo transação) de um banco PostgreSQL, em porta própria; as apps usam `${{NOME.POOL_URL}}` ou `DATABASE_POOL_URL` e as variáveis de sempre não mudam. Roda em segundo plano | | `brpanel dbs pool-on pg` |
+| `dbs pool-off NOME` | Desliga o pooler e libera a porta; apps que usam `POOL_URL` precisam voltar para `${{NOME.URL}}` | | `brpanel dbs pool-off pg` |
+| `dbs pool-status NOME` | Mostra se o pooler está ligado, a porta e o estado (sem senha) | | `brpanel dbs pool-status pg --json` |
+| `dbs pitr-on NOME` | Liga "Recuperar até uma data e hora" de um PostgreSQL com serviço systemd: histórico cifrado no destino S3, reinicia o banco uma vez e faz o primeiro backup completo; depois o painel faz completo semanal e diferencial diário | `--destino NOME` (destino S3; padrão o que o banco já usa), `--keep N` (backups completos guardados, 1 a 30, padrão 2) | `brpanel dbs pitr-on pg --destino nuvem --keep 2` |
+| `dbs pitr-off NOME` | Desliga o histórico (o banco reinicia uma vez); o que já está no S3 fica guardado | | `brpanel dbs pitr-off pg` |
+| `dbs pitr-window NOME` | Mostra até onde dá para voltar (do backup mais antigo até agora) e os backups do histórico | | `brpanel dbs pitr-window pg --json` |
+| `dbs pitr-restore NOME` | Recupera o banco até uma data e hora. Por padrão cria um banco NOVO ao lado e não toca no original; com `--replace` troca os dados do próprio banco (guarda os antigos até dar certo) | `--target DATA-HORA` obrigatório, com fuso (`2026-12-03T14:30:00-03:00`); `--new-name NOME`; `--replace` (exige `--yes`) | `brpanel dbs pitr-restore pg --target 2026-12-03T14:30:00-03:00 --new-name pg-ontem` |
 | `dbs delete NOME` | Exclui o banco **e todos os dados** | `--yes` obrigatório | `brpanel dbs delete pg --yes` |
+| `dbs clone NOME` | Cria um banco novo (mesmo tipo e servidor) com os dados de NOME, de um backup existente (local ou S3) ou de uma cópia feita agora; a origem não muda | `--name NOVO` obrigatório; `--backup ARQUIVO` (ex. `20261030-153045.dump`) | `brpanel dbs clone pg --name pg-teste` |
+| `dbs users NOME` | Lista os usuários extras (PostgreSQL e MySQL/MariaDB) e a referência `${{NOME.users.USUARIO.URL}}` de cada um | | `brpanel dbs users pg` |
+| `dbs user-add NOME` | Cria um usuário extra com senha gerada (mostrada uma vez, nunca vai em argv) | `--user USUARIO` e `--access leitura` ou `escrita` (obrigatórios); `--database BANCO` (um nome novo cria o banco) | `brpanel dbs user-add pg --user relatorios --access leitura` |
+| `dbs user-delete NOME USUARIO` | Remove o usuário extra (os dados ficam) | `--yes` obrigatório | `brpanel dbs user-delete pg relatorios --yes` |
+| `dbs user-password NOME USUARIO` | Gera senha nova para o usuário extra (mostrada uma vez) | | `brpanel dbs user-password pg relatorios` |
+| `dbs access NOME` | Liga ou desliga o acesso externo; ligar exige `--allow` ou `--any-ip` | `--allow IPS` (IPs/CIDR separados por vírgula); `--any-ip` confirma qualquer IP; `--off` desliga; `--tls on\|off`; `--tls-required` (MySQL/MariaDB) | `brpanel dbs access pg --allow 203.0.113.7` |
 
 ## Templates (apps prontos, systemd ou Docker)
 
@@ -184,6 +199,7 @@ serviço: não há `--replicas` nem autoscale. Se a versão nova não subir, a a
 |---|---|---|---|
 | `servers list` | Lista este servidor e os outros ligados ao painel (ligado ou sem contato, IP, processador, memória, disco) e os convites pendentes | | `brpanel servers list` |
 | `servers invite NOME` | Cria um convite de uso único (vale 1 hora) e mostra o comando para colar como root na VPS nova. O convite é um segredo | | `brpanel servers invite loja2` |
+| `servers invite-revoke NOME` | Cancela o convite pendente do servidor NOME: o comando gerado deixa de funcionar na hora; não mexe em servidores já ligados | | `brpanel servers invite-revoke loja2` |
 | `servers remove NOME` | Tira o servidor do painel e corta o acesso do agente dele; não apaga nada na VPS | `--yes` obrigatório | `brpanel servers remove loja2 --yes` |
 | `servers drain NOME` | Move todas as apps do servidor para outro, uma de cada vez, e diz o que fica (bancos e apps que não podem mudar). Roda em segundo plano | `--to SERVIDOR` (padrão: o painel escolhe; `local` = este), `--yes` obrigatório | `brpanel servers drain loja2 --yes` |
 | `servers update NOME` | Atualiza o agente do servidor para a versão do painel (até 5 minutos; as apps continuam rodando) | | `brpanel servers update loja2` |

@@ -39,6 +39,10 @@ func TestPolicyPackages(t *testing.T) {
 		t.Fatalf("saída %q, chamadas %v", out.String(), n.pkgs)
 	}
 
+	if err := r.InstallPackages(context.Background(), io.Discard, []string{"mongodb-org"}); err != nil {
+		t.Fatalf("mongodb-org é da lista fechada: %v", err)
+	}
+
 	bad := map[string][]string{
 		"vazio":                nil,
 		"pacote qualquer":      {"curl"},
@@ -47,7 +51,6 @@ func TestPolicyPackages(t *testing.T) {
 		"injeção no nome":      {"postgresql; id"},
 		"permitido e proibido": {"postgresql", "netcat"},
 		"versão exótica":       {"postgresql=9.0"},
-		"mongodb (fora)":       {"mongodb-org"},
 		"lista enorme":         {"postgresql", "postgresql", "postgresql", "postgresql", "postgresql"},
 	}
 	for name, names := range bad {
@@ -55,7 +58,7 @@ func TestPolicyPackages(t *testing.T) {
 			t.Errorf("%s: deveria ser recusado: %v", name, err)
 		}
 	}
-	if len(n.pkgs) != 1 {
+	if len(n.pkgs) != 2 {
 		t.Fatalf("nada recusado pode chegar ao servidor: %v", n.pkgs)
 	}
 }

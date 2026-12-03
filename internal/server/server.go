@@ -74,17 +74,21 @@ type Server struct {
 	notifyQ   chan store.Event
 	live      liveHub // one overview loop shared by the new interface's event streams
 
-	hubMu    sync.Mutex             // guards hub and hubOn
-	hub      *cluster.Hub           // the other servers; nil until the first invitation (docs/adr/0010)
-	hubOn    bool                   // the agents' listener is open
-	remote   remoteCache            // last state of the apps on other servers (overview)
-	runCtx   context.Context        // lives as long as Run: background work started by a request uses it
-	detectIP func() (string, error) // the interface IPv4 when public; tests replace it
+	hubMu sync.Mutex // guards hub and hubOn
+	// dockerInstalling holds the servers where a Docker install runs (servers_docker.go).
+	dockerInstalling sync.Map
+	hub              *cluster.Hub           // the other servers; nil until the first invitation (docs/adr/0010)
+	hubOn            bool                   // the agents' listener is open
+	agentDL          *agentFetcher          // agent programs per processor (agentdl.go); built on first use
+	remote           remoteCache            // last state of the apps on other servers (overview)
+	runCtx           context.Context        // lives as long as Run: background work started by a request uses it
+	detectIP         func() (string, error) // the interface IPv4 when public; tests replace it
 
 	// vários servidores: this machine's side of the private WireGuard network (node.Local; nil in
 	// tests, which never touch the host's network) and the lock of its configuration.
 	wgSelf node.Node
 	wgMu   sync.Mutex
+	netst  netState   // mesh fallbacks and firewall results (wgnetwork.go)
 	drain  drainState // servers being emptied (move.go)
 }
 
@@ -110,7 +114,8 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 	s.dep.Node = s.node
 	s.dbm = dbengine.New(st, cfg.DataDir, s.settings)
 	s.dbm.Docker = s.dep.Docker
-	s.dbm.Servers = s.serverNode // bancos em outro servidor (docs/adr/0010)
+	s.dbm.Servers = s.serverNode    // bancos em outro servidor (docs/adr/0010)
+	s.dbm.DockerAt = s.dep.DockerAt // contêineres de bancos em outro servidor, pelo agente
 	s.dbm.SaveHostSubnet = s.saveHostSubnet
 	s.dep.DBs = s.dbm
 	s.initDockerOps()
@@ -138,6 +143,7 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.dep.RunJobScheduler(ctx)
 	go s.dep.RunDockerJanitor(ctx)
 	go s.dep.RunDockerWatcher(ctx)
+	go s.runFirewall(ctx)
 	s.runCtx = ctx
 	go s.serveCLI(ctx)
 	s.resumeHub(ctx)
@@ -317,6 +323,13 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /apps/{name}/rollback", s.protected(s.handleRollback))
 	mux.HandleFunc("POST /apps/{name}/release-delete", s.protected(s.handleReleaseDelete))
 	mux.HandleFunc("POST /apps/{name}/exec", s.protected(s.handleExec))
+	// Bancos: pooler (PgBouncer) e recuperação até uma data e hora (pgBackRest + S3), só PostgreSQL.
+	mux.HandleFunc("POST /databases/{name}/pool", s.protected(s.handleDBPool))
+	mux.HandleFunc("POST /databases/{name}/pitr", s.protected(s.handleDBPITR))
+	mux.HandleFunc("POST /databases/{name}/pitr/restore", s.protected(s.handleDBPITRRestore))
+	mux.HandleFunc("GET /api/v1/databases/{name}/pool", s.protected(s.handleAPIDBPool))
+	mux.HandleFunc("GET /api/v1/databases/{name}/pool/secrets", s.protected(s.handleAPIDBPoolSecrets))
+	mux.HandleFunc("GET /api/v1/databases/{name}/pitr", s.protected(s.handleAPIDBPITR))
 	mux.HandleFunc("POST /databases", s.protected(s.handleDBCreate))
 	mux.HandleFunc("POST /databases/install", s.protected(s.handleDBInstall))
 	mux.HandleFunc("GET /databases/install/status", s.protected(s.handleInstallStatus))
@@ -324,6 +337,10 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /databases/{name}/metrics", s.protected(s.handleDBMetrics))
 	mux.HandleFunc("GET /databases/{name}/data", s.protected(s.handleDBData))
 	mux.HandleFunc("GET /databases/{name}/backups/{file}", s.protected(s.handleDBBackupDownload))
+	mux.HandleFunc("POST /databases/{name}/move", s.protected(s.handleDBMove)) // mudar o banco de servidor (dbmove.go)
+	// Bancos: extensões do PostgreSQL e limites de CPU/RAM (versão, valkey e fim de vida: dbengine)
+	mux.HandleFunc("POST /databases/{name}/extensions", s.protected(s.handleDBExtension))
+	mux.HandleFunc("POST /databases/{name}/limits", s.protected(s.handleDBLimits))
 	mux.HandleFunc("POST /databases/{name}/{action}", s.protected(s.handleDBAction))
 	mux.HandleFunc("POST /apps/{name}/{action}", s.protected(s.handleAction))
 	// interface nova: assistente "Novo projeto" (só leitura; cria pela mesma POST /apps)
@@ -340,12 +357,26 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/database-kinds", s.protected(s.handleAPIDatabaseKinds))
 	mux.HandleFunc("GET /api/v1/databases/{name}", s.protected(s.handleAPIDatabase))
 	mux.HandleFunc("GET /api/v1/databases/{name}/secrets", s.protected(s.handleAPIDatabaseSecrets))
+	// Bancos: clonar, usuários extras, acesso externo (lista de IPs + TLS) e estatísticas.
+	mux.HandleFunc("POST /databases/{name}/clone", s.protected(s.handleDBClone))
+	mux.HandleFunc("POST /databases/{name}/users", s.protected(s.handleDBUserAdd))
+	mux.HandleFunc("POST /databases/{name}/users/{user}/delete", s.protected(s.handleDBUserDelete))
+	mux.HandleFunc("POST /databases/{name}/users/{user}/password", s.protected(s.handleDBUserPassword))
+	mux.HandleFunc("POST /databases/{name}/public", s.protected(s.handleDBPublic))
+	mux.HandleFunc("GET /api/v1/databases/{name}/users", s.protected(s.handleAPIDBUsers))
+	mux.HandleFunc("GET /api/v1/databases/{name}/users/{user}/secrets", s.protected(s.handleAPIDBUserSecrets))
+	mux.HandleFunc("GET /api/v1/databases/{name}/access", s.protected(s.handleAPIDBAccess))
+	mux.HandleFunc("GET /api/v1/databases/{name}/stats", s.protected(s.handleAPIDBStats))
 	mux.HandleFunc("POST /servers/invite", s.protected(s.handleServerInvite))
+	mux.HandleFunc("POST /servers/invites/{name}/revoke", s.protected(s.handleInviteRevoke))
 	mux.HandleFunc("POST /servers/ssh/check", s.protected(s.handleSSHCheck))
 	mux.HandleFunc("POST /servers/ssh/install", s.protected(s.handleSSHInstall))
 	mux.HandleFunc("POST /servers/{name}/delete", s.protected(s.handleServerDelete))
 	mux.HandleFunc("POST /servers/{name}/update", s.protected(s.handleServerUpdate))
 	mux.HandleFunc("POST /servers/{name}/drain", s.protected(s.handleServerDrain))
+	// Servidores: Docker em outro servidor (instalar pela tela e ver se existe).
+	mux.HandleFunc("POST /servers/{name}/docker-install", s.protected(s.handleServerDockerInstall))
+	mux.HandleFunc("GET /api/v1/servers/{name}/docker", s.protected(s.handleAPIServerDocker))
 	mux.HandleFunc("POST /apps/{name}/move", s.protected(s.handleAppMove))
 	// Settings screens of the new interface (read only; changes go through the existing POST routes).
 	mux.HandleFunc("GET /api/v1/settings", s.protected(s.handleAPISettings))

@@ -35,6 +35,9 @@ var (
 
 func init() { handlers["version"], handlers["update"] = cmdVersion, cmdUpdate }
 
+// ReleaseDownloadBase is the URL prefix of the release assets ("<base>/<tag>/<asset>").
+func ReleaseDownloadBase() string { return downloadBase }
+
 func cmdVersion(x *call) error {
 	if x.json {
 		writeJSON(x.out, map[string]string{"version": Version, "os": runtime.GOOS, "arch": runtime.GOARCH})

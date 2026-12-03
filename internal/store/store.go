@@ -330,6 +330,48 @@ ALTER TABLE nodes ADD COLUMN wg_ip TEXT NOT NULL DEFAULT '';
 ALTER TABLE nodes ADD COLUMN wg_pubkey TEXT NOT NULL DEFAULT '';
 `, `
 ALTER TABLE nodes ADD COLUMN prev_cert_fp TEXT NOT NULL DEFAULT '';
+`, `
+CREATE TABLE db_users (
+	db         TEXT NOT NULL,
+	name       TEXT NOT NULL,
+	access     TEXT NOT NULL,
+	dbname     TEXT NOT NULL,
+	password   TEXT NOT NULL,
+	created_at INTEGER NOT NULL,
+	PRIMARY KEY (db, name)
+);
+CREATE TABLE db_access (
+	db           TEXT PRIMARY KEY,
+	allowed_ips  TEXT NOT NULL DEFAULT '',
+	any_ip       INTEGER NOT NULL DEFAULT 0,
+	tls          INTEGER NOT NULL DEFAULT 0,
+	tls_required INTEGER NOT NULL DEFAULT 0
+);
+`, `
+CREATE TABLE db_pool (
+	name    TEXT PRIMARY KEY,
+	port    INTEGER NOT NULL,
+	size    INTEGER NOT NULL DEFAULT 20,
+	status  TEXT NOT NULL DEFAULT 'provisioning',
+	error   TEXT NOT NULL DEFAULT '',
+	created INTEGER NOT NULL
+);
+CREATE TABLE db_pitr (
+	name           TEXT PRIMARY KEY,
+	destination    TEXT NOT NULL,
+	retention_full INTEGER NOT NULL DEFAULT 2,
+	cipher         TEXT NOT NULL,
+	status         TEXT NOT NULL DEFAULT 'provisioning',
+	error          TEXT NOT NULL DEFAULT '',
+	last_full      INTEGER NOT NULL DEFAULT 0,
+	last_diff      INTEGER NOT NULL DEFAULT 0,
+	created        INTEGER NOT NULL
+);
+`, `
+ALTER TABLE databases ADD COLUMN version TEXT NOT NULL DEFAULT '';
+ALTER TABLE databases ADD COLUMN extensions TEXT NOT NULL DEFAULT '';
+ALTER TABLE databases ADD COLUMN memory_mb INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE databases ADD COLUMN cpu_percent INTEGER NOT NULL DEFAULT 0;
 `}
 
 // Store is the panel's SQLite database: settings and apps.
@@ -763,14 +805,26 @@ type Database struct {
 	Image          string // docker databases: the image the container runs
 	// Node is the server the database runs on; "" is the panel's own (the only one supported yet).
 	Node string
+	// Users are the extra accounts (dbaccess.go); filled by ListDatabases and GetDatabase.
+	Users []DBUser
+	// PoolPort is the port of the PgBouncer in front of it, 0 when there is none. Not a column of
+	// databases: the store fills it from db_pool (dbextras.go).
+	PoolPort int
+	// Version is the engine version picked at creation (PostgreSQL major, "valkey"/"redis" for the
+	// Redis family, an image tag for other containers); "" is the one the system already had.
+	Version string
+	// Extensions is the comma-separated list of PostgreSQL extensions turned on (dbengine.Extensions).
+	Extensions string
+	// MemoryMB and CPUPercent limit the database (0 = no limit), like the same fields of an app.
+	MemoryMB, CPUPercent int
 }
 
-const dbCols = `name, kind, port, username, password, dbname, public, status, backup_schedule, created_at, runtime, image, node`
+const dbCols = `name, kind, port, username, password, dbname, public, status, backup_schedule, created_at, runtime, image, node, version, extensions, memory_mb, cpu_percent`
 
 func scanDB(r rowScanner) (Database, error) {
 	var d Database
 	var pub, created int64
-	err := r.Scan(&d.Name, &d.Kind, &d.Port, &d.Username, &d.Password, &d.DBName, &pub, &d.Status, &d.BackupSchedule, &created, &d.Runtime, &d.Image, &d.Node)
+	err := r.Scan(&d.Name, &d.Kind, &d.Port, &d.Username, &d.Password, &d.DBName, &pub, &d.Status, &d.BackupSchedule, &created, &d.Runtime, &d.Image, &d.Node, &d.Version, &d.Extensions, &d.MemoryMB, &d.CPUPercent)
 	d.Public = pub != 0
 	d.CreatedAt = time.Unix(created, 0)
 	return d, err
@@ -790,8 +844,8 @@ func (s *Store) CreateDatabase(d Database) error {
 	if n > 0 {
 		return ErrExists
 	}
-	_, err = tx.Exec(`INSERT INTO databases (`+dbCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		d.Name, d.Kind, d.Port, d.Username, d.Password, d.DBName, b2i(d.Public), DBProvisioning, "off", time.Now().Unix(), d.Runtime, d.Image, d.Node)
+	_, err = tx.Exec(`INSERT INTO databases (`+dbCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		d.Name, d.Kind, d.Port, d.Username, d.Password, d.DBName, b2i(d.Public), DBProvisioning, "off", time.Now().Unix(), d.Runtime, d.Image, d.Node, d.Version, d.Extensions, d.MemoryMB, d.CPUPercent)
 	if isConstraint(err) {
 		return ErrExists
 	}
@@ -806,18 +860,29 @@ func (s *Store) ListDatabases() []Database {
 	if err != nil {
 		return nil
 	}
-	defer rows.Close()
 	var out []Database
 	for rows.Next() {
 		if d, err := scanDB(rows); err == nil {
 			out = append(out, d)
 		}
 	}
+	rows.Close() // one connection: the accounts and pools are read after the rows are done
+	users := s.allDBUsers()
+	for i := range out {
+		out[i].Users = users[out[i].Name]
+	}
+	s.fillPools(out)
 	return out
 }
 
 func (s *Store) GetDatabase(name string) (Database, bool) {
 	d, err := scanDB(s.db.QueryRow(`SELECT `+dbCols+` FROM databases WHERE name = ?`, name))
+	if err == nil {
+		d.Users = s.DBUsers(name)
+		ds := []Database{d}
+		s.fillPools(ds)
+		d = ds[0]
+	}
 	return d, err == nil
 }
 
@@ -849,6 +914,16 @@ func (s *Store) DeleteDatabase(name string) error {
 	defer tx.Rollback()
 	if _, err := tx.Exec(`DELETE FROM metrics WHERE app = ?`, "db:"+name); err != nil {
 		return err
+	}
+	for _, t := range []string{"db_users", "db_access"} {
+		if _, err := tx.Exec(`DELETE FROM `+t+` WHERE db = ?`, name); err != nil {
+			return err
+		}
+	}
+	for _, t := range []string{"db_pool", "db_pitr"} {
+		if _, err := tx.Exec(`DELETE FROM `+t+` WHERE name = ?`, name); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.Exec(`DELETE FROM databases WHERE name = ?`, name); err != nil {
 		return err
@@ -887,6 +962,10 @@ func (s *Store) UsedPortsOn(node string) map[int]bool {
 		if rows.Scan(&p) == nil {
 			used[p] = true
 		}
+	}
+	rows.Close() // one connection
+	for _, p := range s.poolPortsOn(node) {
+		used[p] = true
 	}
 	return used
 }

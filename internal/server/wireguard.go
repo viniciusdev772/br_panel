@@ -14,6 +14,7 @@ import (
 	"github.com/viniciusdev772/br_panel/internal/store"
 )
 
+// (With wg_mode = mesh the servers also get each other as peers: see wgnetwork.go.)
 // The private network between the servers (docs/adr/0010) is a star: this server is the hub at
 // 10.77.0.1 and listens on the wg_port UDP port; every other server is a spoke at 10.77.0.N that
 // knows only the hub, dials it and keeps the tunnel open with a keepalive (it may be behind NAT,
@@ -57,7 +58,10 @@ func (s *Server) onAgentConnect(name string) {
 	if err := s.syncWireGuard(ctx, name, s.wgSelf, remote); err != nil {
 		log.Printf("servidores: rede privada com %s: %v", name, err)
 		s.store.AddEventT("", "warn", "app", name, "Rede privada (WireGuard) com o servidor falhou: "+err.Error())
+		return
 	}
+	s.forgetFirewall(name) // it may have rebooted: its rules are gone
+	s.applyFirewall(ctx, name, true)
 }
 
 // syncWireGuard gives the server called name its address, configures it as a spoke of self and
@@ -93,7 +97,13 @@ func (s *Server) syncWireGuard(ctx context.Context, name string, self, remote no
 	if err := s.store.SetNodeWGKey(name, pub); err != nil {
 		return err
 	}
-	if err := s.applyHubWG(ctx, self); err != nil {
+	online := func(n string) node.Node {
+		if n == name {
+			return remote
+		}
+		return s.onlineNode(n)
+	}
+	if err := s.applyNetwork(ctx, self, false, online); err != nil {
 		return fmt.Errorf("neste servidor: %w", err)
 	}
 	s.store.AddEvent("app", name, "Servidor na rede privada como "+ip)
@@ -127,7 +137,8 @@ func (s *Server) forgetWireGuard(removed store.Node) {
 		defer s.wgMu.Unlock()
 		ctx, cancel := context.WithTimeout(s.hubCtx(), wgSyncTimeout)
 		defer cancel()
-		if err := s.applyHubWG(ctx, s.wgSelf); err != nil {
+		s.netst.reset()
+		if err := s.applyNetwork(ctx, s.wgSelf, false, s.onlineNode); err != nil {
 			log.Printf("servidores: rede privada depois de remover %s: %v", removed.Name, err)
 		}
 	}()

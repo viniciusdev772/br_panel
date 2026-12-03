@@ -71,7 +71,7 @@ func TestDrainMovesWhatCanMoveAndExplainsTheRest(t *testing.T) {
 		}
 	}
 	mk(store.App{Name: "web", Port: 3101})
-	mk(store.App{Name: "dk", Port: 3102, Runtime: store.RuntimeDocker, Docker: store.DockerSpec{Source: "image", Image: "nginx:alpine"}})
+	mk(store.App{Name: "dk", Port: 3102, Runtime: store.RuntimeDocker, Docker: store.DockerSpec{Source: "compose", ComposeInline: "services: {}"}})
 	mk(store.App{Name: "vol", Port: 3103})
 	if _, err := s.store.AddMount(store.Mount{App: "vol", Name: "dados", Kind: store.MountVolume, Target: "data"}); err != nil {
 		t.Fatal(err)
@@ -95,7 +95,7 @@ func TestDrainMovesWhatCanMoveAndExplainsTheRest(t *testing.T) {
 	}
 
 	res := decodeResult(t, doJSON(h, "POST", "/servers/srv2/drain", url.Values{}, csrf, c))
-	for _, want := range []string{"web", "Ficam", "dk", "vol", "backup"} {
+	for _, want := range []string{"web", "Ficam", "dk", "vol"} {
 		if !strings.Contains(res.Message+res.Error, want) {
 			t.Errorf("relatório sem %q: %+v", want, res)
 		}
@@ -110,7 +110,7 @@ func TestDrainMovesWhatCanMoveAndExplainsTheRest(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	for _, n := range []string{"dk", "vol"} {
+	for _, n := range []string{"dk"} {
 		if a, _ := s.store.Get(n); a.Node != "srv2" {
 			t.Errorf("%s deveria ficar: %q", n, a.Node)
 		}
@@ -119,9 +119,9 @@ func TestDrainMovesWhatCanMoveAndExplainsTheRest(t *testing.T) {
 	if res := decodeResult(t, doJSON(h, "POST", "/servers/srv2/delete", url.Values{}, csrf, c)); !strings.Contains(res.Message+res.Error, "Esvaziar") {
 		t.Errorf("remoção com apps: %+v", res)
 	}
-	// A move by hand: back to srv2 and refused for the app with storage.
-	if res := decodeResult(t, doJSON(h, "POST", "/apps/vol/move", url.Values{"node": {"local"}}, csrf, c)); !strings.Contains(res.Message+res.Error, "backup") {
-		t.Errorf("mover pasta guardada: %+v", res)
+	// A move by hand: the app with storage moves too now (it was drained with the others).
+	if a, _ := s.store.Get("vol"); a.Node != "" {
+		t.Errorf("vol (pasta guardada) devia ter saído do servidor: %q", a.Node)
 	}
 	if res := decodeResult(t, doJSON(h, "POST", "/apps/web/move", url.Values{"node": {"srv2"}}, csrf, c)); !res.OK {
 		t.Errorf("mover para srv2: %+v", res)

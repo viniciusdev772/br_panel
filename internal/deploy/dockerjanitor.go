@@ -171,7 +171,7 @@ func (d *Deployer) janitorTick(ctx context.Context, now time.Time) {
 	if d.Busy() {
 		return
 	}
-	d.janitorNodes(ctx)
+	d.janitorNodesAt(ctx, now)
 	dk := d.Docker()
 	if _, err := dk.Ping(ctx); err != nil {
 		return // no Docker: nothing to clean, and never an error

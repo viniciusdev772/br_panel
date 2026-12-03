@@ -9,6 +9,7 @@ import (
 )
 
 func init() {
+	handlers["servers invite-revoke"] = cmdServersInviteRevoke
 	handlers["servers list"], handlers["servers invite"], handlers["servers remove"] = cmdServersList, cmdServersInvite, cmdServersRemove
 }
 
@@ -83,6 +84,18 @@ func cmdServersInvite(x *call) error {
 	fmt.Fprintln(x.out, "DICA: entre na VPS nova como root e cole este comando (o convite é um segredo; não o compartilhe):")
 	fmt.Fprintln(x.out, out.Command)
 	fmt.Fprintln(x.out, "DICA: depois confira se ele ligou com: brpanel servers list")
+	return nil
+}
+
+func cmdServersInviteRevoke(x *call) error {
+	msg, _, err := x.c.act("POST", "/servers/invites/"+url.PathEscape(x.pos[0])+"/revoke", nil)
+	if err != nil {
+		if ce, ok := err.(*cliErr); ok && strings.Contains(ce.msg, "convite pendente") {
+			ce.extra = append(ce.extra, "DICA: veja os convites pendentes com: brpanel servers list")
+		}
+		return err
+	}
+	x.ok(dflt(msg, "Convite revogado."))
 	return nil
 }
 

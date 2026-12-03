@@ -264,6 +264,9 @@ func (d *Deployer) envPairs(a store.App) ([][2]string, error) {
 		return nil, err
 	}
 	dbs := d.Store.ListDatabases()
+	if err := d.exposeRefs(a); err != nil {
+		return nil, err
+	}
 	target := dbengine.TargetForNode(a.Node, d.Store.ListNodes())
 	var unknown []string
 	for i := range kv {
@@ -298,7 +301,7 @@ func (d *Deployer) buildEnv(a store.App, useCache bool) ([]string, error) {
 	}
 	env = append(env, "HOST="+d.listenHost(a))
 	if useCache {
-		env = append(env, d.Cache.Env()...)
+		env = append(env, d.cacheEnv(a)...)
 	}
 	for _, p := range kv {
 		env = append(env, p[0]+"="+p[1])
@@ -427,7 +430,7 @@ func (d *Deployer) start(name, reason string, opts startOpts) bool {
 		moving := opts.move != nil
 		if moving {
 			var err error
-			if mv, err = d.beginMove(a, opts.move.to, lf); err != nil {
+			if mv, err = d.beginMove(ctx, a, opts.move.to, lf); err != nil {
 				moveErr = err
 				fmt.Fprintf(lf, "\n== FALHOU: %v ==\n", err)
 				d.Store.FinishDeploy(name, false)

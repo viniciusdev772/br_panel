@@ -26,12 +26,18 @@ type kindView struct {
 	CanInstall    bool     `json:"can_install"`
 	Installing    bool     `json:"installing"`
 	InstallNote   string   `json:"install_note,omitempty"`
-	Remote        bool     `json:"remote"`                 // can run on another server (not MongoDB, not Docker)
+	Remote        bool     `json:"remote"`                 // can run on another server (every engine since MongoDB got its repository, docs/adr/0010)
 	Docker        bool     `json:"docker"`                 // can run as a container
 	DockerImage   string   `json:"docker_image,omitempty"` // default image, for the "Avançado" hint
 	Version       string   `json:"version,omitempty"`      // installed on the host, when it is
 	SuggestedName string   `json:"suggested_name"`         // a name no app or database uses
 	Packages      []string `json:"packages,omitempty"`
+	// Versions are the choices for a service on a server (PostgreSQL majors, Valkey/Redis); empty
+	// when the engine has no choice there. DockerVersions are the choices for a container.
+	Versions        []versionView        `json:"versions"`
+	DockerVersions  []versionView        `json:"docker_versions"`
+	Extensions      []dbengine.Extension `json:"extensions,omitempty"`       // PostgreSQL only
+	ValkeyAvailable bool                 `json:"valkey_available,omitempty"` // Redis only: this server offers the Valkey package
 }
 
 type kindsResponse struct {
@@ -48,10 +54,17 @@ func (s *Server) handleAPIDatabaseKinds(w http.ResponseWriter, r *http.Request) 
 			Kind: string(k.Kind), Label: k.Label, Badge: k.Badge, Description: k.Description,
 			Recommended: k.Kind == dbengine.Postgres, Installed: k.Installed, Missing: k.Missing,
 			CanInstall: k.CanInstall, Installing: k.Installing, InstallNote: k.InstallNote,
-			Remote: k.Kind != dbengine.MongoDB, Docker: derr == nil, SuggestedName: s.freeName(string(k.Kind)), Packages: k.Packages,
+			Remote: true, Docker: derr == nil, SuggestedName: s.freeName(string(k.Kind)), Packages: k.Packages,
 		}
 		if derr == nil {
 			v.DockerImage = img
+		}
+		v.Versions, v.DockerVersions = s.versionViews(k.Kind)
+		if k.Kind == dbengine.Postgres {
+			v.Extensions = dbengine.Extensions()
+		}
+		if k.Kind == dbengine.Redis {
+			v.ValkeyAvailable = s.dbm.ValkeyAvailable(r.Context(), "")
 		}
 		if k.Installed {
 			v.Version = s.dbm.Version(k.Kind)
@@ -113,6 +126,15 @@ type dbDetail struct {
 	Backups       []backupView  `json:"backups"`
 	BackupTarget  string        `json:"backup_target"`
 	Targets       []targetBrief `json:"targets"`
+	// Engine, version and end of life (a fixed table; State is "ended", "soon" or empty).
+	EngineLabel         string               `json:"engine_label"`
+	EngineVersion       string               `json:"engine_version,omitempty"`
+	EOLDate             string               `json:"eol_date,omitempty"`
+	EOLState            string               `json:"eol,omitempty"`
+	Extensions          []string             `json:"extensions"` // turned on
+	ExtensionsAvailable []dbengine.Extension `json:"extensions_available,omitempty"`
+	MemoryMB            int                  `json:"memory_mb"`
+	CPUPercent          int                  `json:"cpu_percent"`
 }
 
 // handleAPIDatabase answers GET /api/v1/databases/{name}.
@@ -133,6 +155,7 @@ func (s *Server) handleAPIDatabase(w http.ResponseWriter, r *http.Request) {
 		out.UsedBy = []string{}
 	}
 	out.Node = d.Node
+	s.fillEngine(&out, d)
 	if d.Node != "" { // the address other servers (and this panel) reach it at
 		out.Host = s.dbm.NodeIP(d.Node)
 	}
