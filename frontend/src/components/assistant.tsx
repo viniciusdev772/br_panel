@@ -3,13 +3,12 @@
 import { Button, Drawer, Spinner, TextArea, useOverlayState } from "@heroui/react";
 import { Check, ShieldQuestion, Sparkles, Terminal, Trash2, X } from "lucide-react";
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { OPEN_ASSISTANT } from "@/lib/events";
 import { useSession } from "@/lib/session";
 
 // The assistant of the panel (POST /ai/chat). The browser keeps the conversation and sends it back
 // each time; the server answers with JSON lines: text, call, result, confirm, state, error.
 
-/** Dispatch this event on window to open the drawer from anywhere (the command palette does). */
-export const OPEN_ASSISTANT = "brpanel:assistant";
 
 type Call = { id: string; name: string; args?: unknown; out?: string; done?: boolean };
 type Msg = { role: "user" | "assistant"; text?: string; calls?: Call[] };
@@ -102,9 +101,9 @@ function Rich({ text }: { text: string }) {
   );
 }
 
-/** AssistantButton is the header button plus the side drawer with the conversation. */
-export function AssistantButton({ className }: { className?: string }) {
-  const state = useOverlayState();
+/** AssistantDrawer is the side drawer with the conversation; loaded on first use (see overlays.tsx). */
+export function AssistantDrawer({ startOpen = false }: { startOpen?: boolean }) {
+  const state = useOverlayState({ defaultOpen: startOpen });
   const { data: session } = useSession();
   const { open } = state;
 
@@ -114,20 +113,14 @@ export function AssistantButton({ className }: { className?: string }) {
   }, [open]);
 
   return (
-    <>
-      <Button variant="secondary" size="sm" className={className} onPress={state.open} aria-haspopup="dialog">
-        <Sparkles className="size-4" aria-hidden="true" />
-        Assistente
-      </Button>
-      <Drawer.Backdrop isOpen={state.isOpen} onOpenChange={state.setOpen}>
-        <Drawer.Content placement="right">
-          <Drawer.Dialog aria-label="Assistente" className="w-[92vw] sm:w-[460px]">
-            <Drawer.CloseTrigger />
-            <Chat ready={!!session?.aiReady} csrf={session?.csrf ?? ""} active={state.isOpen} />
-          </Drawer.Dialog>
-        </Drawer.Content>
-      </Drawer.Backdrop>
-    </>
+    <Drawer.Backdrop isOpen={state.isOpen} onOpenChange={state.setOpen}>
+      <Drawer.Content placement="right">
+        <Drawer.Dialog aria-label="Assistente" className="w-[92vw] sm:w-[460px]">
+          <Drawer.CloseTrigger />
+          <Chat ready={!!session?.aiReady} csrf={session?.csrf ?? ""} active={state.isOpen} />
+        </Drawer.Dialog>
+      </Drawer.Content>
+    </Drawer.Backdrop>
   );
 }
 
