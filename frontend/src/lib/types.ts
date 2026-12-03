@@ -29,3 +29,34 @@ export type DBInfo = {
   used_by: string[] | null;
   refs: string[] | null;
 };
+
+// Novo projeto (GET /api/v1/new-project, POST /apps/detect, GET /api/github/repos, GET /api/templates).
+
+export type NewProjectInfo = { github: boolean; auto_base?: string; taken: string[] };
+
+export type GitHubRepo = { full_name: string; clone_url: string; default_branch: string; private: boolean };
+
+export type EnvVarHint = { name: string; required: boolean; source: string };
+
+export type MonorepoApp = { path: string; name: string; kind: string; deployable: boolean };
+
+export type Detection = {
+  kind?: string;
+  framework?: string;
+  build?: string;
+  start?: string;
+  port?: number;
+  requires?: string[] | null;
+  notes?: string[] | null;
+  name: string;
+  root?: string;
+  apps?: MonorepoApp[] | null;
+  missing?: string[] | null;
+  monorepo?: boolean;
+  env_vars?: EnvVarHint[] | null;
+  error?: string;
+  ai?: boolean;
+  docker?: { runtime: string; source: string; file?: string; message: string };
+};
+
+export type TemplateInfo = { id: string; name: string; category: string; summary: string };

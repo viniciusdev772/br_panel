@@ -25,6 +25,7 @@ Ele foi pensado para quem tem um servidor (uma VPS) e quer cuidar dele sem virar
 - Rodar uma pilha Docker Compose como um app: o painel confere o arquivo contra uma lista do que é permitido, roda a cópia conferida e publica só o serviço de entrada atrás do domínio, com volumes em Armazenamento, versões e rollback.
 - Publicar portas TCP/UDP cruas (SMTP, MQTT, TURN) de um app Docker, só em 127.0.0.1 por padrão e abertas ao mundo apenas com confirmação explícita (o Docker ignora o UFW nelas).
 - Instalar o Docker pela tela Docker e guardar o login de registros de imagens privados (a base para apps em contêiner, opcional); ver contêineres, imagens, volumes e redes, as portas abertas para a internet e limpar o Docker sem perder as versões dos apps.
+- Ligar outras VPS ao painel e publicar um projeto num servidor escolhido: o código é baixado e construído lá, e o endereço com cadeado continua no servidor principal, que fala com os outros por uma rede privada cifrada (WireGuard).
 - Controlar tudo também pelo celular, pelo computador ou por uma ferramenta de inteligência artificial.
 
 Cada item está explicado, com imagens, em [Funcionalidades](docs/funcionalidades.md).

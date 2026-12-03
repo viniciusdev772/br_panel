@@ -38,6 +38,9 @@ type mountSetup struct {
 // storage, so all of them get the same list.
 func (d *Deployer) prepareMounts(ctx context.Context, a store.App) (mountSetup, error) {
 	var m mountSetup
+	if a.Remote() {
+		return m, d.noRemoteMounts(a)
+	}
 	src := d.ProjectDir(a) // relative targets are relative to the app's folder (RootDir in a monorepo)
 	if a.RootDir != "" {
 		if err := noSymlinks(d.Paths.SrcDir(a.Name), src); err != nil {

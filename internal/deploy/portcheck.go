@@ -323,6 +323,10 @@ func (d *Deployer) verifyPorts(ctx context.Context, a store.App, log io.Writer) 
 	if d.probe == nil || a.IsDocker() { // a container's health gate is stricter, and the port mapping makes PORT irrelevant
 		return
 	}
+	if a.Remote() { // the probe reads this machine's cgroups and journal; see verifyRemotePorts
+		d.verifyRemotePorts(ctx, a, log)
+		return
+	}
 	defer func() { // an extra, advisory check must never take the panel (a root service) down
 		if r := recover(); r != nil {
 			fmt.Fprintf(log, "AVISO: a verificação de porta falhou e foi ignorada: %v\n", r)

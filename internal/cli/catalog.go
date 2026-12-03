@@ -264,6 +264,13 @@ var Catalog = []Cmd{
 	{Group: "Notificações", Name: "notify test", Args: "NOME", Min: 1, Summary: "Envia uma mensagem de teste pelo canal e diz se chegou.", Examples: []string{"brpanel notify test equipe"}},
 	{Group: "Notificações", Name: "notify remove", Aliases: []string{"notify delete"}, Args: "NOME", Min: 1, Danger: true, Summary: "Remove o canal.", Examples: []string{"brpanel notify remove equipe --yes"}},
 
+	{Group: "Servidores", Name: "servers list", Aliases: []string{"servers"}, Summary: "Lista este servidor e os outros ligados ao painel (ligado ou sem contato, IP, processador, memória e disco) e os convites ainda não usados.", Examples: []string{"brpanel servers list"}},
+	{Group: "Servidores", Name: "servers invite", Args: "NOME", Min: 1,
+		Summary:  "Cria um convite de uso único (vale 1 hora) e mostra o comando para colar como root na VPS nova. O convite é um segredo: não o publique.",
+		Examples: []string{"brpanel servers invite loja2"}},
+	{Group: "Servidores", Name: "servers remove", Aliases: []string{"servers delete"}, Args: "NOME", Min: 1, Danger: true,
+		Summary: "Tira o servidor do painel: o acesso do agente dele é cortado na hora. Não apaga nada dentro da VPS.", Examples: []string{"brpanel servers remove loja2 --yes"}},
+
 	{Group: "Backups no S3", Name: "backup-target list", Aliases: []string{"backup-target"}, Summary: "Lista os destinos S3 (AWS S3, MinIO, Backblaze B2, R2...) que recebem cópia dos backups. A chave secreta nunca aparece.", Examples: []string{"brpanel backup-target list"}},
 	{Group: "Backups no S3", Name: "backup-target add", Args: "NOME", Min: 1,
 		Summary: "Cria um destino S3. A chave secreta vem pela entrada padrão (--secret-stdin), nunca na linha de comando. Depois use backup-target test e backup-target use.",
@@ -400,7 +407,7 @@ var firstWord = map[string]string{
 	"app": "apps", "application": "apps", "aplicacao": "apps", "aplicacoes": "apps", "aplicação": "apps", "aplicações": "apps",
 	"db": "dbs", "database": "dbs", "databases": "dbs", "banco": "dbs", "bancos": "dbs",
 	"event": "events", "evento": "events", "eventos": "events",
-	"backup-targets": "backup-target", "s3": "backup-target", "token": "tokens", "notification": "notify", "notifications": "notify", "notificacao": "notify", "notificacoes": "notify", "aviso": "notify", "avisos": "notify", "entrar": "login", "sair": "logout", "template": "templates", "modelo": "templates", "modelos": "templates",
+	"backup-targets": "backup-target", "s3": "backup-target", "token": "tokens", "notification": "notify", "notifications": "notify", "notificacao": "notify", "notificacoes": "notify", "aviso": "notify", "avisos": "notify", "entrar": "login", "sair": "logout", "server": "servers", "servidor": "servers", "servidores": "servers", "template": "templates", "modelo": "templates", "modelos": "templates",
 	"ajuda": "help", "--help": "help", "-h": "help", "-help": "help", "guia": "guide",
 }
 

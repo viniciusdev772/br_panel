@@ -37,9 +37,13 @@ func (c clusterReg) RedeemInvite(hash string) (string, error) { return c.st.Rede
 func (c clusterReg) Joined(name, fp, ip string, h node.Hello) error {
 	now := time.Now()
 	err := c.st.AddNode(store.Node{Name: name, CertFP: fp, PublicIP: ip, Hostname: h.Hostname, OS: h.OS, Arch: h.Arch, Version: h.Version, Created: now, LastSeen: now})
-	if err == nil {
-		c.st.AddEvent("app", name, "Servidor ligado ao painel")
+	if err != nil {
+		return err
 	}
+	c.st.AddEvent("app", name, "Servidor ligado ao painel")
+	// Its address in the private network is reserved now; the network itself is set up once the
+	// tunnel opens (Hub.OnConnect), since only then can the panel talk to the agent.
+	_, err = c.st.AssignWGIP(name)
 	return err
 }
 
@@ -70,6 +74,7 @@ func (s *Server) startHub(ctx context.Context) error {
 			Roots:  []string{s.cfg.DataDir, set.UnitDir},
 			Binary: agentBinary,
 			Locked: s.auth.Locked, Fail: s.auth.Fail,
+			OnConnect: s.onAgentConnect,
 		}
 	}
 	port := s.settings().ClusterPortN()
@@ -114,6 +119,9 @@ func (s *Server) panelHost(r *http.Request) string {
 			return ip
 		}
 	}
+	if viaCLI(r) && !hasBearer(r) { // on the local socket Host is a placeholder, not an address
+		return ""
+	}
 	if h, _, err := net.SplitHostPort(r.Host); err == nil {
 		return h
 	}
@@ -131,6 +139,7 @@ type serverView struct {
 	Arch     string             `json:"arch,omitempty"`
 	Version  string             `json:"version,omitempty"`
 	LastSeen time.Time          `json:"last_seen,omitzero"`
+	WGIP     string             `json:"wg_ip,omitempty"` // address in the private network ("" until it was set up)
 	Host     *sysinfo.HostStats `json:"host,omitempty"`
 }
 
@@ -151,6 +160,9 @@ func (s *Server) handleAPIServers(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, n := range s.store.ListNodes() {
 		v := serverView{Name: n.Name, PublicIP: n.PublicIP, Hostname: n.Hostname, OS: n.OS, Arch: n.Arch, Version: n.Version, LastSeen: n.LastSeen}
+		if n.WGPubKey != "" {
+			v.WGIP = n.WGIP
+		}
 		if s.hub != nil && s.hub.Online(n.Name) {
 			v.Online = true
 			h := s.hub.Node(n.Name).Host(s.cfg.DataDir)
@@ -173,49 +185,65 @@ type inviteResult struct {
 // handleServerInvite creates a single-use invitation and opens the agents' listener if needed.
 func (s *Server) handleServerInvite(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(r.PostFormValue("name"))
-	fail := func(msg string) {
-		w.WriteHeader(http.StatusUnprocessableEntity)
+	inv, code, msg := s.newInvite(r, name)
+	if msg != "" {
+		w.WriteHeader(code)
 		writeJSON(w, inviteResult{Error: msg})
-	}
-	if err := validate.Name(name); err != nil {
-		fail("Nome do servidor inválido: use 2 a 32 letras minúsculas, números e -, começando com letra.")
 		return
+	}
+	writeJSON(w, inviteResult{OK: true, Name: name, Command: s.hub.InstallCommand(inv.addr, inv.token), Expires: inv.exp.Format(time.RFC3339)})
+}
+
+// invite is a freshly created single-use invitation.
+type invite struct {
+	token, addr string
+	exp         time.Time
+}
+
+// newInvite validates the name, opens the agents' listener and records the invitation. On failure
+// it returns the HTTP status and a message in Portuguese.
+func (s *Server) newInvite(r *http.Request, name string) (inv invite, code int, msg string) {
+	if err := validate.Name(name); err != nil {
+		return inv, http.StatusUnprocessableEntity, "Nome do servidor inválido: use 2 a 32 letras minúsculas, números e -, começando com letra."
 	}
 	if name == node.LocalName {
-		fail(`"local" é o nome deste servidor. Escolha outro.`)
-		return
+		return inv, http.StatusUnprocessableEntity, `"local" é o nome deste servidor. Escolha outro.`
 	}
 	if _, exists := s.store.GetNode(name); exists {
-		fail("Já existe um servidor com esse nome.")
-		return
+		return inv, http.StatusUnprocessableEntity, "Já existe um servidor com esse nome."
+	}
+	host := s.panelHost(r)
+	if host == "" {
+		return inv, http.StatusUnprocessableEntity, "Não foi possível descobrir o endereço público deste servidor. Informe o IP público em Configurações e tente de novo."
 	}
 	if err := s.startHub(s.hubCtx()); err != nil {
-		w.WriteHeader(http.StatusInternalServerError)
-		writeJSON(w, inviteResult{Error: err.Error()})
-		return
+		return inv, http.StatusInternalServerError, err.Error()
 	}
-	token := "brj_" + auth.RandomToken(32)
-	exp := time.Now().Add(inviteLife)
-	if err := s.store.CreateInvite(cluster.TokenHash(token), name, exp); err != nil {
-		w.WriteHeader(http.StatusInternalServerError)
-		writeJSON(w, inviteResult{Error: "Não foi possível criar o convite."})
-		return
+	inv.token = "brj_" + auth.RandomToken(32)
+	inv.exp = time.Now().Add(inviteLife)
+	if err := s.store.CreateInvite(cluster.TokenHash(inv.token), name, inv.exp); err != nil {
+		return inv, http.StatusInternalServerError, "Não foi possível criar o convite."
 	}
-	addr := net.JoinHostPort(s.panelHost(r), strconv.Itoa(s.settings().ClusterPortN()))
+	inv.addr = net.JoinHostPort(host, strconv.Itoa(s.settings().ClusterPortN()))
 	s.store.AddEvent("app", name, "Convite de servidor criado")
-	writeJSON(w, inviteResult{OK: true, Name: name, Command: s.hub.InstallCommand(addr, token), Expires: exp.Format(time.RFC3339)})
+	return inv, 0, ""
 }
 
 // handleServerDelete forgets a server: its certificate stops working and its tunnel closes.
 func (s *Server) handleServerDelete(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	msg := "Servidor removido. O agente dele parou de ter acesso."
-	if err := s.store.DeleteNode(name); err != nil {
+	old, _ := s.store.GetNode(name)
+	if apps, dbs := s.store.NodeApps(name); len(apps)+len(dbs) > 0 {
+		// Their units keep running there; forgetting the server would leave them out of reach.
+		msg = "Falha: o servidor ainda tem aplicações ou bancos (" + strings.Join(append(apps, dbs...), ", ") + "). Exclua-os antes de remover o servidor."
+	} else if err := s.store.DeleteNode(name); err != nil {
 		msg = "Falha: servidor não encontrado."
 	} else {
 		if s.hub != nil {
 			s.hub.Disconnect(name)
 		}
+		s.forgetWireGuard(old)
 		s.store.AddEvent("app", name, "Servidor removido do painel")
 	}
 	http.Redirect(w, r, "/app/servers/?msg="+url.QueryEscape(msg), http.StatusSeeOther)

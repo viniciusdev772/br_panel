@@ -23,6 +23,7 @@ type AppInfo struct {
 	State      string `json:"state"`  // systemd state: active, inactive, failed…
 	Deploying  bool   `json:"deploying"`
 	LastDeploy string `json:"last_deploy,omitempty"`
+	Node       string `json:"node"` // server the app runs on: "" = the panel's own (docs/adr/0010)
 
 	// From the last deploy's look at the repository.
 	Monorepo     bool     `json:"monorepo"`                // the repository holds more than one project

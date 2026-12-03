@@ -54,7 +54,7 @@ func (d *Deployer) publishConflict(a store.App) string {
 			return fmt.Sprintf("a porta publicada %d cai entre as portas das instâncias do próprio app (%d a %d)", p.Host, a.Port, a.Port+a.Slots()-1)
 		}
 		for _, o := range d.Store.List() {
-			if o.Name == a.Name {
+			if o.Name == a.Name || o.Node != a.Node {
 				continue
 			}
 			if o.CoversPort(p.Host) {
@@ -67,14 +67,14 @@ func (d *Deployer) publishConflict(a store.App) string {
 			}
 		}
 		for _, db := range d.Store.ListDatabases() {
-			if db.Port == p.Host {
+			if db.Node == a.Node && db.Port == p.Host {
 				return fmt.Sprintf("a porta publicada %d é do banco %q", p.Host, db.Name)
 			}
 		}
 	}
 	// And the reverse: this app's own range must not run over a port another app publishes.
 	for _, o := range d.Store.List() {
-		if o.Name == a.Name {
+		if o.Name == a.Name || o.Node != a.Node {
 			continue
 		}
 		for _, q := range o.Docker.Publish {

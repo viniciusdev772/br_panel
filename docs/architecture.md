@@ -30,7 +30,9 @@ O BR Panel é um único binário Go (`cmd/brpanel`) que gerencia aplicações co
 | `internal/secretbox` | Sela segredos guardados no banco (senha de registro, canais de notificação, chaves S3) com AES-256-GCM; chave em `<data>/secret.key` (0600); só biblioteca padrão |
 | `internal/docker` | Cliente do Docker Engine: API REST sobre o socket unix (só `net/http`; versão negociada `min(daemon, 1.44)`, recusa abaixo de 1.41), contêineres, logs (demux e remontagem de linhas), stats e leitura direta do cgroup (v1 e v2), exec (mata o processo pelo PID host ao cancelar), eventos, imagens (pull com erro em banda), redes, volumes, uso de disco; CLI só para `buildx build` e `docker compose` (sanitizador de arquivos compose por lista de permitidos em `composesan.go`; ambiente em lista branca, segredos fora do argv, `DOCKER_CONFIG` descartável com um registro). Recebe valores simples e nunca importa `store`, `settings` nem `deploy` |
 | `internal/docker/dockertest` | Só para testes: daemon falso do Engine (API em memória num socket unix) e os auxiliares dos testes com daemon real (`RequireDaemon`, `RealImage`, `Cleanup`, `FreePort`) |
-| `internal/node` | O servidor onde uma app roda ([ADR 0010](adr/0010-varios-servidores.md)): interface `Node` (systemctl, journal, arquivos, porta aberta, estatísticas) e `node.Local`, que só repassa para `execx`, `systemd` e `sysinfo`. O runtime systemd do `deploy` passa por `Deployer.serverFor(app)`; o agente dos outros servidores vai servir um `Local` pelo túnel |
+| `internal/node` | O servidor onde uma app roda ([ADR 0010](adr/0010-varios-servidores.md)): interface `Node` (systemctl, journal, arquivos, pastas, porta aberta, estatísticas, `Exec` com saída em tempo real, usuário das apps, detecção do projeto, rede WireGuard) e `node.Local`, que só repassa para `execx`, `systemd`, `sysinfo` e `detect`. `node.Remote` é o mesmo contrato por HTTP dentro do túnel (`wire.go`). O runtime systemd do `deploy` passa por `Deployer.serverFor(app)`, que devolve o servidor da app (`App.Node`) |
+| `internal/cluster` | CA própria, listener TLS dos agentes, convite (`/join`) e túnel yamux (`/tunnel`); `Hub.Node(nome)` devolve o `node.Remote` do servidor e `Hub.OnConnect` avisa o painel quando um túnel abre |
+| `internal/agent` | O agente dos outros servidores (modo `brpanel agent` do mesmo binário): serve um `node.Local` pelo túnel atrás da `Policy` (units `brpanel*`, arquivos e comandos só nas pastas do painel, comandos só com o usuário das apps, WireGuard só em 10.77.0.0/24) |
 | `web` | Templates e estáticos embutidos (`go:embed`); `web/app` é a interface nova compilada de `frontend/` |
 
 ### Dependências permitidas
@@ -44,10 +46,10 @@ graph LR
   deploy --> cron & cloudflare & nodeenv & detect & nginx & githubapp & settings & store & systemd & validate & execx & dbengine & volume
   deploy --> docker
   deploy --> node
-  node --> execx & systemd & sysinfo
+  node --> execx & systemd & sysinfo & detect
   server --> cluster & node
   cluster --> node
-  agent --> cluster & node
+  agent --> cluster & node & validate
   cmd --> agent
   dbengine --> settings & store & systemd & validate & execx & docker
   monitor --> store & sysinfo & systemd
@@ -79,7 +81,13 @@ Pacotes de `internal/` nunca importam `server`. A regra completa está em `.clau
 ### Runtime do app (`deploy/backend.go`)
 O que depende de *como o app roda* fica atrás da interface `backend` (`build`, `activate`, `scale`, `restart`, `control`, `status`, `logs`, `remove`, `published`), com uma implementação por runtime: `systemdBackend` (`systemd_backend.go`, o código de sempre) e `dockerBackend` (`docker_backend.go`: build por imagem pronta, ativação blue/green por bloco de portas, escala, reinício, logs, remoção; `docker_run.go` monta o contêiner endurecido e as montagens; `docker_gate.go` é o portão de saúde que sonda o IP do contêiner; `docker_reconcile.go` reconcilia os contêineres por labels ao iniciar; `docker_compose.go` roda apps Docker Compose (arquivo conferido por `docker.SanitizeCompose`, modelo por versão, `up --wait`, volta ao modelo anterior se falhar); `releases.go` cuida de credenciais, retenção e do retrato de cada versão). Fluxo de um deploy Docker: `deploy()` (sem git para `image`) → `BeginRelease` → `build` (pull + tag `brpanel/<app>:rN`) → `activate` (contêineres no bloco ocioso → portão → `ActivateRelease` → vhost do Nginx → escoamento → remove os antigos → retenção). `Deployer.backendFor(app)` escolhe pelo `store.App.Runtime` (`""` = systemd; imutável depois da criação). Fora do pacote `deploy`, ninguém chama `systemd.*` para apps: `server` usa a fachada `Deployer.Status/State/Logs/Control/Restart/Scale/StopForMaintenance/StartAfter/Exec`. Cada app tem um mutex (`lockApp`) que serializa ativação, escala, reinício e controle; `Scale` recusa enquanto um deploy segura o app.
 
-Portas: `App.Port` é o início da reserva; `Slots()` portas por app (réplicas, ou o máximo do autoscale; apps Docker blue/green reservam o dobro). `port_off` e `active_n` guardam o bloco vivo, `InstancePort(k)` dá a porta de cada instância e `ReservedRanges()` alimenta `PortConflict`, `PickPortRange` e `UsedPorts`.
+Portas: `App.Port` é o início da reserva; `Slots()` portas por app (réplicas, ou o máximo do autoscale; apps Docker blue/green reservam o dobro). `port_off` e `active_n` guardam o bloco vivo, `InstancePort(k)` dá a porta de cada instância e `ReservedRanges()` alimenta `PortConflict`, `PickPortRange` e `UsedPorts`. As portas são **por servidor**: `UsedPortsOn(node)`, `PickPortRangeOn(node, …)` e `PortConflict` só comparam apps e bancos do mesmo servidor.
+
+### App em outro servidor (`deploy/remote.go`, [ADR 0010](adr/0010-varios-servidores.md))
+`App.Node` (coluna `apps.node`, `""` = este servidor) escolhe a máquina; `Deployer.Servers` (posto por `server` a partir do `cluster.Hub`) devolve o `node.Node` dela, ou um servidor "sem contato" quando não há túnel. Só apps systemd: Docker, templates e armazenamento (pastas guardadas, arquivos) ficam recusados por enquanto, e bancos (`databases.node`) também. `deployRemote`: `EnsureUser` (usuário das apps, obrigatório) → `MkdirAll` da pasta da app → `git clone/fetch` por `Exec` como o usuário das apps (o token do GitHub vai só ao git, por `GIT_CONFIG_*` no ambiente, dentro do túnel) → `Project` (pasta do monorepo sem atalhos + detecção e programas que faltam **lá**) → build `sh -c` por `Exec`, sem o cache compartilhado nem o atalho do lockfile → env + units gravados lá (`HOST` = IP WireGuard do servidor quando há domínio) → `systemctl` lá → vhost Nginx **aqui** com upstreams `10.77.0.N:porta` (`Deployer.site`). A verificação de porta depois do deploy (`verifyRemotePorts`) pergunta ao servidor se a instância responde e confere se este servidor a alcança pela rede privada. Tarefas agendadas de uma app remota também rodam lá por `Exec`.
+
+### Rede privada entre servidores (`server/wireguard.go`, `node/wireguard.go`)
+Estrela: este servidor é o centro em `10.77.0.1/24`, escutando na porta UDP `wg_port` (padrão 51820); cada outro servidor recebe `10.77.0.N` ao entrar (`Store.AssignWGIP`, colunas `nodes.wg_ip`/`wg_pubkey`) e só conhece o centro, com `PersistentKeepalive` (funciona atrás de NAT, como o agente) e `AllowedIPs = 10.77.0.0/24`. Quando o túnel de um agente abre (`Hub.OnConnect`), `syncWireGuard` pede a chave pública deste servidor, configura o outro pelo agente (`PathWireGuard`; o destino vai como `:porta` e o agente completa com o endereço por onde alcança o painel) e reescreve os pares daqui; remover o servidor o tira da lista. Em cada máquina `node.Local.WireGuard` instala `wireguard-tools` com apt quando falta, gera a chave com `wg genkey` em `/etc/wireguard/brpanel.key` (0600, nunca sai da máquina), grava `/etc/wireguard/brpanel.conf` (0600) e ativa `wg-quick@brpanel`; se só os pares mudaram, troca com `wg syncconf` sem derrubar os túneis.
 
 Banco (migração 11): colunas `runtime`, `docker`, `port_off`, `active_n`, `active_release` em `apps`; `runtime`, `image` em `databases`; `topic`, `level` em `events`; tabelas `releases` (histórico de releases, ambiente selado com `secretbox`) e `registries` (senha selada). `Store.AddEventT` grava o evento com tópico/nível e avisa os assinantes de `Store.Subscribe` (fila própria por assinante, nunca bloqueia).
 
@@ -153,10 +161,10 @@ Receitas Docker: `Template.Docker` (`DockerPreset`: imagem com `{{version}}` ou 
 | `GET/POST /setup` | token de instalação (só antes de configurar) | Primeiro início |
 | `GET/POST /login`, `POST /logout` | — / sessão+CSRF | Sessão |
 | `GET /` | sessão | Dashboard |
-| `GET /apps/new`, `POST /apps` | sessão (+CSRF no POST) | Criar aplicação |
+| `GET /apps/new`, `POST /apps` | sessão (+CSRF no POST) | Criar aplicação (`node`: servidor da app; "" ou `local` = este, outro precisa existir em Servidores, nunca para app Docker) |
 | `POST /apps/detect` | sessão+CSRF | Detecção automática (clone temporário) |
 | `GET /apps/{name}` | sessão | Detalhe, monitoramento |
-| `GET/POST /apps/{name}/edit` | sessão (+CSRF) | Editar (um app Docker mantém o runtime e o `DockerSpec` guardado; só o que o formulário envia muda) |
+| `GET/POST /apps/{name}/edit` | sessão (+CSRF) | Editar (um app Docker mantém o runtime e o `DockerSpec` guardado; só o que o formulário envia muda). Sem o campo `node` mantém o servidor; mudar o servidor de uma app já publicada é recusado. |
 | `POST /apps/{name}/{deploy\|start\|stop\|restart\|delete}` | sessão+CSRF | Ações |
 | `POST /apps/{name}/{mount-add\|mount-delete\|volume-backup\|volume-restore\|volume-delete\|volume-schedule}` | sessão+CSRF | Aba Armazenamento: montagens e backups dos volumes |
 | `GET /apps/{name}/volume-backups/{file}` | sessão | Download de backup de volume (nome validado) |
@@ -166,10 +174,19 @@ Receitas Docker: `Template.Docker` (`DockerPreset`: imagem com `{{version}}` ou 
 | `GET /apps/{name}/metrics?range=1h\|6h\|24h` | sessão | JSON de CPU/RAM e status |
 | `GET /api/overview` | sessão | JSON do canvas (host, recursos, atividade) |
 | `GET /app/…` | — (cada tela pede a sessão) | Interface nova (`web/app/`, ADR 0009): HTML com CSP por hash, `_next/static` com cache imutável, `apps/<nome>` servido pela página-modelo `apps/_` |
+| `GET /api/v1/database-kinds` | sessão | Interface nova: tipos de banco com estado de instalação, Docker e nome sugerido |
+| `GET /api/v1/databases/{name}` | sessão | Interface nova: detalhe do banco sem segredos (conexão, backups, repasse, destinos) |
+| `GET /api/v1/databases/{name}/secrets` | sessão | Senha, URLs de conexão e console; `Cache-Control: no-store`, chamado só ao mostrar ou copiar |
+| `GET /api/v1/settings` | sessão | Interface nova: valores não secretos das Configurações, flags `has_*`, `CheckSystem`, estado do GitHub e assuntos de aviso. Nenhum segredo |
+| `GET /api/v1/templates` | sessão | Interface nova: catálogo completo dos modelos (perguntas, endereços extras, versões, bancos existentes) |
+| `GET /api/v1/new-project` | sessão | Interface nova, assistente "Novo projeto" (`/app/new/`): GitHub App configurado?, base do endereço automático (`<ip>.sslip.io`, vazia sem IP público) e nomes já usados por apps e bancos. A criação continua em `POST /apps` |
 | `GET /api/v1/servers` | sessão | Este servidor e os outros, com estado (ligado/sem contato) e uso de CPU, memória e disco; convites pendentes |
 | `POST /servers/invite` (`name`) | sessão+CSRF | Convite de uso único (1 h) e o comando `curl … --pinnedpubkey … \| sudo sh -s -- brj_…`; abre a porta dos agentes na primeira vez |
-| `POST /servers/{name}/delete` | sessão+CSRF | Esquece o servidor: o certificado do agente deixa de valer e o túnel fecha |
+| `POST /servers/{name}/delete` | sessão+CSRF | Esquece o servidor: o certificado do agente deixa de valer, o túnel fecha e ele sai da rede WireGuard; recusado enquanto houver apps ou bancos nele |
+| `POST /servers/ssh/check` | sessão+CSRF | Adicionar por SSH, passo 1: lê a impressão digital do host sem credenciais; com ela confirmada, autentica e descreve o sistema (systemd, processador, root/sudo) |
+| `POST /servers/ssh/install` | sessão+CSRF | Cria o convite e instala o agente por SSH; progresso em texto em fluxo, última linha `[ok]` ou `[erro]`. Senha e chave nunca gravadas |
 | Porta dos agentes (`cluster_port`, padrão 7443, TLS 1.3) | convite / certificado cliente | `GET /agent/install.sh`, `GET /agent/brpanel-agent?arch=`, `POST /join` (convite + CSR), `GET /tunnel` (upgrade para yamux; só com certificado da CA e impressão digital conhecida) |
+| UDP `wg_port` (padrão 51820) | chave WireGuard | Rede privada `10.77.0.0/24` em estrela com centro neste servidor; pelo túnel o painel também usa as rotas do agente `/v1/exec` (fluxo + trailer `X-Exec-Error`), `/v1/file/mkdir`, `/v1/file/removeall`, `/v1/user`, `/v1/project`, `/v1/wireguard` |
 | `GET /api/v1/session` | — | Interface nova: painel configurado?, sessão aberta?, usuário e token CSRF |
 | `GET /api/v1/events[?app=NOME]` | sessão | Interface nova: fluxo SSE com `overview` (só quando muda, um laço para todas as abas, até 32 fluxos) e `log` do deploy da app |
 | `GET /api/apps`, `GET /api/apps/{name}`, `GET /api/databases` | sessão | JSON das aplicações e bancos (sem senhas de banco nem hashes); usados pela CLI |

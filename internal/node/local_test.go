@@ -49,16 +49,16 @@ func TestLocalListening(t *testing.T) {
 			c.Close()
 		}
 	}()
-	if !(Local{}).Listening(context.Background(), port, 2*time.Second) {
+	if !(Local{}).Listening(context.Background(), "", port, 2*time.Second) {
 		t.Fatal("deveria ver a porta aberta")
 	}
 	l.Close()
-	if (Local{}).Listening(context.Background(), port, 600*time.Millisecond) {
+	if (Local{}).Listening(context.Background(), "", port, 600*time.Millisecond) {
 		t.Fatal("porta fechada não deveria responder")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if (Local{}).Listening(ctx, port, time.Minute) {
+	if (Local{}).Listening(ctx, "", port, time.Minute) {
 		t.Fatal("contexto cancelado deveria parar a espera")
 	}
 }

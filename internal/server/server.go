@@ -29,6 +29,7 @@ import (
 	"github.com/viniciusdev772/br_panel/internal/detect"
 	"github.com/viniciusdev772/br_panel/internal/githubapp"
 	"github.com/viniciusdev772/br_panel/internal/monitor"
+	"github.com/viniciusdev772/br_panel/internal/node"
 	"github.com/viniciusdev772/br_panel/internal/nodeenv"
 	"github.com/viniciusdev772/br_panel/internal/secretbox"
 	"github.com/viniciusdev772/br_panel/internal/settings"
@@ -86,6 +87,11 @@ type Server struct {
 	hubOn    bool                   // the agents' listener is open
 	runCtx   context.Context        // lives as long as Run: background work started by a request uses it
 	detectIP func() (string, error) // the interface IPv4 when public; tests replace it
+
+	// vários servidores: this machine's side of the private WireGuard network (node.Local; nil in
+	// tests, which never touch the host's network) and the lock of its configuration.
+	wgSelf node.Node
+	wgMu   sync.Mutex
 }
 
 // New builds a Server on top of an open store, loading the saved settings.
@@ -104,6 +110,7 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 	s := &Server{cfg: cfg, store: st, auth: auth.New(), hookFails: auth.New(), notifyQ: make(chan store.Event, notifyQueue), detectIP: cloudflare.ServerIP}
 	s.auth.Persist(st) // sessions survive a restart (every panel update restarts it)
 	s.dep = deploy.New(st, cfg.DataDir, s.settings, s.githubApp)
+	s.dep.Servers, s.wgSelf = s.serverNode, node.Local{} // vários servidores (docs/adr/0010)
 	s.node = nodeenv.New(filepath.Join(cfg.DataDir, "nvm"), func() string { return s.settings().AppUser }, func() string { return s.settings().NodeVersion })
 	s.dep.Node = s.node
 	s.dbm = dbengine.New(st, cfg.DataDir, s.settings)
@@ -361,12 +368,24 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /databases/{name}/backups/{file}", s.protected(s.handleDBBackupDownload))
 	mux.HandleFunc("POST /databases/{name}/{action}", s.protected(s.handleDBAction))
 	mux.HandleFunc("POST /apps/{name}/{action}", s.protected(s.handleAction))
+	// interface nova: assistente "Novo projeto" (só leitura; cria pela mesma POST /apps)
+	mux.HandleFunc("GET /api/v1/new-project", s.protected(s.handleNewProjectInfo))
 	mux.Handle("GET /app/", s.app.handler()) // public static files: every screen asks /api/v1/session first
 	mux.HandleFunc("GET /api/v1/session", s.handleSession)
 	mux.HandleFunc("GET /api/v1/events", s.protected(s.handleEvents))
 	mux.HandleFunc("GET /api/v1/servers", s.protected(s.handleAPIServers))
+	// Modelos prontos (new interface): the catalog with everything the install screen asks.
+	mux.HandleFunc("GET /api/v1/templates", s.protected(s.handleAPITemplateCatalog))
+	// Bancos de dados (interface nova): leitura sem segredos; a senha só sai em /secrets.
+	mux.HandleFunc("GET /api/v1/database-kinds", s.protected(s.handleAPIDatabaseKinds))
+	mux.HandleFunc("GET /api/v1/databases/{name}", s.protected(s.handleAPIDatabase))
+	mux.HandleFunc("GET /api/v1/databases/{name}/secrets", s.protected(s.handleAPIDatabaseSecrets))
 	mux.HandleFunc("POST /servers/invite", s.protected(s.handleServerInvite))
+	mux.HandleFunc("POST /servers/ssh/check", s.protected(s.handleSSHCheck))
+	mux.HandleFunc("POST /servers/ssh/install", s.protected(s.handleSSHInstall))
 	mux.HandleFunc("POST /servers/{name}/delete", s.protected(s.handleServerDelete))
+	// Settings screens of the new interface (read only; changes go through the existing POST routes).
+	mux.HandleFunc("GET /api/v1/settings", s.protected(s.handleAPISettings))
 	return securityHeaders(jsonAPI(s.gate(s.cliAuth(mux))))
 }
 

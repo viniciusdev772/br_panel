@@ -74,6 +74,7 @@ func appFromFormFor(r *http.Request, name string, old *store.App) (store.App, er
 	if a.Branch == "" {
 		a.Branch = "main"
 	}
+	a.Node = formNode(r, old)
 	if old != nil {
 		a.Runtime = old.Runtime
 	} else {
@@ -157,6 +158,9 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		err = s.checkDockerRefs(a)
 	}
 	if err == nil {
+		err = s.checkAppNode(a, nil)
+	}
+	if err == nil {
 		if _, exists := s.store.Get(a.Name); exists {
 			err = errors.New("já existe uma aplicação com esse nome")
 		} else if s.domainTaken(a.Domain, a.Name) {
@@ -173,7 +177,7 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.Port == 0 {
-		a.Port = s.dep.PickPortRange("", a.Slots())
+		a.Port = s.dep.PickPortRangeOn(a.Node, "", a.Slots())
 	}
 	if err := s.store.Create(a); err != nil {
 		http.Error(w, "erro ao salvar", http.StatusInternalServerError)
@@ -256,6 +260,9 @@ func (s *Server) handleEdit(w http.ResponseWriter, r *http.Request) {
 			err = errors.Join(s.checkDockerRefs(a), checkPortDomains(old.Web, a.Docker.Publish))
 		}
 	}
+	if err == nil {
+		err = s.checkAppNode(a, &old)
+	}
 	if err == nil && s.domainTaken(a.Domain, a.Name) {
 		err = errors.New("domínio já usado por outra aplicação")
 	}
@@ -273,11 +280,17 @@ func (s *Server) handleEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.Port == 0 {
-		a.Port = s.dep.PickPortRange(a.Name, a.Slots())
+		a.Port = s.dep.PickPortRangeOn(a.Node, a.Name, a.Slots())
 	}
 	if err := s.store.UpdateConfig(a); err != nil {
 		http.Error(w, "erro ao salvar", http.StatusInternalServerError)
 		return
+	}
+	if a.Node != old.Node { // checkAppNode allowed it: nothing was published yet
+		if err := s.store.SetNode(a.Name, a.Node); err != nil {
+			http.Error(w, "erro ao salvar", http.StatusInternalServerError)
+			return
+		}
 	}
 	http.Redirect(w, r, "/apps/"+a.Name+"?msg=Configura%C3%A7%C3%A3o+salva.+Fa%C3%A7a+um+novo+deploy+para+aplicar.", http.StatusSeeOther)
 }

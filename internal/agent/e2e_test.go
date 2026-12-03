@@ -67,7 +67,7 @@ func (r *fakeReg) forget(name string) {
 	}
 }
 
-func startHub(t *testing.T) (*cluster.Hub, *fakeReg, string) {
+func startHub(t *testing.T, onConnect ...func(string)) (*cluster.Hub, *fakeReg, string) {
 	t.Helper()
 	id, err := cluster.LoadOrCreate(filepath.Join(t.TempDir(), "cluster"))
 	if err != nil {
@@ -76,6 +76,9 @@ func startHub(t *testing.T) (*cluster.Hub, *fakeReg, string) {
 	reg := &fakeReg{invites: map[string]string{}, nodes: map[string]string{}, seen: map[string]node.Hello{}}
 	root := t.TempDir()
 	hub := &cluster.Hub{ID: id, Reg: reg, Roots: []string{root}, Fail: func(string) { reg.mu.Lock(); reg.fails++; reg.mu.Unlock() }}
+	if len(onConnect) > 0 {
+		hub.OnConnect = onConnect[0]
+	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -98,7 +101,8 @@ func invite(reg *fakeReg, name string) string {
 }
 
 func TestJoinTunnelAndRemoval(t *testing.T) {
-	hub, reg, addr := startHub(t)
+	connected := make(chan string, 4)
+	hub, reg, addr := startHub(t, func(n string) { connected <- n })
 	tok := invite(reg, "srv2")
 	dir := t.TempDir()
 
@@ -141,6 +145,14 @@ func TestJoinTunnelAndRemoval(t *testing.T) {
 			t.Fatal("o agente não abriu o túnel")
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+	select { // the panel hears about every tunnel that opens (it sets up WireGuard then)
+	case n := <-connected:
+		if n != "srv2" {
+			t.Fatalf("OnConnect: %q", n)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("OnConnect não foi chamado")
 	}
 	srv := hub.Node("srv2")
 	file := filepath.Join(cfg.Roots[0], "env", "site.env")

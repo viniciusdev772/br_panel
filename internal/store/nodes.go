@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -18,6 +19,82 @@ type Node struct {
 	Version  string    `json:"version"`
 	Created  time.Time `json:"created_at"`
 	LastSeen time.Time `json:"last_seen"`
+	// WGIP is the server's address in the private WireGuard network (10.77.0.N, no prefix) and
+	// WGPubKey its WireGuard public key; both empty until the network was set up.
+	WGIP     string `json:"wg_ip"`
+	WGPubKey string `json:"-"`
+}
+
+// WGNet is the private network between the servers; the panel's own server is WGHub.
+const (
+	WGNet = "10.77.0.0/24"
+	WGHub = "10.77.0.1"
+)
+
+// ErrWGFull means the private network has no free address left.
+var ErrWGFull = errors.New("a rede privada não tem mais endereços livres (máximo de 253 servidores)")
+
+// AssignWGIP gives the server its address in the private network, keeping the one it already has.
+func (s *Store) AssignWGIP(name string) (string, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	var cur string
+	if err := tx.QueryRow(`SELECT wg_ip FROM nodes WHERE name = ?`, name).Scan(&cur); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", ErrNotFound
+		}
+		return "", err
+	}
+	if cur != "" {
+		return cur, nil
+	}
+	taken := map[string]bool{WGHub: true}
+	rows, err := tx.Query(`SELECT wg_ip FROM nodes WHERE wg_ip != ''`)
+	if err != nil {
+		return "", err
+	}
+	for rows.Next() {
+		var ip string
+		if rows.Scan(&ip) == nil {
+			taken[ip] = true
+		}
+	}
+	rows.Close()
+	for i := 2; i <= 254; i++ {
+		ip := fmt.Sprintf("10.77.0.%d", i)
+		if taken[ip] {
+			continue
+		}
+		if _, err := tx.Exec(`UPDATE nodes SET wg_ip = ? WHERE name = ?`, ip, name); err != nil {
+			return "", err
+		}
+		return ip, tx.Commit()
+	}
+	return "", ErrWGFull
+}
+
+// SetNodeWGKey records the WireGuard public key the server reported.
+func (s *Store) SetNodeWGKey(name, pubkey string) error {
+	_, err := s.db.Exec(`UPDATE nodes SET wg_pubkey = ? WHERE name = ?`, pubkey, name)
+	return err
+}
+
+// NodeApps lists the apps and the databases that run on the server called name.
+func (s *Store) NodeApps(name string) (apps, dbs []string) {
+	for _, a := range s.List() {
+		if a.Node == name {
+			apps = append(apps, a.Name)
+		}
+	}
+	for _, d := range s.ListDatabases() {
+		if d.Node == name {
+			dbs = append(dbs, d.Name)
+		}
+	}
+	return apps, dbs
 }
 
 // ErrInvite means the invitation does not exist, was used or expired.
@@ -88,8 +165,8 @@ func (s *Store) GetNode(name string) (Node, bool) {
 func (s *Store) nodeWhere(cond string, arg any) (Node, bool) {
 	var n Node
 	var created, seen int64
-	err := s.db.QueryRow(`SELECT name, cert_fp, public_ip, hostname, os, arch, version, created_at, last_seen FROM nodes WHERE `+cond, arg).
-		Scan(&n.Name, &n.CertFP, &n.PublicIP, &n.Hostname, &n.OS, &n.Arch, &n.Version, &created, &seen)
+	err := s.db.QueryRow(`SELECT name, cert_fp, public_ip, hostname, os, arch, version, created_at, last_seen, wg_ip, wg_pubkey FROM nodes WHERE `+cond, arg).
+		Scan(&n.Name, &n.CertFP, &n.PublicIP, &n.Hostname, &n.OS, &n.Arch, &n.Version, &created, &seen, &n.WGIP, &n.WGPubKey)
 	if err != nil {
 		return Node{}, false
 	}
@@ -99,7 +176,7 @@ func (s *Store) nodeWhere(cond string, arg any) (Node, bool) {
 
 // ListNodes returns the other servers, by name.
 func (s *Store) ListNodes() []Node {
-	rows, err := s.db.Query(`SELECT name, cert_fp, public_ip, hostname, os, arch, version, created_at, last_seen FROM nodes ORDER BY name`)
+	rows, err := s.db.Query(`SELECT name, cert_fp, public_ip, hostname, os, arch, version, created_at, last_seen, wg_ip, wg_pubkey FROM nodes ORDER BY name`)
 	if err != nil {
 		return nil
 	}
@@ -108,7 +185,7 @@ func (s *Store) ListNodes() []Node {
 	for rows.Next() {
 		var n Node
 		var created, seen int64
-		if rows.Scan(&n.Name, &n.CertFP, &n.PublicIP, &n.Hostname, &n.OS, &n.Arch, &n.Version, &created, &seen) == nil {
+		if rows.Scan(&n.Name, &n.CertFP, &n.PublicIP, &n.Hostname, &n.OS, &n.Arch, &n.Version, &created, &seen, &n.WGIP, &n.WGPubKey) == nil {
 			n.Created, n.LastSeen = time.Unix(created, 0), time.Unix(seen, 0)
 			out = append(out, n)
 		}

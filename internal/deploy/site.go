@@ -55,7 +55,7 @@ func (d *Deployer) publishSite(ctx context.Context, log io.Writer, a store.App) 
 	for _, x := range a.Web.Domains {
 		d.ensureDNS(ctx, log, x.Name)
 	}
-	return d.nginx().Ensure(ctx, log, siteFor(a))
+	return d.nginx().Ensure(ctx, log, d.site(a))
 }
 
 // ApplySite puts the saved site options of the app into nginx without a deploy. It reports whether
@@ -72,7 +72,7 @@ func (d *Deployer) ApplySite(a store.App, withCerts bool) (bool, error) {
 	if !withCerts {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		return true, d.nginx().Reload(ctx, io.Discard, siteFor(a))
+		return true, d.nginx().Reload(ctx, io.Discard, d.site(a))
 	}
 	go func() {
 		log := io.Writer(io.Discard)

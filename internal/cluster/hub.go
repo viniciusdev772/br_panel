@@ -69,6 +69,9 @@ type Hub struct {
 	// Locked and Fail share the login lockout: guessing invitations costs the same as passwords.
 	Locked func(ip string) bool
 	Fail   func(ip string)
+	// OnConnect runs, in a goroutine of its own, every time a server's tunnel opens: the panel sets
+	// up the private network then (the agent's address and key may have changed while it was away).
+	OnConnect func(name string)
 
 	mu       sync.Mutex
 	sessions map[string]*tunnel
@@ -210,6 +213,9 @@ func (h *Hub) handleTunnel(w http.ResponseWriter, r *http.Request) {
 	ip := clientIP(r)
 	h.attach(name, &tunnel{sess: sess, ip: ip})
 	go h.heartbeat(name, sess, ip)
+	if h.OnConnect != nil {
+		go h.OnConnect(name)
+	}
 }
 
 // bufConn reads first what the HTTP server already buffered after the request.
@@ -372,6 +378,13 @@ func (h *Hub) handleScript(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
 	_ = installScript.Execute(w, map[string]string{"Panel": r.Host, "Pin": h.ID.Pin()})
+}
+
+// InstallCommandRoot is the same command for a shell that is already root, or that the caller wraps
+// in sudo itself (the SSH install): without the `sudo` in the pipe, whose stdin is the script and
+// so could never read a password.
+func (h *Hub) InstallCommandRoot(addr, token string) string {
+	return fmt.Sprintf("curl -fsSk --pinnedpubkey '%s' https://%s/agent/install.sh | sh -s -- %s", h.ID.Pin(), addr, token)
 }
 
 // InstallCommand is what the user pastes on the new server (addr is host:port of the listener).

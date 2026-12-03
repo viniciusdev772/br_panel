@@ -55,6 +55,23 @@ func TestDetectNode(t *testing.T) {
 	}
 }
 
+func TestDetectNodeFramework(t *testing.T) {
+	cases := []struct{ pkg, want string }{
+		{`{"dependencies":{"next":"15","react":"19"}}`, "Next.js"},
+		{`{"dependencies":{"nuxt":"3"},"devDependencies":{"vite":"5"}}`, "Nuxt"},
+		{`{"devDependencies":{"vite":"5"}}`, "Vite"},
+		{`{"dependencies":{"express":"4"},"scripts":{"start":"node index.js"}}`, "Express"},
+		{`{"dependencies":{"left-pad":"1"}}`, ""},
+		{`{"dependencies":{"<script>":"1"}}`, ""},
+	}
+	for _, c := range cases {
+		d := Detect(project(t, map[string]string{"package.json": c.pkg}))
+		if d == nil || d.Framework != c.want {
+			t.Errorf("%s: framework %+v, quero %q", c.pkg, d, c.want)
+		}
+	}
+}
+
 func TestDetectNodeRejectsUnsafeMain(t *testing.T) {
 	d := Detect(project(t, map[string]string{"package.json": `{"main":"x.js; rm -rf /"}`}))
 	if d == nil || d.Start != "" || !strings.Contains(strings.Join(d.Notes, " "), "informe") {

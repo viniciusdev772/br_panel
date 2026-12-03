@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -116,10 +117,12 @@ type Deployer struct {
 	Settings func() settings.Settings
 	GitHub   func() *githubapp.Client
 	Node     *nodeenv.Installer // installs Node.js (nvm) when a project needs it; may be nil
-	// Server is the machine apps run on (docs/adr/0010). New sets node.Local; with several servers
-	// serverFor picks the app's own.
+	// Server is the panel's own machine (docs/adr/0010): New sets node.Local, tests a fake.
 	Server node.Node
-	Cache  *buildcache.Cache // package cache shared by every build; nil leaves the tools on their own caches
+	// Servers returns the other server called name (an app's Node); server.New sets it from the
+	// agents' hub. nil, or a nil answer, means the server cannot be reached.
+	Servers func(name string) node.Node
+	Cache   *buildcache.Cache // package cache shared by every build; nil leaves the tools on their own caches
 	// Docker yields the Engine API client for the socket in the settings. New sets it; tests assign
 	// a client that points at dockertest. Nothing in the systemd runtime calls it.
 	Docker func() *docker.Client
@@ -169,7 +172,17 @@ func New(st *store.Store, dataDir string, set func() settings.Settings, gh func(
 }
 
 // serverFor is the server the app runs on.
-func (d *Deployer) serverFor(store.App) node.Node { return d.Server }
+func (d *Deployer) serverFor(a store.App) node.Node {
+	if !a.Remote() {
+		return d.Server
+	}
+	if d.Servers != nil {
+		if n := d.Servers(a.Node); n != nil {
+			return n
+		}
+	}
+	return offline(a.Node)
+}
 
 func (d *Deployer) unitFile(app string, k int) string {
 	return filepath.Join(d.Settings().UnitDir, systemd.ReplicaUnitName(app, k))
@@ -267,7 +280,7 @@ func (d *Deployer) buildEnv(a store.App, useCache bool) ([]string, error) {
 	if a.Port > 0 {
 		env = append(env, fmt.Sprintf("PORT=%d", a.Port))
 	}
-	env = append(env, "HOST="+ListenHost(a))
+	env = append(env, "HOST="+d.listenHost(a))
 	if useCache {
 		env = append(env, d.Cache.Env()...)
 	}
@@ -440,6 +453,9 @@ func (d *Deployer) deploy(ctx context.Context, a store.App, log io.Writer, opts 
 	a.Replicas = max(a.Replicas, 1)
 	if opts.rollbackTo > 0 { // never touches the network, the checkout or the build
 		return d.rollback(ctx, a, opts.rollbackTo, log)
+	}
+	if a.Remote() {
+		return d.deployRemote(ctx, a, log, opts)
 	}
 	useCache := false
 	// Containers get their caches from BuildKit mounts in the image build, not from the host.
@@ -674,11 +690,15 @@ func (d *Deployer) writeInstance(a store.App, k int, m mountSetup) error {
 	return srv.WriteFile(d.unitFile(a.Name, k), []byte(unit.Render()), 0o644)
 }
 
-// siteFor is the nginx vhost of an app with its current instances.
-func siteFor(a store.App) nginx.Site {
-	site := nginx.Site{Key: a.Name, Domain: a.Domain, Upstream: fmt.Sprintf("127.0.0.1:%d", a.InstancePort(0)), RateLimit: a.RateLimit, Gzip: true}
+// siteFor is the nginx vhost of an app of this server with its current instances.
+func siteFor(a store.App) nginx.Site { return siteAt(a, "127.0.0.1") }
+
+// siteAt is the vhost of an app whose instances listen on host (an app on another server: its
+// address in the private network).
+func siteAt(a store.App, host string) nginx.Site {
+	site := nginx.Site{Key: a.Name, Domain: a.Domain, Upstream: net.JoinHostPort(host, strconv.Itoa(a.InstancePort(0))), RateLimit: a.RateLimit, Gzip: true}
 	for k := 0; k < max(a.Replicas, 1); k++ {
-		site.Upstreams = append(site.Upstreams, fmt.Sprintf("127.0.0.1:%d", a.InstancePort(k)))
+		site.Upstreams = append(site.Upstreams, net.JoinHostPort(host, strconv.Itoa(a.InstancePort(k))))
 	}
 	applyWeb(&site, a.Web)
 	return site
@@ -702,7 +722,7 @@ func (d *Deployer) restartInstances(ctx context.Context, a store.App, log io.Wri
 		if err := srv.Systemctl(ctx, log, "restart", u); err != nil {
 			return fmt.Errorf("systemctl restart: %w", err)
 		}
-		if len(units) > 1 && !srv.Listening(ctx, a.InstancePort(k), instanceReadyTimeout) {
+		if len(units) > 1 && !srv.Listening(ctx, d.instanceHost(a), a.InstancePort(k), instanceReadyTimeout) {
 			fmt.Fprintf(log, "AVISO: a instância %d não respondeu na porta %d em %s; seguindo para a próxima.\n", k, a.InstancePort(k), instanceReadyTimeout)
 		}
 	}
@@ -749,7 +769,7 @@ func (d *Deployer) envFileContent(a store.App, port int, m mountSetup) string {
 	if port > 0 {
 		b.WriteString(systemd.EnvFileLine("PORT", fmt.Sprint(port)))
 	}
-	b.WriteString(systemd.EnvFileLine("HOST", ListenHost(a)))
+	b.WriteString(systemd.EnvFileLine("HOST", d.listenHost(a)))
 	// systemd would use the account's /home/<user>, which does not exist for a system user, and
 	// corepack/npm/pip fail with EACCES creating their cache there (same reason as buildEnv).
 	b.WriteString(systemd.EnvFileLine("HOME", d.Paths.AppDir(a.Name)))
@@ -807,6 +827,13 @@ func (d *Deployer) Remove(name string) error {
 		}
 	}
 	_ = d.nginx().Remove(context.Background(), io.Discard, name)
+	if a.Remote() {
+		// The checkout lives on the app's server; the units are already gone, so a failure here
+		// only leaves files behind (said in the activity feed).
+		if err := d.serverFor(a).RemoveAll(d.Paths.AppDir(name)); err != nil {
+			d.Store.AddEvent("app", name, fmt.Sprintf("Não consegui apagar a pasta da aplicação no servidor %s: %v", a.Node, err))
+		}
+	}
 	d.discard(name, d.Paths.AppDir(name), d.Paths.VolumesDir(name), d.Paths.FilesDir(name), d.Paths.VolumeBackupDir(name))
 	return d.Store.Delete(name)
 }

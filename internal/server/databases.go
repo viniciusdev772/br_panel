@@ -115,7 +115,11 @@ func (s *Server) handleDBCreate(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(r.PostFormValue("name"))
 	runtime := strings.TrimSpace(r.PostFormValue("runtime"))
 	version := strings.TrimSpace(r.PostFormValue("version"))
-	if _, err := s.dbm.CreateWith(name, kind, dbengine.CreateOpts{Runtime: runtime, Version: version}); err != nil {
+	err := checkDatabaseNode(r)
+	if err == nil {
+		_, err = s.dbm.CreateWith(name, kind, dbengine.CreateOpts{Runtime: runtime, Version: version})
+	}
+	if err != nil {
 		kinds := s.dbm.Kinds()
 		w.WriteHeader(http.StatusUnprocessableEntity)
 		s.render(w, r, "database_new", s.dbFormPage(kinds, selectedKind(kinds, string(kind)), runtime, name, version, err.Error()))

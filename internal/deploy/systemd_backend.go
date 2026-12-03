@@ -24,6 +24,14 @@ type systemdBackend struct{ d *Deployer }
 func (b systemdBackend) build(ctx context.Context, rc *runCtx) (artifact, error) {
 	d, a, log := b.d, rc.app, rc.log
 	build := a.BuildCmd
+	if a.Remote() {
+		// The build runs on the app's server, without the shared cache and the lockfile shortcut
+		// (both are folders of this server).
+		if build == "" {
+			return artifact{}, nil
+		}
+		return artifact{}, d.runOn(ctx, d.serverFor(a), log, rc.proj, rc.env, "/bin/sh", "-c", build)
+	}
 	plan := planDeps(build, rc.proj, rc.src, depsExtra(d.Settings().NodeVersion, rc.env), d.savedDeps(a.Name))
 	switch {
 	case plan.skip:
@@ -111,14 +119,14 @@ func (b systemdBackend) scale(ctx context.Context, a store.App, n int, log io.Wr
 			}
 		}
 		for k := old; k < n; k++ {
-			if !d.serverFor(a).Listening(ctx, a.InstancePort(k), instanceReadyTimeout) {
+			if !d.serverFor(a).Listening(ctx, d.instanceHost(a), a.InstancePort(k), instanceReadyTimeout) {
 				d.removeSurplusInstances(ctx, log, a)
 				return fmt.Errorf("a instância %d não respondeu na porta %d em %s", k, a.InstancePort(k), instanceReadyTimeout)
 			}
 		}
 	}
 	if a.Domain != "" {
-		if err := d.nginx().Reload(ctx, log, siteFor(grown)); err != nil {
+		if err := d.nginx().Reload(ctx, log, d.site(grown)); err != nil {
 			if n > old {
 				d.removeSurplusInstances(ctx, log, a)
 			}

@@ -36,6 +36,7 @@ func newTestServer(t *testing.T) (*Server, http.Handler) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	s.wgSelf = nil // never touch the host's network from a test
 	s.announceSetup()
 	return s, s.routes()
 }
