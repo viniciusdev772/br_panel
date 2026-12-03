@@ -94,6 +94,14 @@ type DBInfo struct {
 	Created  string   `json:"created_at"`
 	UsedBy   []string `json:"used_by"`
 	Refs     []string `json:"refs"`
+	// Engine version, its end-of-life warning ("ended" or "soon" with the date), the PostgreSQL
+	// extensions turned on and the limits (0 = none).
+	Version    string   `json:"version,omitempty"`
+	EOL        string   `json:"eol,omitempty"`
+	EOLDate    string   `json:"eol_date,omitempty"`
+	Extensions []string `json:"extensions,omitempty"`
+	MemoryMB   int      `json:"memory_mb"`
+	CPUPercent int      `json:"cpu_percent"`
 }
 
 // TemplateInfo is the JSON the panel serves at /api/templates: one installable app.

@@ -19,7 +19,7 @@ var (
 
 	confirm = set("apps create", "apps set", "apps deploy", "apps rollback", "apps start", "apps stop", "apps restart", "apps delete",
 		"apps env-set", "apps env-unset", "apps domain-add", "apps domain-remove", "apps maintenance", "apps limits",
-		"dbs create", "dbs start", "dbs stop", "dbs restart", "dbs backup", "dbs delete",
+		"dbs create", "dbs extension", "dbs limits", "dbs start", "dbs stop", "dbs restart", "dbs backup", "dbs delete",
 		"apps job-add", "apps job-run", "apps job-remove", "templates install", "cache prune", "cache clear", "docker install", "docker registry-remove", "docker prune",
 		"notify test", "notify remove", "servers invite", "servers remove", "servers drain", "servers update", "apps move", "backup-target test", "backup-target remove", "backup-target use", "backup-target fetch")
 
