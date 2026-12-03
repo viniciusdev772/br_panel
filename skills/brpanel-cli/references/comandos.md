@@ -177,6 +177,14 @@ serviço: não há `--replicas` nem autoscale. Se a versão nova não subir, a a
 | `notify test NOME` | Envia uma mensagem de teste e diz se chegou | | `brpanel notify test equipe` |
 | `notify remove NOME` | Remove o canal | `--yes` obrigatório | `brpanel notify remove equipe --yes` |
 
+## Servidores
+
+| Comando | Para quê | Opções | Exemplo |
+|---|---|---|---|
+| `servers list` | Lista este servidor e os outros ligados ao painel (ligado ou sem contato, IP, processador, memória, disco) e os convites pendentes | | `brpanel servers list` |
+| `servers invite NOME` | Cria um convite de uso único (vale 1 hora) e mostra o comando para colar como root na VPS nova. O convite é um segredo | | `brpanel servers invite loja2` |
+| `servers remove NOME` | Tira o servidor do painel e corta o acesso do agente dele; não apaga nada na VPS | `--yes` obrigatório | `brpanel servers remove loja2 --yes` |
+
 ## Backups no S3
 
 | Comando | Para quê | Opções | Exemplo |

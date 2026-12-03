@@ -114,6 +114,9 @@ func (s *Server) panelHost(r *http.Request) string {
 			return ip
 		}
 	}
+	if viaCLI(r) && !hasBearer(r) { // on the local socket Host is a placeholder, not an address
+		return ""
+	}
 	if h, _, err := net.SplitHostPort(r.Host); err == nil {
 		return h
 	}
@@ -189,6 +192,11 @@ func (s *Server) handleServerInvite(w http.ResponseWriter, r *http.Request) {
 		fail("Já existe um servidor com esse nome.")
 		return
 	}
+	host := s.panelHost(r)
+	if host == "" {
+		fail("Não foi possível descobrir o endereço público deste servidor. Informe o IP público em Configurações e tente de novo.")
+		return
+	}
 	if err := s.startHub(s.hubCtx()); err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		writeJSON(w, inviteResult{Error: err.Error()})
@@ -201,7 +209,7 @@ func (s *Server) handleServerInvite(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, inviteResult{Error: "Não foi possível criar o convite."})
 		return
 	}
-	addr := net.JoinHostPort(s.panelHost(r), strconv.Itoa(s.settings().ClusterPortN()))
+	addr := net.JoinHostPort(host, strconv.Itoa(s.settings().ClusterPortN()))
 	s.store.AddEvent("app", name, "Convite de servidor criado")
 	writeJSON(w, inviteResult{OK: true, Name: name, Command: s.hub.InstallCommand(addr, token), Expires: exp.Format(time.RFC3339)})
 }
