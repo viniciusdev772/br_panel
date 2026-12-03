@@ -85,7 +85,9 @@ export function ConnectTab({ db }: { db: DBDetail }) {
         help={
           db.public
             ? "Use estes dados em um programa no seu computador ou em outro servidor."
-            : "Hoje o banco só aceita conexões do próprio servidor. Para conectar de fora, ligue o acesso externo em Avançado."
+            : db.node
+              ? `Este banco roda no servidor ${db.node} e só aceita conexões da rede privada entre os seus servidores. O endereço abaixo é o privado.`
+              : "Hoje o banco só aceita conexões do próprio servidor. Para conectar de fora, ligue o acesso externo em Avançado."
         }
       >
         <dl className="grid grid-cols-1 items-center gap-x-6 gap-y-0.5 sm:grid-cols-[auto_1fr] sm:gap-y-2.5">

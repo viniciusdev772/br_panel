@@ -11,6 +11,7 @@ import { act, errorText } from "@/lib/api";
 import type { AppDetail } from "@/lib/types";
 import { Console, DeployHook, Tasks } from "./advanced";
 import { appPath, saveConfig, serviceAction } from "./config";
+import { MoveApp } from "./move";
 
 const text = (n: number) => (n ? String(n) : "");
 const num = (s: string) => Number.parseInt(s.trim(), 10) || 0;
@@ -152,6 +153,8 @@ export function SettingsTab({ app, refresh }: { app: AppDetail; refresh: () => u
           <Done message={done} />
         </div>
       </div>
+
+      <MoveApp app={app} refresh={refresh} />
 
       <details className="rounded-[14px] border border-border bg-surface p-4 sm:p-5">
         <summary className="cursor-pointer text-[15px] font-semibold select-none">Avançado: publicar por CI, console e tarefas agendadas</summary>

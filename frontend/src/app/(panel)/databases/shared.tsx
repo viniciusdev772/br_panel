@@ -19,6 +19,7 @@ export type Kind = {
   can_install: boolean;
   installing: boolean;
   install_note?: string;
+  remote: boolean; // can run on another server
   docker: boolean;
   docker_image?: string;
   version?: string;
@@ -39,6 +40,7 @@ export type DBDetail = {
   badge: string;
   version?: string;
   runtime: "systemd" | "docker";
+  node?: string; // server it runs on: "" = this one
   image?: string;
   port: number;
   status: string;

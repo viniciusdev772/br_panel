@@ -64,6 +64,7 @@ export function DatabaseView() {
             {data.version ? ` ${data.version}` : ""}
             {data.runtime === "docker" ? " · contêiner" : ""} · porta {data.port}
           </p>
+          <p className="text-[13px] text-muted">{data.node ? `Servidor: ${data.node}` : "Este servidor"}</p>
           <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
             <Status view={status} />
             {data.busy && <span className="text-[13px] text-warning">{data.busy} em andamento…</span>}
