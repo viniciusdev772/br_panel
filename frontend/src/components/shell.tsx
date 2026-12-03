@@ -19,7 +19,6 @@ const nav: NavItem[] = [
 
 // Still on the classic pages: plain links, outside /app.
 const classic = [
-  { href: "/apps/new", label: "Novo projeto" },
   { href: "/templates", label: "Modelos prontos" },
   { href: "/settings", label: "Configurações" },
 ];
@@ -47,12 +46,12 @@ export function Shell({ user, children }: { user?: string; children: ReactNode }
         <Link href="/" className="px-2" aria-label="BR Panel, início">
           <Logo />
         </Link>
-        <a href="/apps/new" className="no-underline">
+        <Link href="/new/" className="no-underline" aria-current={path.startsWith("/new") ? "page" : undefined}>
           <Button fullWidth className="justify-start">
             <Plus className="size-4" />
             Novo projeto
           </Button>
-        </a>
+        </Link>
         <nav aria-label="Principal" className="flex flex-col gap-0.5">
           {nav.map((item) => (
             <NavLink key={item.href} item={item} current={active(path, item.href)} />
@@ -60,7 +59,7 @@ export function Shell({ user, children }: { user?: string; children: ReactNode }
         </nav>
         <div className="flex flex-col gap-0.5">
           <p className="px-3 pb-1 text-[12.5px] font-medium text-muted">Na interface clássica</p>
-          {classic.slice(1).map((c) => (
+          {classic.map((c) => (
             <a key={c.href} href={c.href} className="flex items-center justify-between rounded-[10px] px-3 py-2 text-muted no-underline transition-colors hover:bg-default hover:text-foreground">
               {c.label}
               <ArrowUpRight className="size-3.5" aria-hidden="true" />
@@ -96,10 +95,14 @@ export function Shell({ user, children }: { user?: string; children: ReactNode }
         {nav.map((item) => (
           <BottomLink key={item.href} item={item} current={active(path, item.href)} />
         ))}
-        <a href="/apps/new" className="flex flex-1 flex-col items-center justify-center gap-1 text-[12px] font-medium text-accent no-underline">
+        <Link
+          href="/new/"
+          aria-current={path.startsWith("/new") ? "page" : undefined}
+          className="flex flex-1 flex-col items-center justify-center gap-1 text-[12px] font-medium text-accent no-underline"
+        >
           <Plus className="size-5" aria-hidden="true" />
           Novo projeto
-        </a>
+        </Link>
       </nav>
     </div>
   );
