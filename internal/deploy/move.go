@@ -1,0 +1,162 @@
+package deploy
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+
+	"github.com/viniciusdev772/br_panel/internal/node"
+	"github.com/viniciusdev772/br_panel/internal/store"
+	"github.com/viniciusdev772/br_panel/internal/templates"
+)
+
+// Moving an app to another server (docs/adr/0010) is a deploy on the destination followed by the
+// cleanup of the old server. The order is what keeps the site up: the old instances keep running
+// and Nginx keeps pointing at them until the new ones answer on their port (the vhost is
+// published last, like in any deploy); only then are the old units and files removed. A failure
+// before that puts the app back on its old server and removes what was started on the new one.
+
+// moveOp is the "this deploy is a move" variation of a deploy run.
+type moveOp struct {
+	to   string      // destination server ("" = the panel's own)
+	done func(error) // called once, with the outcome of the whole move
+}
+
+// moveState is what a move remembers between its steps.
+type moveState struct {
+	old, cur store.App
+}
+
+// Movable says why the app cannot change server at all (nil = it can). The reasons are written
+// for the person: what is in the way and what to do about it.
+func (d *Deployer) Movable(a store.App) error {
+	if a.IsDocker() {
+		return errors.New("apps Docker ainda não mudam de servidor; crie a aplicação de novo no servidor desejado")
+	}
+	if _, tpl := templates.ForRepo(a.Repo); tpl || strings.HasPrefix(a.Repo, templates.RefPrefix) {
+		return errors.New("aplicações de modelo (n8n, Uptime Kuma…) ainda ficam no servidor onde foram instaladas")
+	}
+	if len(d.Store.ListMounts(a.Name)) > 0 {
+		return errors.New("a aplicação usa pasta guardada ou arquivo montado, que ainda não são copiados entre servidores; faça o backup da pasta, mova a aplicação e restaure o backup no servidor novo")
+	}
+	return nil
+}
+
+// CheckMove validates moving a to the server called to ("" or node.LocalName = the panel's own).
+func (d *Deployer) CheckMove(a store.App, to string) error {
+	if to == node.LocalName {
+		to = ""
+	}
+	if err := d.Movable(a); err != nil {
+		return err
+	}
+	if to == a.Node {
+		return errors.New("a aplicação já está nesse servidor")
+	}
+	if to != "" {
+		if _, ok := d.Store.GetNode(to); !ok {
+			return fmt.Errorf("o servidor %q não existe; veja a lista em Servidores", to)
+		}
+		if _, err := d.remoteUser(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Move changes the server of the app. A published app is deployed on the destination in the
+// background (done, when not nil, receives the outcome); an app that never ran just changes its
+// setting. The error is a validation failure, in Portuguese.
+func (d *Deployer) Move(name, to string, done func(error)) error {
+	if to == node.LocalName {
+		to = ""
+	}
+	a, ok := d.Store.Get(name)
+	if !ok {
+		return errors.New("aplicação não encontrada")
+	}
+	if err := d.CheckMove(a, to); err != nil {
+		return err
+	}
+	if !d.backendFor(a).published(a) && a.LastDeploy.IsZero() {
+		if err := d.Store.SetNode(name, to); err != nil {
+			return err
+		}
+		d.Store.AddEvent("app", name, "Aplicação movida para "+serverLabel(to))
+		if done != nil {
+			done(nil)
+		}
+		return nil
+	}
+	if !d.start(name, "mudança para "+serverLabel(to), startOpts{move: &moveOp{to: to, done: done}}) {
+		return errors.New("há um deploy desta aplicação em andamento; espere terminar e tente de novo")
+	}
+	return nil
+}
+
+func serverLabel(n string) string {
+	if n == "" {
+		return "este servidor"
+	}
+	return n
+}
+
+// beginMove points the app at its destination for the deploy that follows.
+func (d *Deployer) beginMove(a store.App, to string, log io.Writer) (moveState, error) {
+	if err := d.CheckMove(a, to); err != nil {
+		return moveState{}, err
+	}
+	cur := a
+	cur.Node = to
+	if err := d.Store.SetNode(a.Name, to); err != nil {
+		return moveState{}, err
+	}
+	fmt.Fprintf(log, "movendo de %s para %s: a aplicação antiga continua no ar até a nova responder\n", serverLabel(a.Node), serverLabel(to))
+	return moveState{old: a, cur: cur}, nil
+}
+
+// abortMove puts the app back on its old server and removes what the failed deploy started on the
+// new one. The old instances were never stopped.
+func (d *Deployer) abortMove(mv moveState, log io.Writer) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	_ = d.Store.SetNode(mv.old.Name, mv.old.Node)
+	fmt.Fprintf(log, "desfazendo: a aplicação continua em %s\n", serverLabel(mv.old.Node))
+	_ = d.backendFor(mv.cur).remove(ctx, mv.cur, io.Discard)
+	if mv.cur.Remote() {
+		_ = d.serverFor(mv.cur).RemoveAll(d.Paths.AppDir(mv.cur.Name))
+	} else {
+		d.discard(mv.cur.Name, d.Paths.AppDir(mv.cur.Name))
+	}
+	if mv.old.Domain != "" { // the vhost may already point at the new place
+		if err := d.publishSite(ctx, log, mv.old); err != nil {
+			fmt.Fprintf(log, "AVISO: não consegui republicar o site no servidor antigo: %v\n", err)
+		}
+	}
+}
+
+// finishMove stops and removes the app on its old server, now that the new one answers. A failure
+// is only a warning: the move happened, and what is left behind is said in the log and the feed.
+func (d *Deployer) finishMove(mv moveState, log io.Writer) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	old := mv.old
+	if err := d.backendFor(old).remove(ctx, old, log); err != nil {
+		msg := fmt.Sprintf("a aplicação já roda em %s, mas não consegui parar a cópia antiga em %s (%v); apague as units brpanel-%s* de lá quando o servidor responder", serverLabel(mv.cur.Node), serverLabel(old.Node), err, old.Name)
+		fmt.Fprintln(log, "AVISO:", msg)
+		d.Store.AddEvent("app", old.Name, "Mudança concluída, com ressalva: "+msg)
+		return
+	}
+	if old.Remote() {
+		if err := d.serverFor(old).RemoveAll(d.Paths.AppDir(old.Name)); err != nil {
+			d.Store.AddEvent("app", old.Name, fmt.Sprintf("Não consegui apagar a pasta da aplicação no servidor %s: %v", old.Node, err))
+		}
+	} else {
+		d.discard(old.Name, d.Paths.AppDir(old.Name))
+	}
+	fmt.Fprintf(log, "cópia antiga removida de %s\n", serverLabel(old.Node))
+	d.Store.AddEvent("app", old.Name, fmt.Sprintf("Aplicação movida de %s para %s", serverLabel(old.Node), serverLabel(mv.cur.Node)))
+}

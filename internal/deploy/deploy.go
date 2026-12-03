@@ -345,6 +345,7 @@ type startOpts struct {
 	clean      bool // throw away the checkout and private caches first
 	rollbackTo int  // release number to activate again instead of building (docker apps; 0 = a normal deploy)
 	reason     string
+	move       *moveOp // this deploy moves the app to another server (move.go)
 }
 
 // Busy reports whether any deploy is running: the shared cache must not be pruned meanwhile.
@@ -400,7 +401,25 @@ func (d *Deployer) start(name, reason string, opts startOpts) bool {
 		a = fresh
 		ctx, stop := context.WithTimeout(ctx, timeout)
 		defer stop()
+		var mv moveState
+		moving := opts.move != nil
+		var runErr error
+		if moving && opts.move.done != nil {
+			defer func() { opts.move.done(runErr) }()
+		}
+		if moving {
+			if mv, runErr = d.beginMove(a, opts.move.to, lf); runErr != nil {
+				fmt.Fprintf(lf, "\n== FALHOU: %v ==\n", runErr)
+				d.Store.FinishDeploy(name, false)
+				return
+			}
+			a = mv.cur
+		}
 		if err := d.deploy(ctx, a, lf, opts); err != nil {
+			runErr = err
+			if moving {
+				d.abortMove(mv, lf)
+			}
 			if errors.Is(ctx.Err(), context.Canceled) { // the app is being deleted: nothing left to record
 				fmt.Fprintln(lf, "\n== CANCELADO: a aplicação foi excluída ==")
 				return
@@ -409,6 +428,9 @@ func (d *Deployer) start(name, reason string, opts startOpts) bool {
 			d.Store.FinishDeploy(name, false)
 			d.Store.AddEventT(store.TopicDeployFail, "error", "deploy", name, "Deploy falhou")
 			return
+		}
+		if moving {
+			d.finishMove(mv, lf)
 		}
 		fmt.Fprintf(lf, "\n== deploy concluído ==\n")
 		d.Store.FinishDeploy(name, true)
