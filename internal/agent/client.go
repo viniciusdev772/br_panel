@@ -70,6 +70,14 @@ func pinned(pin string, certs ...tls.Certificate) *tls.Config {
 
 // Join redeems the invitation token at the panel, creating this server's key and certificate in dir.
 func Join(ctx context.Context, dir, panel, pin, token string, hello node.Hello) (Config, error) {
+	return enroll(ctx, dir, panel, pin, "/join", func(csr []byte) any {
+		return cluster.JoinRequest{Token: strings.TrimSpace(token), CSR: csr, Hello: hello}
+	})
+}
+
+// enroll posts the request built by mk to path at the panel and saves the key, the certificate and
+// the configuration it answers with. Join and Adopt differ only in what they send.
+func enroll(ctx context.Context, dir, panel, pin, path string, mk func(csr []byte) any) (Config, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return Config{}, err
 	}
@@ -81,9 +89,9 @@ func Join(ctx context.Context, dir, panel, pin, token string, hello node.Hello) 
 	if err != nil {
 		return Config{}, err
 	}
-	body, _ := json.Marshal(cluster.JoinRequest{Token: strings.TrimSpace(token), CSR: csr, Hello: hello})
+	body, _ := json.Marshal(mk(csr))
 	hc := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{TLSClientConfig: pinned(pin)}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+panel+"/join", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+panel+path, bytes.NewReader(body))
 	if err != nil {
 		return Config{}, err
 	}

@@ -30,7 +30,10 @@ import (
 const inviteLife = time.Hour
 
 // clusterReg adapts the store to what cluster.Hub needs.
-type clusterReg struct{ st *store.Store }
+type clusterReg struct {
+	st          *store.Store
+	panelDomain func() string // the panel's own domain, which no app may take (adoption)
+}
 
 func (c clusterReg) RedeemInvite(hash string) (string, error) { return c.st.RedeemInvite(hash) }
 
@@ -70,7 +73,7 @@ func (s *Server) startHub(ctx context.Context) error {
 		}
 		set := s.settings()
 		s.hub = &cluster.Hub{
-			ID: id, Reg: clusterReg{s.store}, Version: cli.Version,
+			ID: id, Reg: clusterReg{st: s.store, panelDomain: func() string { return s.settings().PanelDomain }}, Version: cli.Version,
 			Roots:  []string{s.cfg.DataDir, set.UnitDir},
 			Binary: agentBinary,
 			Locked: s.auth.Locked, Fail: s.auth.Fail,
