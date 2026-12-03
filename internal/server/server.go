@@ -144,6 +144,7 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.dep.RunDockerJanitor(ctx)
 	go s.dep.RunDockerWatcher(ctx)
 	go s.runFirewall(ctx)
+	go s.retryWireGuard(ctx)
 	s.runCtx = ctx
 	go s.serveCLI(ctx)
 	s.resumeHub(ctx)

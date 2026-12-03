@@ -126,10 +126,11 @@ func (f *fakeWG) joined() string { return strings.Join(f.calls, "\n") }
 func TestWGSetup(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "wireguard")
 	f := &fakeWG{noWG: true}
-	w := wgSetup{dir: dir, run: f.run, lookPath: f.look}
+	w := wgSetup{dir: dir, run: f.run, lookPath: f.look, osr: func() OSRelease { return OSRelease{ID: "ubuntu", Like: "debian", Version: "24.04"} }}
 	ctx := context.Background()
 
-	// The key alone: wireguard-tools gets installed, the key created 0600, nothing configured.
+	// The key alone: wireguard-tools gets installed (package lists refreshed first: a fresh
+	// server has none), the key created 0600, nothing configured.
 	pub, err := w.apply(ctx, WGConfig{})
 	if err != nil || pub != key(8) {
 		t.Fatalf("chave: %q %v", pub, err)
@@ -137,8 +138,10 @@ func TestWGSetup(t *testing.T) {
 	if st, err := os.Stat(filepath.Join(dir, "brpanel.key")); err != nil || st.Mode().Perm() != 0o600 {
 		t.Fatalf("arquivo da chave: %v %v", st, err)
 	}
-	if !strings.Contains(f.joined(), "apt-get install -y -q wireguard-tools") || strings.Contains(f.joined(), "restart") {
-		t.Fatalf("chamadas:\n%s", f.joined())
+	j := f.joined()
+	upd, inst := strings.Index(j, "update"), strings.Index(j, "install -y -q --no-install-recommends wireguard-tools")
+	if upd < 0 || inst < upd || !strings.Contains(j, "DPkg::Lock::Timeout=600") || strings.Contains(j, "restart") {
+		t.Fatalf("chamadas:\n%s", j)
 	}
 
 	// First configuration: written 0600, then enabled and restarted.

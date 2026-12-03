@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // The servers talk to each other through a WireGuard network of their own (docs/adr/0010): the
@@ -195,6 +197,8 @@ type wgSetup struct {
 	dir      string
 	run      func(ctx context.Context, stdin, name string, args ...string) (string, error)
 	lookPath func(string) (string, error)
+	osr      func() OSRelease    // nil reads /etc/os-release
+	wait     func(time.Duration) // nil sleeps
 }
 
 // runTool runs a tool and returns its trimmed standard output. Its error carries the standard
@@ -261,7 +265,19 @@ func (w wgSetup) apply(ctx context.Context, cfg WGConfig) (string, error) {
 	return pub, nil
 }
 
-// ensureTools installs wireguard-tools when wg or wg-quick is missing (Debian/Ubuntu: apt-get).
+// wgPackages are the WireGuard tools (wg, wg-quick) under each package manager's name; the kernel
+// module ships with every kernel since 5.6. The official list: https://www.wireguard.com/install/
+var wgPackages = PkgNames{
+	Apt:    []string{"wireguard-tools"},
+	Dnf:    []string{"wireguard-tools"},
+	Zypper: []string{"wireguard-tools"},
+	Apk:    []string{"wireguard-tools"},
+	Pacman: []string{"wireguard-tools"},
+}
+
+// ensureTools installs the WireGuard tools when wg or wg-quick is missing, with the system's own
+// package manager (lists refreshed first, the dpkg lock waited for, universe/EPEL turned on when
+// the package is not found).
 func (w wgSetup) ensureTools(ctx context.Context) error {
 	have := func() bool {
 		_, e1 := w.lookPath("wg")
@@ -271,16 +287,30 @@ func (w wgSetup) ensureTools(ctx context.Context) error {
 	if have() {
 		return nil
 	}
-	if _, err := w.lookPath("apt-get"); err != nil {
-		return errors.New("o WireGuard não está instalado e este servidor não usa apt; instale o pacote wireguard-tools e tente de novo")
-	}
-	if _, err := w.run(ctx, "", "apt-get", "install", "-y", "-q", "wireguard-tools"); err != nil {
-		return fmt.Errorf("não foi possível instalar o wireguard-tools (rode apt-get install wireguard-tools no servidor): %w", err)
+	if err := w.pkgs().Install(ctx, wgPackages); err != nil {
+		return fmt.Errorf("não foi possível instalar o WireGuard: %w", err)
 	}
 	if !have() {
-		return errors.New("o wireguard-tools foi instalado, mas wg e wg-quick não estão no PATH")
+		return errors.New("o WireGuard foi instalado, mas wg e wg-quick não estão no PATH")
 	}
 	return nil
+}
+
+// pkgs is the package installer of this setup, through its run and lookPath.
+func (w wgSetup) pkgs() SysPkgs {
+	osr := w.osr
+	if osr == nil {
+		osr = ReadOSRelease
+	}
+	return SysPkgs{
+		Log: io.Discard,
+		Run: func(ctx context.Context, name string, args ...string) (string, error) {
+			return w.run(ctx, "", name, args...)
+		},
+		LookPath: w.lookPath,
+		OS:       osr,
+		Wait:     w.wait,
+	}
 }
 
 // privateKey reads the server's key, creating it the first time. It stays in the 0600 file.

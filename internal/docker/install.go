@@ -64,7 +64,7 @@ func DetectDistro(osRelease string) (Distro, error) {
 		}
 	}
 	if id == "" {
-		return Distro{}, errors.New("a instalação automática só funciona em Ubuntu e Debian; veja docs.docker.com/engine/install para o seu sistema e depois use o Docker existente")
+		return Distro{}, errors.New("a instalação automática do Docker funciona em Ubuntu e Debian e nas distribuições RPM (Fedora, RHEL, Rocky, AlmaLinux, CentOS, Amazon Linux); veja docs.docker.com/engine/install para o seu sistema e depois use o Docker existente")
 	}
 	suite := kv["VERSION_CODENAME"]
 	if id == "ubuntu" && kv["UBUNTU_CODENAME"] != "" {
@@ -207,6 +207,9 @@ func (in *Installer) Install(ctx context.Context) error {
 	}
 	dist, err := DetectDistro(string(raw))
 	if err != nil {
+		if rd, ok := DetectRPMDistro(string(raw)); ok {
+			return in.installRPM(ctx, rd)
+		}
 		return err
 	}
 	fmt.Fprintf(log, "Sistema: %s (%s)\n", dist.ID, dist.Suite)
@@ -218,8 +221,8 @@ func (in *Installer) Install(ctx context.Context) error {
 	}
 	keyring := "/etc/apt/keyrings/docker.asc"
 	steps := [][]string{
-		{"apt-get", "update"},
-		{"apt-get", "install", "-y", "ca-certificates", "curl"},
+		append(append([]string{"apt-get"}, aptOpts...), "update"),
+		append(append([]string{"apt-get"}, aptOpts...), "install", "-y", "ca-certificates", "curl", "gnupg"),
 		{"install", "-m", "0755", "-d", in.p("/etc/apt/keyrings")},
 		{"curl", "-fsSL", "-o", in.p(keyring), "https://download.docker.com/linux/" + dist.ID + "/gpg"},
 	}
@@ -252,8 +255,8 @@ func (in *Installer) Install(ctx context.Context) error {
 	}
 	fmt.Fprintln(log, "Gravado "+src)
 	for _, s := range [][]string{
-		{"apt-get", "update"},
-		{"apt-get", "install", "-y", "docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin"},
+		append(append([]string{"apt-get"}, aptOpts...), "update"),
+		append(append([]string{"apt-get"}, aptOpts...), append([]string{"install", "-y"}, dockerPackages...)...),
 	} {
 		if err := execx.Run(ctx, log, s[0], s[1:]...); err != nil {
 			return fmt.Errorf("%s: %w", s[0], err)
@@ -264,6 +267,11 @@ func (in *Installer) Install(ctx context.Context) error {
 
 // checkFingerprint aborts unless the downloaded key is Docker's.
 func (in *Installer) checkFingerprint(ctx context.Context, key string) error {
+	return in.checkKey(ctx, key, dockerKeyFingerprint)
+}
+
+// checkKey aborts unless the key file carries the fingerprint want.
+func (in *Installer) checkKey(ctx context.Context, key, want string) error {
 	var out bytes.Buffer
 	if err := execx.RunOpts(ctx, in.log(), execx.Opts{Capture: &out}, "gpg", "--show-keys", "--with-colons", key); err != nil {
 		return fmt.Errorf("gpg: %w", err)
@@ -271,7 +279,7 @@ func (in *Installer) checkFingerprint(ctx context.Context, key string) error {
 	for _, line := range strings.Split(out.String(), "\n") {
 		f := strings.Split(line, ":")
 		if len(f) > 9 && f[0] == "fpr" {
-			if strings.EqualFold(f[9], dockerKeyFingerprint) {
+			if strings.EqualFold(f[9], want) {
 				fmt.Fprintln(in.log(), "Impressão digital da chave do Docker conferida.")
 				return nil
 			}

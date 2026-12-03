@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os/exec"
 	"slices"
 )
 
@@ -63,14 +64,18 @@ func (Local) InstallPackages(ctx context.Context, log io.Writer, names []string)
 			return err
 		}
 	}
-	if err := runCmd(ctx, log, "apt-get", "update"); err != nil {
+	if _, err := exec.LookPath("apt-get"); err != nil {
+		return fmt.Errorf("os bancos de dados em serviço são instalados só em Debian/Ubuntu (%s); escolha \"Contêiner\" para rodar o banco no Docker deste servidor", ReadOSRelease().name())
+	}
+	// The dpkg lock is held for minutes on a fresh server (cloud-init, unattended-upgrades): wait.
+	if err := runCmd(ctx, log, "apt-get", append(append([]string{}, aptOpts...), "update")...); err != nil {
 		return err
 	}
 	if err := ensurePGDG(ctx, log, names); err != nil {
 		return err
 	}
-	args := append([]string{"DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y"}, names...)
-	if err := runCmd(ctx, log, "env", args...); err != nil {
+	args := append(append([]string{"DEBIAN_FRONTEND=noninteractive", "apt-get"}, aptOpts...), "install", "-y")
+	if err := runCmd(ctx, log, "env", append(args, names...)...); err != nil {
 		return err
 	}
 	for _, n := range names {
