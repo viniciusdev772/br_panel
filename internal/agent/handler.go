@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"path/filepath"
 	"regexp"
@@ -34,6 +35,10 @@ type Policy struct {
 	// PanelHost is the host this agent dials the panel at: a WireGuard endpoint sent as ":port"
 	// means that host, which is known to reach the panel.
 	PanelHost string
+	// DockerSocket is the Docker daemon the panel may use through the agent ("" = /var/run/docker.sock).
+	DockerSocket string
+	// ProbeDial opens the connections of the container probe (nil = net.Dialer); a hook for tests.
+	ProbeDial func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
 // unitRe matches the units the panel creates: brpanel-<app>, brpanelr<k>-<app>, brpaneldb-<db>.
@@ -332,6 +337,7 @@ func Handler(n node.Node, p Policy) http.Handler {
 		}
 		return n.Host(dir), nil
 	})
+	registerDocker(mux, p)
 	return mux
 }
 

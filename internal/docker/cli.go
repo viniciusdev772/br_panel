@@ -39,6 +39,9 @@ func (c *Client) tmpParent() (string, error) {
 // (nothing at all when auth is nil) and returns its path with a cleanup function. The credential
 // exists on disk only for the duration of the command.
 func (c *Client) tempConfig(auth *Auth) (dir string, cleanup func(), err error) {
+	if err := c.needLocalCLI(); err != nil {
+		return "", nil, err
+	}
 	parent, err := c.tmpParent()
 	if err != nil {
 		return "", nil, err

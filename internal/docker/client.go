@@ -83,6 +83,9 @@ func IsNotModified(err error) bool { return apiStatus(err) == http.StatusNotModi
 // Client is a handle on one Docker daemon. It is safe for concurrent use.
 type Client struct {
 	sock    string
+	dial    func(ctx context.Context) (net.Conn, error) // non-nil: a daemon reached through an agent tunnel (no local socket)
+	label   string                                      // name of the remote server, for messages
+	prefix  string                                      // path prefix of the agent's Docker proxy
 	hc      *http.Client
 	debug   io.Writer
 	dataDir string
@@ -200,7 +203,7 @@ type PingInfo struct {
 func (c *Client) Ping(ctx context.Context) (PingInfo, error) {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker/_ping", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker"+c.prefix+"/_ping", nil)
 	if err != nil {
 		return PingInfo{}, err
 	}
@@ -212,8 +215,11 @@ func (c *Client) Ping(ctx context.Context) (PingInfo, error) {
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<10))
+	if resp.StatusCode == http.StatusBadGateway && c.dial != nil {
+		return PingInfo{}, fmt.Errorf("%w (%s): o agente não alcançou o socket do Docker", ErrNoDocker, c.where())
+	}
 	if resp.StatusCode != http.StatusOK {
-		return PingInfo{}, fmt.Errorf("docker: /_ping respondeu HTTP %d (o socket %s é mesmo do Docker?)", resp.StatusCode, c.sock)
+		return PingInfo{}, fmt.Errorf("docker: /_ping respondeu HTTP %d (%s é mesmo do Docker?)", resp.StatusCode, c.where())
 	}
 	daemon := resp.Header.Get("API-Version")
 	if daemon == "" {
@@ -267,10 +273,13 @@ func (c *Client) transportErr(err error) error {
 	if err == nil {
 		return nil
 	}
+	if c.dial != nil && !errors.Is(err, context.Canceled) {
+		return fmt.Errorf("%w (%s): %v", ErrNoDocker, c.where(), rootCause(err))
+	}
 	var op *net.OpError
 	if errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.EACCES) ||
 		errors.Is(err, syscall.ENOTSOCK) || (errors.As(err, &op) && op.Op == "dial" && !op.Timeout()) {
-		return fmt.Errorf("%w (socket %s): %v", ErrNoDocker, c.sock, rootCause(err))
+		return fmt.Errorf("%w (%s): %v", ErrNoDocker, c.where(), rootCause(err))
 	}
 	return err
 }
@@ -304,7 +313,7 @@ type request struct {
 }
 
 func (c *Client) url(api string, r request) string {
-	u := "http://docker/v" + api + r.path
+	u := "http://docker" + c.prefix + "/v" + api + r.path
 	if len(r.query) > 0 {
 		u += "?" + r.query.Encode()
 	}
@@ -456,6 +465,9 @@ func (c *Client) Info(ctx context.Context) (SystemInfo, error) {
 // SocketExists reports whether a unix socket is present at the client's path (cheap hint for the
 // UI: "not installed" versus "stopped"; it does not prove the daemon answers).
 func (c *Client) SocketExists() bool {
+	if c.dial != nil {
+		return true // the daemon on another server answers or not; Ping decides
+	}
 	fi, err := os.Stat(c.sock)
 	return err == nil && fi.Mode()&os.ModeSocket != 0
 }
