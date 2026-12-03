@@ -148,6 +148,13 @@ serviço: não há `--replicas` nem autoscale. Se a versão nova não subir, a a
 | `dbs restart NOME` | Reinicia o banco | | `brpanel dbs restart pg` |
 | `dbs backup NOME` | Backup agora (segundo plano) | | `brpanel dbs backup pg` |
 | `dbs regenerate NOME` | Troca a senha do banco; as apps que o usam precisam de novo deploy | `--yes` obrigatório | `brpanel dbs regenerate pg --yes` |
+| `dbs pool-on NOME` | Liga o pooler de conexões (PgBouncer, modo transação) de um banco PostgreSQL, em porta própria; as apps usam `${{NOME.POOL_URL}}` ou `DATABASE_POOL_URL` e as variáveis de sempre não mudam. Roda em segundo plano | | `brpanel dbs pool-on pg` |
+| `dbs pool-off NOME` | Desliga o pooler e libera a porta; apps que usam `POOL_URL` precisam voltar para `${{NOME.URL}}` | | `brpanel dbs pool-off pg` |
+| `dbs pool-status NOME` | Mostra se o pooler está ligado, a porta e o estado (sem senha) | | `brpanel dbs pool-status pg --json` |
+| `dbs pitr-on NOME` | Liga "Recuperar até uma data e hora" de um PostgreSQL com serviço systemd: histórico cifrado no destino S3, reinicia o banco uma vez e faz o primeiro backup completo; depois o painel faz completo semanal e diferencial diário | `--destino NOME` (destino S3; padrão o que o banco já usa), `--keep N` (backups completos guardados, 1 a 30, padrão 2) | `brpanel dbs pitr-on pg --destino nuvem --keep 2` |
+| `dbs pitr-off NOME` | Desliga o histórico (o banco reinicia uma vez); o que já está no S3 fica guardado | | `brpanel dbs pitr-off pg` |
+| `dbs pitr-window NOME` | Mostra até onde dá para voltar (do backup mais antigo até agora) e os backups do histórico | | `brpanel dbs pitr-window pg --json` |
+| `dbs pitr-restore NOME` | Recupera o banco até uma data e hora. Por padrão cria um banco NOVO ao lado e não toca no original; com `--replace` troca os dados do próprio banco (guarda os antigos até dar certo) | `--target DATA-HORA` obrigatório, com fuso (`2026-12-03T14:30:00-03:00`); `--new-name NOME`; `--replace` (exige `--yes`) | `brpanel dbs pitr-restore pg --target 2026-12-03T14:30:00-03:00 --new-name pg-ontem` |
 | `dbs delete NOME` | Exclui o banco **e todos os dados** | `--yes` obrigatório | `brpanel dbs delete pg --yes` |
 
 ## Templates (apps prontos, systemd ou Docker)

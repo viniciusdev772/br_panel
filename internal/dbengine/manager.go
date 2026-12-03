@@ -65,6 +65,10 @@ type Manager struct {
 	// Servers returns the other server called name (a database's Node); server.New sets it from
 	// the hub. nil or a nil answer means the server cannot be reached right now.
 	Servers func(name string) node.Node
+
+	// LocalNode is this server for the pooler and point-in-time recovery code (tests replace it);
+	// nil means node.Local{}.
+	LocalNode node.Node
 }
 
 type installState struct {
@@ -294,6 +298,9 @@ func (m *Manager) Create(name string, k Kind) (store.Database, error) {
 
 // CreateWith is Create with a runtime and version.
 func (m *Manager) CreateWith(name string, k Kind, o CreateOpts) (store.Database, error) {
+	if err := m.checkPoolNameClash(name); err != nil {
+		return store.Database{}, err
+	}
 	if o.Node != "" && o.Node != node.LocalName {
 		return m.createRemote(name, k, o)
 	}
@@ -500,6 +507,9 @@ func (m *Manager) DeleteForce(name string, force bool) error {
 	if !ok {
 		return errors.New("banco não encontrado")
 	}
+	if err := m.teardownExtras(d); err != nil { // pooler and recovery setup go before the database
+		return err
+	}
 	if isDockerDB(d) {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
@@ -562,6 +572,7 @@ func (m *Manager) RegeneratePassword(name string) error {
 			return err
 		}
 	}
+	m.poolRefresh(name)
 	m.record("database", name, "Senha regenerada")
 	return nil
 }
@@ -573,7 +584,11 @@ func (m *Manager) SetPublic(name string, public bool) error {
 		return errors.New("banco não encontrado")
 	}
 	if isDockerDB(d) {
-		return m.dockerSetPublic(name, d, public)
+		err := m.dockerSetPublic(name, d, public)
+		if err == nil {
+			m.poolRefresh(name)
+		}
+		return err
 	}
 	inst, e, bins, err := m.get(name)
 	if err != nil {
@@ -602,6 +617,7 @@ func (m *Manager) SetPublic(name string, public bool) error {
 			return fmt.Errorf("%s", out)
 		}
 	}
+	m.poolRefresh(name) // the pooler listens where the database does
 	if public {
 		m.record("database", name, "Acesso externo ativado")
 	} else {
@@ -882,6 +898,7 @@ func (m *Manager) RunScheduler(ctx context.Context) {
 }
 
 func (m *Manager) scheduledBackups(now time.Time) {
+	m.scheduledPITR(now)
 	for _, d := range m.Store.ListDatabases() {
 		if d.BackupSchedule == "" || d.BackupSchedule == "off" || d.Status != store.DBReady || m.State(d) != "active" {
 			continue

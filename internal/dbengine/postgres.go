@@ -15,6 +15,10 @@ import (
 	"github.com/viniciusdev772/br_panel/internal/node"
 )
 
+// pgLibGlob is where the distribution packages put the versioned server programs; a variable so
+// tests can point it at nothing and use fake programs on PATH.
+var pgLibGlob = "/usr/lib/postgresql/*/bin"
+
 type pgEngine struct{}
 
 type pgBins struct{ dir string }
@@ -25,7 +29,7 @@ func (e pgEngine) locate() (any, error) { return e.locateOn(localFinder{}) }
 
 func (pgEngine) locateOn(f finder) (any, error) {
 	var dirs []string
-	if m := f.glob("/usr/lib/postgresql/*/bin"); len(m) > 0 {
+	if m := f.glob(pgLibGlob); len(m) > 0 {
 		sort.Slice(m, func(i, j int) bool { return versionKey(m[i]) > versionKey(m[j]) })
 		dirs = m
 	}
