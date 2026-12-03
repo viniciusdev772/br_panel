@@ -64,35 +64,6 @@ func (s *Server) varGroups() []varGroup {
 	return out
 }
 
-// dbFormPage fills the new-database page for the selected engine and runtime.
-func (s *Server) dbFormPage(kinds []dbengine.KindStatus, sel dbengine.KindStatus, runtime, name, version, errMsg string) page {
-	running, ierr := s.dbm.InstallState(sel.Kind)
-	def, derr := dbengine.DockerImage(sel.Kind, "")
-	p := page{Title: "Novo banco de dados", Kinds: kinds, KindSel: sel, DefaultName: name, Error: errMsg,
-		InstallRunning: running, InstallErr: ierr, DBVersion: s.dbm.Version(sel.Kind), DBRuntimeSel: "systemd",
-		DockerKind: derr == nil, DockerDefault: def, DockerVersion: version}
-	if runtime == "docker" {
-		p.DBRuntimeSel = "docker"
-		p.DockerReady = s.dbm.DockerReady()
-	}
-	return p
-}
-
-func selectedKind(kinds []dbengine.KindStatus, want string) dbengine.KindStatus {
-	for _, k := range kinds {
-		if string(k.Kind) == want {
-			return k
-		}
-	}
-	return kinds[0]
-}
-
-func (s *Server) handleDBNew(w http.ResponseWriter, r *http.Request) {
-	kinds := s.dbm.Kinds()
-	sel := selectedKind(kinds, r.URL.Query().Get("kind"))
-	s.render(w, r, "database_new", s.dbFormPage(kinds, sel, r.URL.Query().Get("runtime"), s.freeName(string(sel.Kind)), "", ""))
-}
-
 // freeName suggests base, base-2, base-3… that no app or database uses.
 func (s *Server) freeName(base string) string {
 	taken := map[string]bool{}
@@ -119,9 +90,9 @@ func (s *Server) handleDBCreate(w http.ResponseWriter, r *http.Request) {
 		_, err = s.dbm.CreateWith(name, kind, dbengine.CreateOpts{Runtime: runtime, Version: version, Node: nodeName})
 	}
 	if err != nil {
-		kinds := s.dbm.Kinds()
+
 		w.WriteHeader(http.StatusUnprocessableEntity)
-		s.render(w, r, "database_new", s.dbFormPage(kinds, selectedKind(kinds, string(kind)), runtime, name, version, err.Error()))
+		s.render(w, r, page{Error: err.Error()})
 		return
 	}
 	http.Redirect(w, r, "/databases/"+name+"#conectar", http.StatusSeeOther)
@@ -147,29 +118,6 @@ func (s *Server) handleInstallStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	log := deploy.TailFile(s.dbm.InstallLogPath(kind), 32<<10)
 	writeJSON(w, map[string]any{"running": running, "error": errMsg, "installed": installed, "log": log})
-}
-
-func (s *Server) handleDBPage(w http.ResponseWriter, r *http.Request) {
-	d, ok := s.dbFor(w, r)
-	if !ok {
-		return
-	}
-	spec, _ := dbengine.SpecOf(dbengine.Kind(d.Kind))
-	dbState, dbInfo := s.dbm.Status(d)
-	p := page{
-		Title: d.Name, DB: d, DBSpec: spec, DBVersion: s.dbVersion(d),
-		State: dbState, Info: dbInfo,
-		Fwd: s.dbm.ForwardState(d), Conns: s.dbm.Connections(d), Console: s.dbm.ConsoleCommand(d), Backups: s.dbm.Backups(d.Name), Busy: s.dbm.Busy(d.Name),
-		UsedBy: s.appsUsing(d.Name), VarGroups: []varGroup{{DB: d.Name, Kind: d.Kind, Vars: func() []varRef {
-			var v []varRef
-			for _, n := range dbengine.VarNames(d) {
-				v = append(v, varRef{Name: n, Ref: "${{" + d.Name + "." + n + "}}"})
-			}
-			return v
-		}()}},
-	}
-	s.addTargetInfo(&p, r, "db", d.Name)
-	s.render(w, r, "database", p)
 }
 
 func (s *Server) handleDBLog(w http.ResponseWriter, r *http.Request) {

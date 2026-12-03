@@ -96,36 +96,3 @@ func (a asset) encode(w http.ResponseWriter, r *http.Request) []byte {
 	}
 	return a.body
 }
-
-// url is the address pages use: the version in the query makes it safe to cache forever.
-func (a assets) url(name string) string {
-	return "/static/" + name + "?v=" + a[name].ver
-}
-
-func (a assets) handler() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		f, ok := a[strings.TrimPrefix(r.URL.Path, "/static/")]
-		if !ok {
-			http.NotFound(w, r)
-			return
-		}
-		h := w.Header()
-		h.Set("Content-Type", f.ctype)
-		h.Set("Vary", "Accept-Encoding")
-		h.Set("ETag", `"`+f.ver+`"`)
-		if r.URL.Query().Get("v") == f.ver { // the page asked for exactly this content
-			h.Set("Cache-Control", "public, max-age=31536000, immutable")
-		} else {
-			h.Set("Cache-Control", "no-cache") // an old or bare URL: revalidate with the ETag
-		}
-		if r.Header.Get("If-None-Match") == h.Get("ETag") {
-			w.WriteHeader(http.StatusNotModified)
-			return
-		}
-		body := f.encode(w, r)
-		h.Set("Content-Length", itoa(len(body)))
-		if r.Method != http.MethodHead {
-			_, _ = w.Write(body)
-		}
-	})
-}

@@ -14,7 +14,7 @@ import (
 )
 
 func TestHTMLCSPHashesInlineScripts(t *testing.T) {
-	html := `<html><head><script src="/app/_next/a.js" async=""></script><script>self.__next_f.push([0])</script>` +
+	html := `<html><head><script src="/_next/a.js" async=""></script><script>self.__next_f.push([0])</script>` +
 		`<script id="_R_">x()</script><script>self.__next_f.push([0])</script></head></html>`
 	csp := htmlCSP([]byte(html))
 	for _, body := range []string{"self.__next_f.push([0])", "x()"} {
@@ -122,7 +122,7 @@ func TestAppUIHandler(t *testing.T) {
 		return w
 	}
 
-	w := get("/app/")
+	w := get("/")
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "inicio") {
 		t.Fatalf("início: %d %s", w.Code, w.Body.String())
 	}
@@ -133,28 +133,28 @@ func TestAppUIHandler(t *testing.T) {
 	if w.Header().Get("Cache-Control") != "no-cache" {
 		t.Fatalf("HTML não pode ficar em cache sem validar: %s", w.Header().Get("Cache-Control"))
 	}
-	if w := get("/app/", "If-None-Match", w.Header().Get("ETag")); w.Code != http.StatusNotModified {
+	if w := get("/", "If-None-Match", w.Header().Get("ETag")); w.Code != http.StatusNotModified {
 		t.Fatalf("ETag: %d", w.Code)
 	}
 
-	w = get("/app/apps/meu-site/")
+	w = get("/apps/meu-site/")
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "app") {
 		t.Fatalf("página por nome: %d %s", w.Code, w.Body.String())
 	}
 
-	w = get("/app/_next/static/chunks/abc.js", "Accept-Encoding", "gzip")
+	w = get("/_next/static/chunks/abc.js", "Accept-Encoding", "gzip")
 	if w.Code != http.StatusOK || !strings.Contains(w.Header().Get("Cache-Control"), "immutable") {
 		t.Fatalf("chunk: %d %s", w.Code, w.Header().Get("Cache-Control"))
 	}
 
-	if w := get("/app/login/index.txt"); w.Header().Get("Content-Type") != "text/x-component" {
+	if w := get("/login/index.txt"); w.Header().Get("Content-Type") != "text/x-component" {
 		t.Fatalf("payload RSC: %s", w.Header().Get("Content-Type"))
 	}
 
-	if w := get("/app/_next/static/chunks/zzz.js"); w.Code != http.StatusNotFound || strings.Contains(w.Body.String(), "não encontrado") {
+	if w := get("/_next/static/chunks/zzz.js"); w.Code != http.StatusNotFound || strings.Contains(w.Body.String(), "não encontrado") {
 		t.Fatalf("chunk inexistente deve ser 404 simples: %d %s", w.Code, w.Body.String())
 	}
-	w = get("/app/pagina-que-nao-existe")
+	w = get("/pagina-que-nao-existe")
 	if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "não encontrado") {
 		t.Fatalf("página inexistente: %d %s", w.Code, w.Body.String())
 	}
@@ -163,9 +163,9 @@ func TestAppUIHandler(t *testing.T) {
 func TestAppUIServedBeforeSetup(t *testing.T) {
 	_, h := newTestServer(t)
 	// The new interface must load before setup, so it can show its own setup screen.
-	w := do(h, "GET", "/app/setup/", nil)
+	w := do(h, "GET", "/setup/", nil)
 	if w.Code != http.StatusOK {
-		t.Fatalf("/app/setup/ antes do setup: %d %s", w.Code, w.Header().Get("Location"))
+		t.Fatalf("/setup/ antes do setup: %d %s", w.Code, w.Header().Get("Location"))
 	}
 	if csp := w.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "'sha256-") {
 		t.Fatalf("a página embutida deveria ter a CSP com hashes: %s", csp)

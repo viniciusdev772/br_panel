@@ -70,8 +70,8 @@ func TestAIRoutesRequireSessionAndCSRF(t *testing.T) {
 	form := func(csrf string) url.Values {
 		return url.Values{"csrf": {csrf}, "payload": {`{"messages":[{"role":"user","text":"oi"}]}`}}
 	}
-	if w := do(h, "GET", "/ai", nil); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/login" {
-		t.Errorf("GET /ai sem sessão: %d", w.Code)
+	if w := do(h, "POST", "/ai/chat", nil); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/login" {
+		t.Errorf("POST /ai/chat sem sessão (sem corpo): %d", w.Code)
 	}
 	if w := do(h, "POST", "/ai/chat", form(csrf)); w.Code != http.StatusSeeOther {
 		t.Errorf("POST /ai/chat sem sessão: %d", w.Code)
@@ -81,9 +81,6 @@ func TestAIRoutesRequireSessionAndCSRF(t *testing.T) {
 	}
 	if w := do(h, "POST", "/ai/chat", form(csrf), c); w.Code != http.StatusUnprocessableEntity {
 		t.Errorf("IA não configurada deve responder 422: %d", w.Code)
-	}
-	if body := do(h, "GET", "/ai", nil, c).Body.String(); !strings.Contains(body, "ainda não foi configurado") {
-		t.Error("a página deveria pedir a configuração")
 	}
 	// A CLI token (or the socket) must not be able to spend the API key.
 	if code, _, _ := runCLI(t, s, "", "raw", "POST", "/ai/chat"); code == 0 {
@@ -131,8 +128,8 @@ func TestAIChatRunsReadOnlyToolsAndKeepsSecrets(t *testing.T) {
 		}
 	}
 	// The settings page never echoes the key back.
-	if body := do(h, "GET", "/settings", nil, c).Body.String(); strings.Contains(body, "chave-secreta-x") {
-		t.Error("/settings mostra a chave da API")
+	if body := do(h, "GET", "/api/v1/settings", nil, c).Body.String(); strings.Contains(body, "chave-secreta-x") {
+		t.Error("/api/v1/settings mostra a chave da API")
 	}
 }
 

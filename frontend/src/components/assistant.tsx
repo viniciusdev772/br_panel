@@ -53,9 +53,9 @@ function itemsOf(hist: Msg[]): Item[] {
   return out;
 }
 
-/** The page the user is on, in the classic path form the server understands for context. */
+/** The page the user is on, as the server expects it for context. */
 function pageNow(): string {
-  return window.location.pathname.replace(/^\/app(?=\/)/, "") || "/";
+  return window.location.pathname || "/";
 }
 
 function suggestions(path: string): { t: string; q: string }[] {

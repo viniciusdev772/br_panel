@@ -10,15 +10,6 @@ import (
 func TestComposeFormAndCreate(t *testing.T) {
 	s, h := newTestServer(t)
 	c := setup(t, s, h, nil)
-	body := do(h, "GET", "/apps/new?runtime=docker&source=compose", nil, c).Body.String()
-	for _, want := range []string{`name="compose_inline"`, `name="compose_file"`, `name="compose_service"`, `name="compose_port"`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("o formulário compose não tem %s", want)
-		}
-	}
-	if strings.Contains(body, `name="replicas"`) || strings.Contains(body, `name="autoscale"`) || strings.Contains(body, `name="strategy"`) {
-		t.Error("compose não tem réplicas, autoscale nem estratégia")
-	}
 	csrf := csrfOf(t, h, "/apps/new", c)
 	form := func(extra url.Values) url.Values {
 		f := url.Values{"csrf": {csrf}, "runtime": {"docker"}, "docker_form": {"1"}, "docker_source": {"compose"}, "name": {"pilha"},
@@ -46,8 +37,8 @@ func TestComposeFormAndCreate(t *testing.T) {
 	if !ok || a.Docker.Source != "compose" || a.Replicas != 1 || a.Docker.Strategy != "recreate" || a.Docker.ComposeInline == "" {
 		t.Fatalf("app = %+v", a)
 	}
-	page := do(h, "GET", "/apps/pilha", nil, c)
-	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "Docker Compose") || !strings.Contains(page.Body.String(), `name="service"`) {
+	page := do(h, "GET", "/api/v1/apps/pilha", nil, c)
+	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "compose") {
 		t.Fatalf("página do app: %d", page.Code)
 	}
 	// Editing keeps the file and takes the new port.

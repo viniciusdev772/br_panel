@@ -132,7 +132,7 @@ export function AdvancedTab({ db, refresh }: { db: DBDetail; refresh: () => unkn
         typeName={db.name}
         onConfirm={async () => {
           await act(`${base}/delete`);
-          window.location.assign("/app/databases/");
+          window.location.assign("/databases/");
         }}
       >
         <p>

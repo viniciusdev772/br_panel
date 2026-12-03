@@ -5,18 +5,17 @@ import (
 	"encoding/base64"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"path"
 	"regexp"
 	"sort"
 	"strings"
 )
 
-// The new interface (docs/adr/0009) is a Next.js static export embedded in web/app and served under
-// /app. Next's App Router puts its bootstrap data in inline <script> tags; instead of loosening
+// The new interface (docs/adr/0009) is a Next.js static export embedded in web/app and served from
+// the root of the panel. Next's App Router puts its bootstrap data in inline <script> tags; instead of loosening
 // script-src, every HTML file gets its own CSP listing the SHA-256 of exactly the inline scripts it
 // carries, computed once at start.
-
-const appPrefix = "/app/"
 
 // appDynamic are the resource pages built once as a template ("_") and served for any name.
 var appDynamic = []string{"apps", "databases", "servers", "templates"}
@@ -119,9 +118,19 @@ func (ui *appUI) resolve(rel string) string {
 
 func (ui *appUI) handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		rel := strings.TrimPrefix(r.URL.Path, appPrefix)
+		rel := strings.TrimPrefix(r.URL.Path, "/")
 		name := ui.resolve(rel)
 		status := http.StatusOK
+		// Next's export uses trailing slashes (/settings/): without one its client router would
+		// look for payloads in the wrong place.
+		if strings.HasSuffix(name, "index.html") && name != "index.html" && !strings.HasSuffix(r.URL.Path, "/") {
+			target := r.URL.Path + "/"
+			if r.URL.RawQuery != "" {
+				target += "?" + r.URL.RawQuery
+			}
+			http.Redirect(w, r, target, http.StatusPermanentRedirect)
+			return
+		}
 		if name == "" {
 			// A missing chunk or file is a real 404; a missing page shows the interface's own 404.
 			if strings.HasPrefix(rel, "_next/") || path.Ext(rel) != "" {
@@ -138,6 +147,9 @@ func (ui *appUI) handler() http.Handler {
 		h := w.Header()
 		h.Set("Content-Type", f.ctype)
 		h.Set("Vary", "Accept-Encoding")
+		if name == "setup/index.html" && r.URL.Query().Get("code") != "" {
+			h.Set("Referrer-Policy", "no-referrer") // the install link carries the one-time code
+		}
 		if csp, ok := ui.csp[name]; ok {
 			h.Set("Content-Security-Policy", csp)
 		}
@@ -158,4 +170,32 @@ func (ui *appUI) handler() http.Handler {
 			_, _ = w.Write(body)
 		}
 	})
+}
+
+// redirectTo answers with a permanent redirect to a fixed page, keeping the query (?msg=…).
+func redirectTo(to string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		target := to
+		if r.URL.RawQuery != "" {
+			target += "?" + r.URL.RawQuery
+		}
+		http.Redirect(w, r, target, http.StatusMovedPermanently)
+	})
+}
+
+// handleEditRedirect: the app's edit form is now the settings tab of its page.
+func handleEditRedirect(w http.ResponseWriter, r *http.Request) {
+	http.Redirect(w, r, "/apps/"+url.PathEscape(r.PathValue("name"))+"/#configuracoes", http.StatusMovedPermanently)
+}
+
+// legacyRedirect sends the old /app/... addresses to the same page at the root.
+func legacyRedirect(w http.ResponseWriter, r *http.Request) {
+	target := strings.TrimPrefix(r.URL.Path, "/app")
+	if target == "" {
+		target = "/"
+	}
+	if r.URL.RawQuery != "" {
+		target += "?" + r.URL.RawQuery
+	}
+	http.Redirect(w, r, target, http.StatusMovedPermanently)
 }

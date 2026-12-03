@@ -19,7 +19,7 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
         <h1 className="text-[28px] leading-[34px] font-[650] tracking-[-0.01em]">Configurações</h1>
         <nav aria-label="Configurações" className="mt-4 flex gap-1 overflow-x-auto border-b border-separator">
           {tabs.map((t) => {
-            const on = path.replace(/^\/app/, "") === t.href;
+            const on = path === t.href;
             return (
               <Link
                 key={t.href}

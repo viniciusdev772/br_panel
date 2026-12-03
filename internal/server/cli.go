@@ -148,11 +148,7 @@ func (s *Server) handleAPIDatabases(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out)
 }
 
-// ---- the /cli page ----
-
-func (s *Server) handleCLIPage(w http.ResponseWriter, r *http.Request) {
-	s.renderCLIPage(w, r, page{})
-}
+// ---- the guide for agents ----
 
 func (s *Server) handleCLIGuide(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")

@@ -416,17 +416,3 @@ func applyPublishForm(r *formReader, a *store.App, spec *store.DockerSpec) error
 	spec.Strategy = store.DockerStrategyRecreate
 	return validate.PublishWith(len(spec.Publish), spec.Strategy, a.Replicas, a.AutoScale.Enabled)
 }
-
-// publishText spells one published port the way the form and the CLI read it back.
-func publishText(p store.PublishedPort) string {
-	return validate.Published{HostIP: p.IP(), Host: p.Host, Container: p.Container, Proto: p.Protocol()}.String()
-}
-
-// publishLines is the textarea value of the "Portas TCP/UDP" field: one mapping per line.
-func publishLines(list []store.PublishedPort) string {
-	var out []string
-	for _, p := range list {
-		out = append(out, publishText(p))
-	}
-	return strings.Join(out, "\n")
-}

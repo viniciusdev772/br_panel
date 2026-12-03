@@ -52,16 +52,6 @@ func TestDockerObjectRoutesNeedSessionAndCSRF(t *testing.T) {
 	}
 }
 
-func TestDockerPageHasTheManagementTabs(t *testing.T) {
-	_, h, c, _, _ := dockerTestServer(t)
-	body := do(h, "GET", "/docker", nil, c).Body.String()
-	for _, want := range []string{"Contêineres", "Imagens", "Volumes", "Redes", "Limpeza", "Limpar agora", "dk-exposure"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("/docker sem %q", want)
-		}
-	}
-}
-
 func TestDockerAPIListsAreWhitelistedDTOs(t *testing.T) {
 	_, h, c, fake, _ := dockerTestServer(t)
 	dk := fake.Client()

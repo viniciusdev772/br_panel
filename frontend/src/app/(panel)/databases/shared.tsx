@@ -82,7 +82,7 @@ export const itemNoun: Record<string, { one: string; many: string }> = {
 };
 
 /** dbHref is a full-page address: the export serves any name with the page built for "_". */
-export const dbHref = (name: string) => `/app/databases/${encodeURIComponent(name)}/`;
+export const dbHref = (name: string) => `/databases/${encodeURIComponent(name)}/`;
 
 /** Confirm asks before something that cannot be undone. With `typeName` the user types it first. */
 export function Confirm({

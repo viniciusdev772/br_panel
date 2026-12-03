@@ -25,7 +25,7 @@ export function Install() {
 
   return (
     <div className="flex flex-col gap-8">
-      <a href="/app/templates/" className="inline-flex w-fit items-center gap-1.5 text-[13.5px] font-medium text-muted no-underline hover:text-foreground">
+      <a href="/templates/" className="inline-flex w-fit items-center gap-1.5 text-[13.5px] font-medium text-muted no-underline hover:text-foreground">
         <ArrowLeft className="size-4" aria-hidden="true" />
         Modelos prontos
       </a>
@@ -37,7 +37,7 @@ export function Install() {
         <div>
           <h1 className="text-[28px] leading-[34px] font-[650]">Modelo não encontrado</h1>
           <p className="mt-1 text-muted">
-            Não existe um modelo chamado <code>{id}</code>. <a href="/app/templates/">Ver todos os modelos</a>.
+            Não existe um modelo chamado <code>{id}</code>. <a href="/templates/">Ver todos os modelos</a>.
           </p>
         </div>
       ) : (
@@ -93,12 +93,12 @@ function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
       // The app page of the new interface may not exist in every build: only go there when it does.
       let page = false;
       try {
-        page = (await fetch("/app/apps/_/", { method: "HEAD", credentials: "same-origin" })).ok;
+        page = (await fetch("/apps/_/", { method: "HEAD", credentials: "same-origin" })).ok;
       } catch {
         // offline between the two calls: show the result below
       }
       if (page) {
-        window.location.assign(`/app/apps/${encodeURIComponent(app)}/`);
+        window.location.assign(`/apps/${encodeURIComponent(app)}/`);
         return;
       }
       setDone({ app, message: res.message ?? "" });
@@ -119,7 +119,7 @@ function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
         <p className="text-muted">A instalação segue em segundo plano e pode levar alguns minutos. Você acompanha pelo projeto.</p>
         {tpl.after && <p>{tpl.after}</p>}
         <div>
-          <a href={`/apps/${encodeURIComponent(done.app)}`}>
+          <a href={`/apps/${encodeURIComponent(done.app)}/`}>
             <Button>
               Abrir {done.app}
               <ExternalLink className="size-4" />

@@ -21,16 +21,10 @@ func TestTemplatesInstall(t *testing.T) {
 	}
 	csrf := csrfOf(t, h, "/templates", c)
 
-	if w := do(h, "GET", "/templates", nil, c); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "n8n") || !strings.Contains(w.Body.String(), "Gitea") {
-		t.Errorf("/templates: %d", w.Code)
+	if w := do(h, "GET", "/api/templates", nil, c); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "n8n") || !strings.Contains(w.Body.String(), "Gitea") {
+		t.Errorf("/api/templates: %d", w.Code)
 	}
-	if w := do(h, "GET", "/templates/n8n", nil, c); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Instalar n8n") {
-		t.Errorf("/templates/n8n: %d", w.Code)
-	}
-	if w := do(h, "GET", "/templates/nao-existe", nil, c); w.Code != http.StatusNotFound {
-		t.Errorf("template inexistente: %d", w.Code)
-	}
-	for _, p := range []string{"/templates", "/templates/n8n", "/api/templates"} {
+	for _, p := range []string{"/api/templates"} {
 		if w := do(h, "GET", p, nil); w.Code != http.StatusSeeOther {
 			t.Errorf("GET %s sem sessão: %d", p, w.Code)
 		}

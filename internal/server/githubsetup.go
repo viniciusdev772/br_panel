@@ -32,39 +32,10 @@ func hostOnly(h string) string {
 	return h
 }
 
-func (s *Server) handleGitHub(w http.ResponseWriter, r *http.Request) {
-	s.githubPage(w, r, http.StatusOK, "")
-}
-
-// githubPage renders /github with its current step; code/errMsg report a failed action.
+// githubPage answers a failed action of the GitHub screen.
 func (s *Server) githubPage(w http.ResponseWriter, r *http.Request, code int, errMsg string) {
-	set := s.settings()
-	scheme, host := "http", r.Host
-	if set.PanelDomain != "" {
-		scheme, host = "https", set.PanelDomain
-	} else if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
-		scheme = "https"
-	}
-	st := ghStatus{
-		WebhookEnabled: set.GitHubWebhookSecret != "",
-		AppEnabled:     set.GitHubKey != "",
-		WebhookURL:     scheme + "://" + host + "/webhooks/github",
-		HasCloudflare:  set.CloudflareToken != "",
-		PanelDomain:    set.PanelDomain,
-		PanelReady:     set.PanelDomain != "" && nginx.FromSettings(set).HasCert(set.PanelDomain),
-		OnPanelDomain:  set.PanelDomain != "" && strings.EqualFold(hostOnly(r.Host), set.PanelDomain),
-		NeedEmail:      set.AcmeEmail == "",
-	}
-	s.pubMu.Lock()
-	st.Publishing, st.PublishErr = s.pubRunning, s.pubErr
-	s.pubMu.Unlock()
-	if set.GitHubAppSlug != "" {
-		st.InstallURL = "https://github.com/apps/" + set.GitHubAppSlug + "/installations/new"
-	}
-	if code != http.StatusOK {
-		w.WriteHeader(code)
-	}
-	s.render(w, r, "github", page{Title: "GitHub", GH: st, Error: errMsg})
+	w.WriteHeader(code)
+	s.render(w, r, page{Error: errMsg})
 }
 
 // handleGitHubRepos lists the repositories the GitHub App can access, for the "new
@@ -128,7 +99,7 @@ func (s *Server) handleGitHubDomain(w http.ResponseWriter, r *http.Request) {
 	}
 	go s.publishPanel()
 	msg := "Registro DNS " + res + " (" + set.PanelDomain + " → " + ip + "). Publicando o painel e emitindo o SSL; recarregue em instantes."
-	http.Redirect(w, r, "/github?msg="+url.QueryEscape(msg), http.StatusSeeOther)
+	http.Redirect(w, r, "/settings/github/?msg="+url.QueryEscape(msg), http.StatusSeeOther)
 }
 
 // handleGitHubAppNew shows the page that posts the App manifest to github.com. It must be
@@ -137,13 +108,13 @@ func (s *Server) handleGitHubAppNew(w http.ResponseWriter, r *http.Request) {
 	set := s.settings()
 	switch {
 	case set.GitHubAppID != "":
-		s.githubPage(w, r, http.StatusConflict, "O GitHub App já está configurado. Remova-o em Configurações para criar outro.")
+		writeFlowPage(w, http.StatusConflict, flowPage{Title: "GitHub App", Error: "O GitHub App já está configurado. Remova-o em Configurações para criar outro."})
 		return
 	case set.PanelDomain == "" || !nginx.FromSettings(set).HasCert(set.PanelDomain):
-		s.githubPage(w, r, http.StatusConflict, "O painel ainda não tem um domínio com SSL. Conclua o passo anterior primeiro.")
+		writeFlowPage(w, http.StatusConflict, flowPage{Title: "GitHub App", Error: "O painel ainda não tem um domínio com SSL. Conclua o passo anterior primeiro."})
 		return
 	case !strings.EqualFold(hostOnly(r.Host), set.PanelDomain):
-		s.githubPage(w, r, http.StatusConflict, "Abra esta página em https://"+set.PanelDomain+"/github para continuar.")
+		writeFlowPage(w, http.StatusConflict, flowPage{Title: "GitHub App", Error: "Abra esta página em https://" + set.PanelDomain + "/settings/github/ para continuar."})
 		return
 	}
 	state := auth.RandomToken(16)
@@ -157,16 +128,10 @@ func (s *Server) handleGitHubAppNew(w http.ResponseWriter, r *http.Request) {
 	}
 	manifest, err := githubapp.Manifest(name, "https://"+set.PanelDomain)
 	if err != nil {
-		s.githubPage(w, r, http.StatusInternalServerError, err.Error())
+		writeFlowPage(w, http.StatusInternalServerError, flowPage{Title: "GitHub App", Error: err.Error()})
 		return
 	}
-	// The form posts to github.com, which the global CSP (form-action 'self') forbids.
-	csp := strings.Replace(w.Header().Get("Content-Security-Policy"), "form-action 'self'", "form-action 'self' https://github.com", 1)
-	w.Header().Set("Content-Security-Policy", csp)
-	s.render(w, r, "github_create", page{Title: "Criar GitHub App", GH: ghStatus{
-		Manifest:  manifest,
-		CreateURL: "https://github.com/settings/apps/new?state=" + state,
-	}})
+	writeFlowPage(w, http.StatusOK, flowPage{Title: "Criar GitHub App", Manifest: manifest, CreateURL: "https://github.com/settings/apps/new?state=" + state})
 }
 
 // handleGitHubCallback receives the browser coming back from github.com. The session cookie
@@ -176,8 +141,7 @@ func (s *Server) handleGitHubCallback(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Cache-Control", "no-store")
 	fail := func(code int, msg string) {
-		w.WriteHeader(code)
-		s.render(w, r, "github_done", page{Title: "GitHub App", Error: msg})
+		writeFlowPage(w, code, flowPage{Title: "GitHub App", Error: msg})
 	}
 	s.ghMu.Lock()
 	ok := s.ghState != "" && time.Now().Before(s.ghStateExp) && auth.ConstEqual(r.URL.Query().Get("state"), s.ghState)
@@ -208,5 +172,5 @@ func (s *Server) handleGitHubCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Printf("GitHub App %q (id %d) criado pelo fluxo de manifest", c.Slug, c.ID)
-	s.render(w, r, "github_done", page{Title: "GitHub App", GH: ghStatus{InstallURL: "https://github.com/apps/" + c.Slug + "/installations/new"}})
+	writeFlowPage(w, http.StatusOK, flowPage{Title: "GitHub App", InstallURL: "https://github.com/apps/" + c.Slug + "/installations/new"})
 }

@@ -130,9 +130,9 @@ func redirectResult(loc string) (int, result) {
 		return http.StatusOK, result{OK: true, Location: loc}
 	}
 	switch u.Path {
-	case "/login":
+	case "/login", "/login/":
 		return http.StatusUnauthorized, result{Error: "Sua sessão terminou. Entre de novo.", Location: "/login"}
-	case "/setup":
+	case "/setup", "/setup/":
 		return http.StatusConflict, result{Error: "Conclua a configuração inicial do painel.", Location: "/setup"}
 	}
 	msg := u.Query().Get("msg")

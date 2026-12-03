@@ -1,8 +1,10 @@
 package server
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -20,17 +22,26 @@ func TestTemplateFieldsAndCredentials(t *testing.T) {
 	}
 
 	// The catalog has search and category chips; the form asks the template's questions.
-	if b := do(h, "GET", "/templates", nil, c).Body.String(); !strings.Contains(b, `id="tpl-search"`) || !strings.Contains(b, "md-filter-chip") {
-		t.Error("/templates sem busca ou categorias")
+	var cat tplCatalog
+	if err := json.Unmarshal(do(h, "GET", "/api/v1/templates", nil, c).Body.Bytes(), &cat); err != nil || len(cat.Categories) == 0 {
+		t.Fatalf("catálogo sem categorias: %v", err)
 	}
-	b := do(h, "GET", "/templates/pgweb", nil, c).Body.String()
-	for _, want := range []string{`name="field_PGWEB_AUTH_USER"`, `name="field_PGWEB_AUTH_PASS"`, `name="field_PGWEB_DATABASE_URL"`, `value="loja"`} {
-		if !strings.Contains(b, want) {
-			t.Errorf("/templates/pgweb sem %s", want)
+	for _, tv := range cat.Templates {
+		if tv.ID != "pgweb" {
+			continue
 		}
-	}
-	if strings.Contains(b, `value="cache"`) {
-		t.Error("pgweb oferece um banco redis")
+		names := map[string]bool{}
+		for _, f := range tv.Fields {
+			names[f.Name] = true
+			if f.Name == "field_PGWEB_DATABASE_URL" && (!slices.Contains(f.Options, "loja") || slices.Contains(f.Options, "cache")) {
+				t.Errorf("pgweb deve oferecer o banco postgres e não o redis: %v", f.Options)
+			}
+		}
+		for _, want := range []string{"field_PGWEB_AUTH_USER", "field_PGWEB_AUTH_PASS", "field_PGWEB_DATABASE_URL"} {
+			if !names[want] {
+				t.Errorf("pgweb sem a pergunta %s", want)
+			}
+		}
 	}
 
 	// Refusals: a domain the app needs, a database that does not exist or has the wrong kind,
@@ -73,8 +84,8 @@ func TestTemplateFieldsAndCredentials(t *testing.T) {
 	if r := tplPost(t, h, c, csrf, "grafana", url.Values{"name": {"graf"}, "field_GF_SECURITY_ADMIN_PASSWORD": {"senha-de-exemplo"}}); r.Code != http.StatusSeeOther {
 		t.Fatalf("grafana: %d %s", r.Code, r.Body)
 	}
-	page := do(h, "GET", "/apps/graf", nil, c).Body.String()
-	if !strings.Contains(page, "senha-de-exemplo") || !strings.Contains(page, "data-reveal") || !strings.Contains(page, ">admin<") {
+	page := do(h, "GET", "/api/v1/apps/graf", nil, c).Body.String()
+	if strings.Contains(page, "senha-de-exemplo") || !strings.Contains(page, `"admin"`) || !strings.Contains(do(h, "GET", "/api/v1/apps/graf/secrets", nil, c).Body.String(), "senha-de-exemplo") {
 		t.Error("a página da app não mostra o login")
 	}
 

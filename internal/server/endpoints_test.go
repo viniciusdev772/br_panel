@@ -15,10 +15,11 @@ func TestTemplateInstallMinioWithAPIDomain(t *testing.T) {
 	s, h, c, _ := dbDockerServer(t)
 	csrf := csrfOf(t, h, "/templates", c)
 
-	page := do(h, "GET", "/templates/minio", nil, c).Body.String()
-	for _, want := range []string{`name="domain_api"`, "Domínio do console", "API S3", "porta 9000 do contêiner"} {
+	// The catalog the install screen reads offers the second domain.
+	page := do(h, "GET", "/api/v1/templates", nil, c).Body.String()
+	for _, want := range []string{`"field":"domain_api"`, "API S3"} {
 		if !strings.Contains(page, want) {
-			t.Errorf("formulário do MinIO sem %q", want)
+			t.Errorf("catálogo do MinIO sem %q", want)
 		}
 	}
 
@@ -55,8 +56,8 @@ func TestTemplateInstallMinioWithAPIDomain(t *testing.T) {
 	}
 
 	// The app page explains both addresses.
-	body := do(h, "GET", "/apps/arquivos", nil, c).Body.String()
-	for _, want := range []string{"Como acessar", "Console web", "minio.example.com", "API S3", "s3.example.com", "forcePathStyle", "abre a porta 9000 do contêiner"} {
+	body := do(h, "GET", "/api/v1/apps/arquivos", nil, c).Body.String()
+	for _, want := range []string{"Console web", "minio.example.com", "API S3", "s3.example.com", "forcePathStyle"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("página do app sem %q", want)
 		}
@@ -77,7 +78,7 @@ func TestTemplateInstallMinioWithAPIDomain(t *testing.T) {
 	if len(b.Docker.Publish) != 1 || len(b.Web.Domains) != 0 || b.Docker.Publish[0].Host == a.Docker.Publish[0].Host {
 		t.Fatalf("sem domínio: %+v %+v", b.Docker.Publish, b.Web.Domains)
 	}
-	if body := do(h, "GET", "/apps/interno", nil, c).Body.String(); !strings.Contains(body, "http://127.0.0.1:") || !strings.Contains(body, "Só dentro do servidor") {
+	if body := do(h, "GET", "/api/v1/apps/interno", nil, c).Body.String(); !strings.Contains(body, "http://127.0.0.1:") || !strings.Contains(body, "Só dentro do servidor") {
 		t.Error("a página deveria mostrar o endereço interno da API")
 	}
 }

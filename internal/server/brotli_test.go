@@ -54,28 +54,28 @@ func TestAppUIServesBrotli(t *testing.T) {
 		return w
 	}
 
-	w := get("/app/_next/static/chunks/a.js", "gzip, br")
+	w := get("/_next/static/chunks/a.js", "gzip, br")
 	if w.Header().Get("Content-Encoding") != "br" || w.Body.String() != "BR-BYTES" {
 		t.Fatalf("br client: encoding %q body %q", w.Header().Get("Content-Encoding"), w.Body.String())
 	}
 	if w.Header().Get("Content-Type") != "text/javascript; charset=utf-8" || w.Header().Get("Vary") != "Accept-Encoding" {
 		t.Errorf("headers: %v", w.Header())
 	}
-	if w := get("/app/_next/static/chunks/a.js", "gzip"); w.Header().Get("Content-Encoding") != "gzip" {
+	if w := get("/_next/static/chunks/a.js", "gzip"); w.Header().Get("Content-Encoding") != "gzip" {
 		t.Errorf("gzip-only client got %q", w.Header().Get("Content-Encoding"))
 	}
-	if w := get("/app/_next/static/chunks/a.js", ""); w.Header().Get("Content-Encoding") != "" || w.Body.String() != js {
+	if w := get("/_next/static/chunks/a.js", ""); w.Header().Get("Content-Encoding") != "" || w.Body.String() != js {
 		t.Errorf("plain client: encoding %q", w.Header().Get("Content-Encoding"))
 	}
-	if w := get("/app/_next/static/chunks/big.js", "br"); w.Header().Get("Content-Encoding") == "br" {
+	if w := get("/_next/static/chunks/big.js", "br"); w.Header().Get("Content-Encoding") == "br" {
 		t.Error("a .br that is not smaller must not be served")
 	}
 	// The pre-compressed file is not an asset of its own.
-	if w := get("/app/_next/static/chunks/a.js.br", "br"); w.Code != http.StatusNotFound {
+	if w := get("/_next/static/chunks/a.js.br", "br"); w.Code != http.StatusNotFound {
 		t.Errorf("a.js.br: status %d, want 404", w.Code)
 	}
 	// Small HTML with no .br still works and keeps its CSP.
-	if w := get("/app/", "br, gzip"); w.Code != 200 || w.Header().Get("Content-Security-Policy") == "" || !bytes.Contains(w.Body.Bytes(), []byte("ola")) && w.Header().Get("Content-Encoding") == "" {
+	if w := get("/", "br, gzip"); w.Code != 200 || w.Header().Get("Content-Security-Policy") == "" || !bytes.Contains(w.Body.Bytes(), []byte("ola")) && w.Header().Get("Content-Encoding") == "" {
 		t.Errorf("index: %d %v", w.Code, w.Header())
 	}
 }

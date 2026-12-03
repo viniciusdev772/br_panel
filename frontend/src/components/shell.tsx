@@ -1,7 +1,7 @@
 "use client";
 
 import { Button } from "@heroui/react";
-import { ArrowUpRight, Database, House, LayoutTemplate, LogOut, Plus, Server, Settings, Sparkles, type LucideIcon } from "lucide-react";
+import { Database, House, LayoutTemplate, LogOut, Plus, Server, Settings, Sparkles, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
@@ -22,9 +22,6 @@ const nav: NavItem[] = [
   { href: "/templates/", label: "Modelos prontos", short: "Modelos", icon: LayoutTemplate },
   { href: "/settings/", label: "Configurações", short: "Ajustes", icon: Settings, bottom: true },
 ];
-
-// Still on the classic pages: plain links, outside /app.
-const classic = [{ href: "/", label: "Interface clássica" }];
 
 function active(path: string, href: string) {
   return href === "/" ? path === "/" : path.startsWith(href.replace(/\/$/, ""));
@@ -60,14 +57,6 @@ export function Shell({ user, children }: { user?: string; children: ReactNode }
             <NavLink key={item.href} item={item} current={active(path, item.href)} />
           ))}
         </nav>
-        <div className="flex flex-col gap-0.5">
-          {classic.map((c) => (
-            <a key={c.href} href={c.href} className="flex items-center justify-between rounded-[10px] px-3 py-2 text-muted no-underline transition-colors hover:bg-default hover:text-foreground">
-              {c.label}
-              <ArrowUpRight className="size-3.5" aria-hidden="true" />
-            </a>
-          ))}
-        </div>
         <div className="flex flex-col gap-2">
           <PaletteButton />
           <AssistantButton />

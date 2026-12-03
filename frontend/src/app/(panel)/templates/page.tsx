@@ -84,7 +84,7 @@ function TemplateCard({ t }: { t: Tpl }) {
   return (
     // A plain link: the install page is one template served for every id, so the browser must load it.
     <a
-      href={`/app/templates/${encodeURIComponent(t.id)}/`}
+      href={`/templates/${encodeURIComponent(t.id)}/`}
       className="group flex h-full flex-col gap-3 rounded-[14px] border border-border bg-surface p-5 text-foreground no-underline transition-colors duration-150 hover:border-accent"
     >
       <div className="flex items-start justify-between gap-3">

@@ -139,7 +139,7 @@ func TestJSONActionsAndCSRFHeader(t *testing.T) {
 
 	// A successful action keeps the message and the page the classic UI would open.
 	w = doJSON(h, "POST", "/cli/tokens/"+strconv.FormatInt(toks[0].ID, 10)+"/revoke", url.Values{}, csrf, c)
-	if res := decodeResult(t, w); w.Code != http.StatusOK || !res.OK || res.Message != "Token revogado." || res.Location != "/cli#acesso-remoto" {
+	if res := decodeResult(t, w); w.Code != http.StatusOK || !res.OK || res.Message != "Token revogado." || res.Location != "/settings/access/#acesso-remoto" {
 		t.Fatalf("revogar: %d %+v", w.Code, res)
 	}
 

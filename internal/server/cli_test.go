@@ -119,7 +119,7 @@ func TestCLIEndToEnd(t *testing.T) {
 	}
 
 	// Nothing above worked because of a hole: the same routes still demand a session from browsers.
-	for _, p := range []string{"/api/apps", "/api/apps/web", "/api/databases", "/cli", "/cli/guide.txt"} {
+	for _, p := range []string{"/api/apps", "/api/apps/web", "/api/databases", "/cli/guide.txt"} {
 		if w := do(h, "GET", p, nil); w.Code != http.StatusSeeOther || !strings.Contains(w.Header().Get("Location"), "/login") {
 			t.Errorf("GET %s sem sessão: %d", p, w.Code)
 		}
@@ -128,10 +128,10 @@ func TestCLIEndToEnd(t *testing.T) {
 		t.Errorf("POST sem sessão: %d", w.Code)
 	}
 
-	// The panel page and the plain-text guide.
-	page := do(h, "GET", "/cli", nil, c)
+	// The catalog the screen shows and the plain-text guide.
+	page := do(h, "GET", "/api/v1/cli-catalog", nil, c)
 	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "brpanel apps deploy") || !strings.Contains(page.Body.String(), "REGRAS:") {
-		t.Errorf("/cli: %d", page.Code)
+		t.Errorf("/api/v1/cli-catalog: %d", page.Code)
 	}
 	g := do(h, "GET", "/cli/guide.txt", nil, c)
 	if g.Code != http.StatusOK || !strings.HasPrefix(g.Header().Get("Content-Type"), "text/plain") || !strings.Contains(g.Body.String(), "RECEITAS") {
@@ -232,8 +232,8 @@ func TestTokenAuth(t *testing.T) {
 	if shownSecret == "" {
 		t.Fatal("o segredo deveria aparecer logo depois de criar")
 	}
-	if again := do(h, "GET", "/cli", nil, c); strings.Contains(again.Body.String(), shownSecret) || !strings.Contains(again.Body.String(), "celular") {
-		t.Error("a página não pode repetir o segredo, mas deve listar o token")
+	if again := do(h, "GET", "/api/tokens", nil, c); strings.Contains(again.Body.String(), shownSecret) || !strings.Contains(again.Body.String(), "celular") {
+		t.Error("a lista não pode repetir o segredo, mas deve listar o token")
 	}
 
 	// Revoking cuts the access at once.

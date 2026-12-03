@@ -54,7 +54,7 @@ ui: ## Compila a interface nova (frontend/, Node 22+) para web/app/; commite o r
 	rm -rf web/app && cp -r frontend/out web/app
 	cd frontend && find $(UI_SRC) -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-64 > ../web/app/.source-hash
 
-ui-dev: ## Interface nova em desenvolvimento (localhost:3000/app, painel em 127.0.0.1:8080 com make run)
+ui-dev: ## Interface nova em desenvolvimento (localhost:3000, painel em 127.0.0.1:8080 com make run)
 	cd frontend && npm run dev
 
 clean: ## Remove artefatos de build

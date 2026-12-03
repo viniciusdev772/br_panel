@@ -1,17 +1,17 @@
 package server
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/viniciusdev772/br_panel/internal/store"
 )
 
-func TestDatabaseForwardRoutesAndCard(t *testing.T) {
+func TestDatabaseForwardRoutesAndRead(t *testing.T) {
 	s, h := newTestServer(t)
 	c := setup(t, s, h, nil)
 	if err := s.store.CreateDatabase(store.Database{Name: "pg", Kind: "postgres", Port: 5433, Username: "postgres", Password: "pw", DBName: "app"}); err != nil {
@@ -31,21 +31,17 @@ func TestDatabaseForwardRoutesAndCard(t *testing.T) {
 		}
 	}
 
-	body := do(h, "GET", "/databases/pg", nil, c).Body.String()
-	for _, want := range []string{"Repasse na porta padrão (5432)", "/databases/pg/forward-on", "Ativar repasse"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("página do banco sem %q", want)
-		}
+	// the read says whether the forward applies and what the screen can offer
+	var d dbDetail
+	if err := json.Unmarshal(do(h, "GET", "/api/v1/databases/pg", nil, c).Body.Bytes(), &d); err != nil || !d.Forward.Possible || d.Forward.Active || d.Forward.Port != 5432 {
+		t.Errorf("repasse do pg: %v %+v", err, d.Forward)
 	}
-	if strings.Contains(body, "/databases/pg/forward-off") {
-		t.Error("sem repasse ativo não deve oferecer desativar")
-	}
-	if body := do(h, "GET", "/databases/padrao", nil, c).Body.String(); strings.Contains(body, "Repasse na porta padrão") {
-		t.Error("banco que já usa a porta padrão não precisa do cartão")
+	if err := json.Unmarshal(do(h, "GET", "/api/v1/databases/padrao", nil, c).Body.Bytes(), &d); err != nil || d.Forward.Possible {
+		t.Errorf("banco que já usa a porta padrão não precisa do repasse: %v %+v", err, d.Forward)
 	}
 }
 
-func TestDatabasePageShowsActiveForward(t *testing.T) {
+func TestDatabaseReadShowsActiveForward(t *testing.T) {
 	s, h := newTestServer(t)
 	c := setup(t, s, h, nil)
 	if err := s.store.CreateDatabase(store.Database{Name: "pg", Kind: "postgres", Port: 5433, Username: "postgres", Password: "pw", DBName: "app"}); err != nil {
@@ -59,13 +55,8 @@ func TestDatabasePageShowsActiveForward(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(set.UnitDir, "brpanelfwd-pg.socket"), []byte("x"), 0o644); err != nil { // the unit file is the state
 		t.Fatal(err)
 	}
-	body := do(h, "GET", "/databases/pg", nil, c).Body.String()
-	for _, want := range []string{"ativo: 127.0.0.1:5432", "/databases/pg/forward-off", "Desativar repasse"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("página sem %q", want)
-		}
-	}
-	if strings.Contains(body, "/databases/pg/forward-on") {
-		t.Error("com repasse ativo não deve oferecer ativar")
+	var d dbDetail
+	if err := json.Unmarshal(do(h, "GET", "/api/v1/databases/pg", nil, c).Body.Bytes(), &d); err != nil || !d.Forward.Active {
+		t.Errorf("com o repasse ligado a leitura deve dizer que está ativo: %v %+v", err, d.Forward)
 	}
 }
