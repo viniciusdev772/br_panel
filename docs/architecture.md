@@ -161,10 +161,10 @@ Receitas Docker: `Template.Docker` (`DockerPreset`: imagem com `{{version}}` ou 
 | `GET/POST /setup` | token de instalação (só antes de configurar) | Primeiro início |
 | `GET/POST /login`, `POST /logout` | — / sessão+CSRF | Sessão |
 | `GET /` | sessão | Dashboard |
-| `GET /apps/new`, `POST /apps` | sessão (+CSRF no POST) | Criar aplicação |
+| `GET /apps/new`, `POST /apps` | sessão (+CSRF no POST) | Criar aplicação (`node`: servidor da app; "" ou `local` = este, outro precisa existir em Servidores, nunca para app Docker) |
 | `POST /apps/detect` | sessão+CSRF | Detecção automática (clone temporário) |
 | `GET /apps/{name}` | sessão | Detalhe, monitoramento |
-| `GET/POST /apps/{name}/edit` | sessão (+CSRF) | Editar (um app Docker mantém o runtime e o `DockerSpec` guardado; só o que o formulário envia muda) |
+| `GET/POST /apps/{name}/edit` | sessão (+CSRF) | Editar (um app Docker mantém o runtime e o `DockerSpec` guardado; só o que o formulário envia muda). Sem o campo `node` mantém o servidor; mudar o servidor de uma app já publicada é recusado. |
 | `POST /apps/{name}/{deploy\|start\|stop\|restart\|delete}` | sessão+CSRF | Ações |
 | `POST /apps/{name}/{mount-add\|mount-delete\|volume-backup\|volume-restore\|volume-delete\|volume-schedule}` | sessão+CSRF | Aba Armazenamento: montagens e backups dos volumes |
 | `GET /apps/{name}/volume-backups/{file}` | sessão | Download de backup de volume (nome validado) |
@@ -177,8 +177,11 @@ Receitas Docker: `Template.Docker` (`DockerPreset`: imagem com `{{version}}` ou 
 | `GET /api/v1/new-project` | sessão | Interface nova, assistente "Novo projeto" (`/app/new/`): GitHub App configurado?, base do endereço automático (`<ip>.sslip.io`, vazia sem IP público) e nomes já usados por apps e bancos. A criação continua em `POST /apps` |
 | `GET /api/v1/servers` | sessão | Este servidor e os outros, com estado (ligado/sem contato) e uso de CPU, memória e disco; convites pendentes |
 | `POST /servers/invite` (`name`) | sessão+CSRF | Convite de uso único (1 h) e o comando `curl … --pinnedpubkey … \| sudo sh -s -- brj_…`; abre a porta dos agentes na primeira vez |
-| `POST /servers/{name}/delete` | sessão+CSRF | Esquece o servidor: o certificado do agente deixa de valer e o túnel fecha |
+| `POST /servers/{name}/delete` | sessão+CSRF | Esquece o servidor: o certificado do agente deixa de valer, o túnel fecha e ele sai da rede WireGuard; recusado enquanto houver apps ou bancos nele |
+| `POST /servers/ssh/check` | sessão+CSRF | Adicionar por SSH, passo 1: lê a impressão digital do host sem credenciais; com ela confirmada, autentica e descreve o sistema (systemd, processador, root/sudo) |
+| `POST /servers/ssh/install` | sessão+CSRF | Cria o convite e instala o agente por SSH; progresso em texto em fluxo, última linha `[ok]` ou `[erro]`. Senha e chave nunca gravadas |
 | Porta dos agentes (`cluster_port`, padrão 7443, TLS 1.3) | convite / certificado cliente | `GET /agent/install.sh`, `GET /agent/brpanel-agent?arch=`, `POST /join` (convite + CSR), `GET /tunnel` (upgrade para yamux; só com certificado da CA e impressão digital conhecida) |
+| UDP `wg_port` (padrão 51820) | chave WireGuard | Rede privada `10.77.0.0/24` em estrela com centro neste servidor; pelo túnel o painel também usa as rotas do agente `/v1/exec` (fluxo + trailer `X-Exec-Error`), `/v1/file/mkdir`, `/v1/file/removeall`, `/v1/user`, `/v1/project`, `/v1/wireguard` |
 | `GET /api/v1/session` | — | Interface nova: painel configurado?, sessão aberta?, usuário e token CSRF |
 | `GET /api/v1/events[?app=NOME]` | sessão | Interface nova: fluxo SSE com `overview` (só quando muda, um laço para todas as abas, até 32 fluxos) e `log` do deploy da app |
 | `GET /api/apps`, `GET /api/apps/{name}`, `GET /api/databases` | sessão | JSON das aplicações e bancos (sem senhas de banco nem hashes); usados pela CLI |
