@@ -1,7 +1,8 @@
 "use client";
 
 import { AlertDialog, Button, Disclosure, Label, ListBox, Select, Skeleton } from "@heroui/react";
-import { CircleCheck, CircleX, ExternalLink, TriangleAlert } from "lucide-react";
+import { CircleCheck, CircleX, TriangleAlert } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 import useSWR from "swr";
 import { act, getJSON } from "@/lib/api";
@@ -98,12 +99,11 @@ function GitHub({ v }: { v: SettingsView }) {
       intro="Publica sozinho a cada push e deixa clonar repositórios privados."
       action={
         <>
-          <a href="/github" className="no-underline">
+          <Link href="/settings/github/" className="no-underline">
             <Button variant={on ? "secondary" : "primary"} type="button">
               {on ? "Gerenciar" : "Ligar ao GitHub"}
-              <ExternalLink className="size-4" />
             </Button>
-          </a>
+          </Link>
           {on && (
             <AlertDialog>
               <Button variant="ghost" className="text-danger" type="button">
