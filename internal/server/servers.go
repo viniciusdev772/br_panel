@@ -35,6 +35,8 @@ const inviteLife = time.Hour
 type clusterReg struct {
 	st          *store.Store
 	panelDomain func() string // the panel's own domain, which no app may take (adoption)
+	dataDir     string        // the panel's data folder, which no storage entry may touch
+	unitDir     func() string // folder of the generated systemd units (adopted units are not rewritten)
 }
 
 func (c clusterReg) RedeemInvite(hash string) (string, error) { return c.st.RedeemInvite(hash) }
@@ -86,7 +88,7 @@ func (s *Server) startHub(ctx context.Context) error {
 		}
 		set := s.settings()
 		s.hub = &cluster.Hub{
-			ID: id, Reg: clusterReg{st: s.store, panelDomain: func() string { return s.settings().PanelDomain }}, Version: cli.Version,
+			ID: id, Reg: clusterReg{st: s.store, dataDir: s.cfg.DataDir, panelDomain: func() string { return s.settings().PanelDomain }, unitDir: func() string { return s.settings().UnitDir }}, Version: cli.Version,
 			Roots:  []string{s.cfg.DataDir, set.UnitDir},
 			Binary: s.agentFetcher().Binary,
 			Locked: s.auth.Locked, Fail: s.auth.Fail,
