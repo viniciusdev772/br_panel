@@ -77,6 +77,7 @@ type Server struct {
 	hubMu    sync.Mutex             // guards hub and hubOn
 	hub      *cluster.Hub           // the other servers; nil until the first invitation (docs/adr/0010)
 	hubOn    bool                   // the agents' listener is open
+	agentDL  *agentFetcher          // agent programs per processor (agentdl.go); built on first use
 	remote   remoteCache            // last state of the apps on other servers (overview)
 	runCtx   context.Context        // lives as long as Run: background work started by a request uses it
 	detectIP func() (string, error) // the interface IPv4 when public; tests replace it
