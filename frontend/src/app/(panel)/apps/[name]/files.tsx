@@ -67,7 +67,7 @@ function Folders({ app, run, busy }: P) {
   const [drop, setDrop] = useState<{ id: number; name: string } | null>(null);
 
   return (
-    <Section title="Pastas guardadas" help="Cada pasta aparece num caminho dentro do projeto.">
+    <Section title="Pastas guardadas" help={`Cada pasta aparece num caminho dentro do projeto.${app.node ? ` Elas ficam no servidor ${app.node}; os backups são baixados pelo painel.` : ""}`}>
       <div className="flex flex-col gap-5">
         {app.mounts.length === 0 ? (
           <p className="text-muted">Nenhuma pasta guardada ainda.</p>
@@ -100,7 +100,7 @@ function Folders({ app, run, busy }: P) {
             ])}
             <Field label="Nome" value={name} onChange={setName} placeholder="uploads" hint="Só para você identificar." />
             <Field label="Onde aparece no projeto" value={target} onChange={setTarget} placeholder={docker ? "/var/lib/dados" : "storage/uploads"} hint={docker ? "Caminho absoluto dentro do contêiner." : "Caminho dentro da pasta do projeto."} />
-            {kind === "bind" && <Field label="Pasta no servidor" value={source} onChange={setSource} placeholder="/srv/midia" hint="O painel não cria nem apaga essa pasta." />}
+            {kind === "bind" && <Field label="Pasta no servidor" value={source} onChange={setSource} placeholder="/srv/midia" hint={`O painel não cria nem apaga essa pasta${app.node ? `; ela precisa existir no servidor ${app.node}` : ""}.`} />}
             {kind === "file" && <Field label="Conteúdo do arquivo" value={content} onChange={setContent} multiline rows={4} mono hint="O projeto só consegue ler este arquivo." />}
             <div>
               <Button

@@ -1,13 +1,15 @@
 "use client";
 
-import { Button, Chip, Description, Disclosure, Form, Input, Label, ListBox, Radio, RadioGroup, Select, Skeleton, Spinner, Switch, TextField } from "@heroui/react";
+import { Alert, Button, Chip, Description, Disclosure, Form, Input, Label, ListBox, Radio, RadioGroup, Select, Skeleton, Spinner, Switch, TextField } from "@heroui/react";
 import { ArrowLeft, CircleCheck, ExternalLink, Info } from "lucide-react";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { FormError } from "@/components/form-error";
+import { ServerSelect, serverChoices } from "@/components/server-select";
 import { act, errorText, getJSON } from "@/lib/api";
 import { tplTags, type Tpl, type TplCatalog } from "@/lib/templates";
+import type { ServersResponse } from "@/lib/types";
 
 type Addr = "auto" | "own" | "none";
 
@@ -48,7 +50,11 @@ export function Install() {
 }
 
 function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
-  const canAuto = autoDomain && !tpl.needs_https;
+  const { data: servers } = useSWR("/api/v1/servers", getJSON<ServersResponse>);
+  const choices = serverChoices(servers?.servers);
+  const [node, setNode] = useState("local");
+  const remote = node !== "local";
+  const canAuto = autoDomain && !tpl.needs_https && !remote;
   const [name, setName] = useState(tpl.id);
   const [addr, setAddr] = useState<Addr>(tpl.needs_domain || tpl.needs_https ? "own" : canAuto ? "auto" : "none");
   const [domain, setDomain] = useState("");
@@ -72,12 +78,15 @@ function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
   const versionHint = runtime === "docker" ? tpl.docker_hint : tpl.systemd_hint;
   const domainLabel = tpl.domain_label || "Domínio";
   const needsOwn = tpl.needs_domain || tpl.needs_https;
+  // A template that creates its own database container only installs on this server (templatenode.go).
+  const dbBlocked = remote && runtime === "docker" && (tpl.databases?.length ?? 0) > 0;
 
   const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError("");
     setBusy(true);
     const body: Record<string, string | boolean | undefined> = { name: name.trim(), runtime, version: version.trim(), fields_form: "1" };
+    if (remote) body.node = node;
     body.domain = addr === "auto" ? "auto" : addr === "own" ? domain.trim() : "";
     for (const ep of tpl.endpoints ?? []) body[ep.field] = (extra[ep.field] ?? "").trim();
     for (const f of tpl.fields ?? []) {
@@ -160,6 +169,33 @@ function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
           <Input />
           <Description>Letras minúsculas, números e hífen. Aparece na sua lista de projetos.</Description>
         </TextField>
+
+        {choices.length > 1 && (
+          <div className="flex flex-col gap-2">
+            <ServerSelect
+              label="Servidor"
+              value={node}
+              onChange={(n) => {
+                setNode(n);
+                if (n !== "local" && addr === "auto") setAddr(needsOwn ? "own" : "none");
+              }}
+              choices={choices}
+            />
+            <p className="text-[13px] text-muted">
+              {remote ? "O modelo é instalado no servidor escolhido; o endereço temporário só funciona em \"Este servidor\". " : ""}
+              Depois dá para mudar em Mover, na página do projeto.
+            </p>
+            {dbBlocked && (
+              <Alert status="warning">
+                <Alert.Indicator />
+                <Alert.Content>
+                  <Alert.Title>Este modelo só instala em &quot;Este servidor&quot;</Alert.Title>
+                  <Alert.Description>Ele cria um banco de dados junto, em contêiner, e o banco só roda neste servidor. Escolha &quot;Este servidor&quot; ou instale a versão sem contêiner, se houver.</Alert.Description>
+                </Alert.Content>
+              </Alert>
+            )}
+          </div>
+        )}
 
         <fieldset className="flex flex-col gap-3">
           <RadioGroup name="endereco" value={addr} onChange={(v) => setAddr(v as Addr)}>
@@ -343,7 +379,7 @@ function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
         )}
 
         <div className="flex flex-wrap items-center gap-3">
-          <Button type="submit" isPending={busy}>
+          <Button type="submit" isPending={busy} isDisabled={dbBlocked}>
             {({ isPending }) => (
               <>
                 {isPending && <Spinner color="current" size="sm" />}

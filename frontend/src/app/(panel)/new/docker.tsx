@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Checkbox, Description, Disclosure, FieldError, Input, Label, ListBox, Select, Switch, TextField, Button } from "@heroui/react";
+import { Alert, Button, Checkbox, Description, Disclosure, FieldError, Input, Label, ListBox, Select, Switch, TextArea, TextField } from "@heroui/react";
 import Link from "next/link";
 import useSWR from "swr";
 import { getJSON } from "@/lib/api";
@@ -18,9 +18,11 @@ export type ContainerOpts = {
   caps: string[];
   readOnly: boolean;
   healthPath: string;
+  publish: string; // extra TCP/UDP ports, one HOST:CONTAINER[/udp] per line (0.0.0.0: = open to the internet)
+  publishPublic: boolean;
 };
 
-export const emptyContainer: ContainerOpts = { image: "", port: "", registry: "", hardening: "standard", caps: [], readOnly: false, healthPath: "" };
+export const emptyContainer: ContainerOpts = { image: "", port: "", registry: "", hardening: "standard", caps: [], readOnly: false, healthPath: "", publish: "", publishPublic: false };
 
 const imageRe = /^[A-Za-z0-9][A-Za-z0-9._\-/:@]{0,254}$/;
 const capList = ["NET_RAW", "SYS_NICE", "SYS_CHROOT", "SETPCAP", "SETFCAP", "FSETID", "MKNOD", "AUDIT_WRITE", "IPC_LOCK"];
@@ -69,6 +71,14 @@ export function nameFromImage(image: string): string {
   return base;
 }
 
+/** wantsPublic is true when a line of the extra ports asks for 0.0.0.0 (open to the whole internet). */
+export function wantsPublic(publish: string): boolean {
+  return publish.split(/[\s,]+/).some((l) => l.startsWith("0.0.0.0:"));
+}
+
+/** Same sentence the panel answers for a Compose app on another server (deploy.ErrRemoteDockerSource). */
+export const composeRemoteText = "Em outro servidor, apps Docker aceitam as origens \"imagem\", \"Dockerfile\" e \"automática\"; a origem \"compose\" ainda só funciona em \"Este servidor\".";
+
 /** dockerFields are the form fields of the container choice, added to the POST /apps of the wizard. */
 export function dockerFields(source: DockerSource, o: ContainerOpts, hasDomain: boolean): Record<string, string | boolean | string[]> {
   const f: Record<string, string | boolean | string[]> = {
@@ -83,6 +93,10 @@ export function dockerFields(source: DockerSource, o: ContainerOpts, hasDomain: 
   // The zero-downtime switch goes through Nginx; with no address the panel needs the in-place strategy.
   if (!hasDomain && source !== "compose") f.strategy = "recreate";
   if (o.healthPath.trim()) f.health_path = o.healthPath.trim();
+  if (o.publish.trim()) {
+    f.publish = o.publish.trim();
+    if (o.publishPublic) f.publish_public = true;
+  }
   if (source === "image") {
     f.image = o.image.trim();
     if (o.registry) f.registry = o.registry;
@@ -114,7 +128,7 @@ export function DockerStatus() {
 }
 
 /** ContainerAdvanced holds everything technical: health path, hardening, capabilities, read-only. */
-export function ContainerAdvanced({ o, set }: { o: ContainerOpts; set: (p: Partial<ContainerOpts>) => void }) {
+export function ContainerAdvanced({ o, set, remote = false }: { o: ContainerOpts; set: (p: Partial<ContainerOpts>) => void; remote?: boolean }) {
   return (
     <Disclosure>
       <Disclosure.Heading>
@@ -130,6 +144,31 @@ export function ContainerAdvanced({ o, set }: { o: ContainerOpts; set: (p: Parti
             <Input className="mono" placeholder="/up" autoComplete="off" spellCheck={false} />
             <Description>A publicação só troca de versão quando esse endereço responde bem. Em branco, basta a porta aceitar conexões.</Description>
           </TextField>
+          <TextField name="publish" value={o.publish} onChange={(v) => set({ publish: v })}>
+            <Label>Portas extras (opcional)</Label>
+            <TextArea className="mono" rows={3} placeholder={"5432:5432\n0.0.0.0:25565:25565/udp"} spellCheck={false} />
+            <Description>
+              Uma por linha, no formato porta-do-servidor:porta-do-contêiner (acrescente /udp se for o caso).{" "}
+              {remote ? "Em outro servidor, sem prefixo a porta fica só na rede privada entre os servidores; com 0.0.0.0: ela abre para a internet." : "Sem prefixo, a porta fica só neste servidor; com 0.0.0.0: ela abre para a internet."}
+            </Description>
+          </TextField>
+          {wantsPublic(o.publish) && (
+            <Alert status="warning">
+              <Alert.Indicator />
+              <Alert.Content>
+                <Alert.Title>Porta aberta para a internet</Alert.Title>
+                <Alert.Description>O Docker passa por cima do firewall do servidor: uma porta aberta com 0.0.0.0 fica exposta mesmo que o firewall a bloqueie. Abra só se o serviço tiver senha.</Alert.Description>
+                <Checkbox className="mt-2" isSelected={o.publishPublic} onChange={(on) => set({ publishPublic: on })}>
+                  <Checkbox.Content>
+                    <Checkbox.Control>
+                      <Checkbox.Indicator />
+                    </Checkbox.Control>
+                    <span>Entendi, pode abrir para a internet</span>
+                  </Checkbox.Content>
+                </Checkbox>
+              </Alert.Content>
+            </Alert>
+          )}
           <Select value={o.hardening} onChange={(k) => set({ hardening: String(k) })}>
             <Label>Proteção do contêiner</Label>
             <Select.Trigger>
