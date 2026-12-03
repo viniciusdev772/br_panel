@@ -188,6 +188,8 @@ Receitas Docker: `Template.Docker` (`DockerPreset`: imagem com `{{version}}` ou 
 | `GET /api/v1/new-project` | sessão | Assistente "Novo projeto" (`/new/`): GitHub App configurado?, base do endereço automático (`<ip>.sslip.io`, vazia sem IP público) e nomes já usados por apps e bancos. A criação continua em `POST /apps` |
 | `GET /api/v1/servers` | sessão | Este servidor e os outros, com estado (ligado/sem contato) e uso de CPU, memória e disco; convites pendentes; `wg_mode`, latência do túnel, handshake do WireGuard por par (`direct`/`hub`) e estado do firewall (`firewall{applied,backend,ports,warning,error}`) |
 | `POST /servers/invites/{name}/revoke` | sessão+CSRF | Revoga os convites pendentes do servidor |
+| `POST /servers/{name}/docker-install` | sessão+CSRF | Instala o Docker Engine no servidor pelo agente; texto em fluxo terminando em `[ok]` ou `[erro]` (409 sem contato ou com outra instalação em andamento) |
+| `GET /api/v1/servers/{name}/docker` | sessão | `{contact, present, version, error}`: se o servidor tem Docker (ping pelo agente) |
 | `POST /servers/invite` (`name`) | sessão+CSRF | Convite de uso único (1 h) e o comando `curl … --pinnedpubkey … \| sudo sh -s -- brj_…`; abre a porta dos agentes na primeira vez |
 | `POST /servers/{name}/delete` | sessão+CSRF | Esquece o servidor: o certificado do agente deixa de valer, o túnel fecha e ele sai da rede WireGuard; recusado enquanto houver apps ou bancos nele |
 | `POST /servers/ssh/check` | sessão+CSRF | Adicionar por SSH, passo 1: lê a impressão digital do host sem credenciais; com ela confirmada, autentica e descreve o sistema (systemd, processador, root/sudo). Chave protegida: `key_passphrase`; sem a frase responde 422 com `need_passphrase` |
