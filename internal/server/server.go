@@ -367,6 +367,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/servers", s.protected(s.handleAPIServers))
 	mux.HandleFunc("POST /servers/invite", s.protected(s.handleServerInvite))
 	mux.HandleFunc("POST /servers/{name}/delete", s.protected(s.handleServerDelete))
+	// Settings screens of the new interface (read only; changes go through the existing POST routes).
+	mux.HandleFunc("GET /api/v1/settings", s.protected(s.handleAPISettings))
 	return securityHeaders(jsonAPI(s.gate(s.cliAuth(mux))))
 }
 
