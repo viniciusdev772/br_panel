@@ -4,8 +4,11 @@
   "version": "0.0.0",
   "description": "Interface nova do BR Panel (Next.js exportado, embutido no binário Go). Veja docs/adr/0009.",
   "scripts": {
+    "predev": "node scripts/heroui-css.mjs",
     "dev": "next dev --port 3000",
+    "prebuild": "node scripts/heroui-css.mjs",
     "build": "next build",
+    "postbuild": "node scripts/brotli.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -115,9 +114,9 @@ func (s *Server) handleDBCreate(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(r.PostFormValue("name"))
 	runtime := strings.TrimSpace(r.PostFormValue("runtime"))
 	version := strings.TrimSpace(r.PostFormValue("version"))
-	err := checkDatabaseNode(r)
+	nodeName, err := s.formDatabaseNode(r, runtime)
 	if err == nil {
-		_, err = s.dbm.CreateWith(name, kind, dbengine.CreateOpts{Runtime: runtime, Version: version})
+		_, err = s.dbm.CreateWith(name, kind, dbengine.CreateOpts{Runtime: runtime, Version: version, Node: nodeName})
 	}
 	if err != nil {
 		kinds := s.dbm.Kinds()
@@ -270,6 +269,10 @@ func (s *Server) handleDBAction(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, back+q+"#"+tab, http.StatusSeeOther)
 	}
 	fail := func(err error, tab string) { flash("Falha: "+err.Error(), tab) }
+	if err := checkDatabaseNodeUnchanged(r, d); err != nil {
+		fail(err, "configuracoes")
+		return
+	}
 	switch action := r.PathValue("action"); action {
 	case "start", "stop", "restart":
 		if err := s.dbm.Control(d.Name, action); err != nil {
@@ -305,8 +308,8 @@ func (s *Server) handleDBAction(w http.ResponseWriter, r *http.Request) {
 		flash("Restauração iniciada: os dados atuais serão substituídos.", "backups")
 	case "schedule":
 		v := r.PostFormValue("schedule")
-		if v != "off" && v != "daily" && v != "weekly" {
-			fail(errors.New("agendamento inválido"), "backups")
+		if _, err := validate.BackupSchedule(v); err != nil {
+			fail(err, "backups")
 			return
 		}
 		if err := s.store.SetDatabaseSchedule(d.Name, v); err != nil {

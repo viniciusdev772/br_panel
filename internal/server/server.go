@@ -85,6 +85,7 @@ type Server struct {
 	hubMu    sync.Mutex             // guards hub and hubOn
 	hub      *cluster.Hub           // the other servers; nil until the first invitation (docs/adr/0010)
 	hubOn    bool                   // the agents' listener is open
+	remote   remoteCache            // last state of the apps on other servers (overview)
 	runCtx   context.Context        // lives as long as Run: background work started by a request uses it
 	detectIP func() (string, error) // the interface IPv4 when public; tests replace it
 
@@ -92,6 +93,7 @@ type Server struct {
 	// tests, which never touch the host's network) and the lock of its configuration.
 	wgSelf node.Node
 	wgMu   sync.Mutex
+	drain  drainState // servers being emptied (move.go)
 }
 
 // New builds a Server on top of an open store, loading the saved settings.
@@ -111,10 +113,12 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 	s.auth.Persist(st) // sessions survive a restart (every panel update restarts it)
 	s.dep = deploy.New(st, cfg.DataDir, s.settings, s.githubApp)
 	s.dep.Servers, s.wgSelf = s.serverNode, node.Local{} // vários servidores (docs/adr/0010)
+	s.dep.DockerAt = s.remoteDocker(cfg.DataDir)         // Docker de outro servidor, pelo agente
 	s.node = nodeenv.New(filepath.Join(cfg.DataDir, "nvm"), func() string { return s.settings().AppUser }, func() string { return s.settings().NodeVersion })
 	s.dep.Node = s.node
 	s.dbm = dbengine.New(st, cfg.DataDir, s.settings)
 	s.dbm.Docker = s.dep.Docker
+	s.dbm.Servers = s.serverNode // bancos em outro servidor (docs/adr/0010)
 	s.dbm.SaveHostSubnet = s.saveHostSubnet
 	s.dep.DBs = s.dbm
 	s.initDockerOps()
@@ -134,7 +138,7 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 
 // Run starts the background workers and serves HTTP until ctx is cancelled.
 func (s *Server) Run(ctx context.Context) error {
-	go monitor.Run(ctx, s.store, s.dep.Docker)
+	go monitor.Run(ctx, s.store, s.dep.Docker, s.remoteNodeOf)
 	go autoscale.Run(ctx, s.store, s.dep)
 	go s.dbm.RunScheduler(ctx)
 	go s.dep.RunVolumeScheduler(ctx)
@@ -370,6 +374,9 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /apps/{name}/{action}", s.protected(s.handleAction))
 	// interface nova: assistente "Novo projeto" (só leitura; cria pela mesma POST /apps)
 	mux.HandleFunc("GET /api/v1/new-project", s.protected(s.handleNewProjectInfo))
+	// interface nova: página do projeto (só leitura; os valores das variáveis só em /secrets)
+	mux.HandleFunc("GET /api/v1/apps/{name}", s.protected(s.handleAPIAppDetail))
+	mux.HandleFunc("GET /api/v1/apps/{name}/secrets", s.protected(s.handleAPIAppSecrets))
 	mux.Handle("GET /app/", s.app.handler()) // public static files: every screen asks /api/v1/session first
 	mux.HandleFunc("GET /api/v1/session", s.handleSession)
 	mux.HandleFunc("GET /api/v1/events", s.protected(s.handleEvents))
@@ -384,8 +391,16 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /servers/ssh/check", s.protected(s.handleSSHCheck))
 	mux.HandleFunc("POST /servers/ssh/install", s.protected(s.handleSSHInstall))
 	mux.HandleFunc("POST /servers/{name}/delete", s.protected(s.handleServerDelete))
+	mux.HandleFunc("POST /servers/{name}/update", s.protected(s.handleServerUpdate))
+	mux.HandleFunc("POST /servers/{name}/drain", s.protected(s.handleServerDrain))
+	mux.HandleFunc("POST /apps/{name}/move", s.protected(s.handleAppMove))
 	// Settings screens of the new interface (read only; changes go through the existing POST routes).
 	mux.HandleFunc("GET /api/v1/settings", s.protected(s.handleAPISettings))
+	// Restante da interface nova (Docker, GitHub, CLI): leituras sem segredos; as ações são as rotas POST existentes.
+	mux.HandleFunc("GET /api/v1/docker/settings", s.protected(s.handleAPIDockerSettings))
+	mux.HandleFunc("GET /api/v1/docker/daemon", s.protected(s.handleAPIDockerDaemon))
+	mux.HandleFunc("GET /api/v1/github", s.protected(s.handleAPIGitHub))
+	mux.HandleFunc("GET /api/v1/cli-catalog", s.protected(s.handleAPICLICatalog))
 	return securityHeaders(jsonAPI(s.gate(s.cliAuth(mux))))
 }
 

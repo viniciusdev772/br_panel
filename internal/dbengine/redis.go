@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -16,8 +15,10 @@ type redisEngine struct{}
 
 type redisBins struct{ server, cli string }
 
-func (redisEngine) locate() (any, error) {
-	b := redisBins{server: which([]string{"/usr/local/bin"}, "redis-server", "valkey-server"), cli: which([]string{"/usr/local/bin"}, "redis-cli", "valkey-cli")}
+func (e redisEngine) locate() (any, error) { return e.locateOn(localFinder{}) }
+
+func (redisEngine) locateOn(f finder) (any, error) {
+	b := redisBins{server: f.which([]string{"/usr/local/bin"}, "redis-server", "valkey-server"), cli: f.which([]string{"/usr/local/bin"}, "redis-cli", "valkey-cli")}
 	return b, missingList(map[string]string{"redis-server": b.server, "redis-cli": b.cli})
 }
 
@@ -36,7 +37,7 @@ func (redisEngine) extraUnit() []string  { return []string{"TimeoutStopSec=60", 
 func (redisEngine) init(context.Context, runner, Instance, any, io.Writer) error { return nil }
 
 // configure writes redis.conf (password and bind live here, not in argv).
-func (redisEngine) configure(inst Instance, _ any) error {
+func (redisEngine) configure(r runner, inst Instance, _ any) error {
 	conf := fmt.Sprintf(`bind %s
 port %d
 requirepass %s
@@ -48,8 +49,8 @@ daemonize no
 supervised no
 logfile ""
 pidfile %s
-`, inst.BindAddr(), inst.Port, inst.Password, inst.DataDir(), filepath.Join(inst.RunDir(), "redis.pid"))
-	return writeOwned(filepath.Join(inst.Dir, "redis.conf"), []byte(conf), 0o600, inst.RunUser)
+`, strings.Join(inst.BindAddrs(), " "), inst.Port, inst.Password, inst.DataDir(), filepath.Join(inst.RunDir(), "redis.pid"))
+	return r.writeFile(filepath.Join(inst.Dir, "redis.conf"), []byte(conf), 0o600)
 }
 
 func (redisEngine) execStart(inst Instance, b any) string {
@@ -73,7 +74,7 @@ var (
 // authentication errors always count; ERR-style replies count for administrative commands (a GET
 // can legitimately return a string that starts with "ERR ").
 func (e redisEngine) cli(ctx context.Context, r runner, inst Instance, b any, args ...string) (string, error) {
-	out, err := r.out(ctx, e.env(inst), b.(redisBins).cli, append([]string{"-h", "127.0.0.1", "-p", strconv.Itoa(inst.Port), "--no-auth-warning"}, args...)...)
+	out, err := r.out(ctx, e.env(inst), b.(redisBins).cli, append([]string{"-h", inst.ConnHost(), "-p", strconv.Itoa(inst.Port), "--no-auth-warning"}, args...)...)
 	if err != nil {
 		return "", err
 	}
@@ -93,7 +94,7 @@ func (e redisEngine) cli(ctx context.Context, r runner, inst Instance, b any, ar
 }
 
 func (e redisEngine) backup(ctx context.Context, r runner, inst Instance, b any, dst string, log io.Writer) error {
-	return r.run(ctx, log, false, e.env(inst), b.(redisBins).cli, "-h", "127.0.0.1", "-p", strconv.Itoa(inst.Port), "--no-auth-warning", "--rdb", dst)
+	return r.run(ctx, log, false, e.env(inst), b.(redisBins).cli, "-h", inst.ConnHost(), "-p", strconv.Itoa(inst.Port), "--no-auth-warning", "--rdb", dst)
 }
 
 // restore replaces the dataset: the service must be stopped (restoreOffline) so that the old
@@ -101,16 +102,23 @@ func (e redisEngine) backup(ctx context.Context, r runner, inst Instance, b any,
 func (e redisEngine) restore(ctx context.Context, r runner, inst Instance, b any, src string, log io.Writer) error {
 	fmt.Fprintf(log, "substituindo os dados por %s\n", filepath.Base(src))
 	data := inst.DataDir()
-	_ = os.RemoveAll(filepath.Join(data, "appendonlydir"))
-	_ = os.Remove(filepath.Join(data, "appendonly.aof"))
-	raw, err := os.ReadFile(src)
-	if err != nil {
-		return err
-	}
-	return writeOwned(filepath.Join(data, "dump.rdb"), raw, 0o600, inst.RunUser)
+	_ = r.removeAll(filepath.Join(data, "appendonlydir"))
+	_ = r.remove(filepath.Join(data, "appendonly.aof"))
+	return r.copyFile(src, filepath.Join(data, "dump.rdb"))
 }
 
 func (e redisEngine) setPassword(ctx context.Context, r runner, inst Instance, b any, newPassword string) error {
+	if r.rn != nil { // on another server the new password goes on stdin, not in argv
+		out, err := r.outStdin(ctx, e.env(inst), strings.NewReader("CONFIG SET requirepass "+newPassword+"\n"), b.(redisBins).cli,
+			"-h", inst.ConnHost(), "-p", strconv.Itoa(inst.Port), "--no-auth-warning")
+		if err != nil {
+			return err
+		}
+		if first := strings.SplitN(out, "\n", 2)[0]; first != "OK" {
+			return errors.New(first)
+		}
+		return nil
+	}
 	if _, err := e.cli(ctx, r, inst, b, "CONFIG", "SET", "requirepass", newPassword); err != nil {
 		return err
 	}

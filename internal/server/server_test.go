@@ -372,6 +372,17 @@ func TestDatabaseRoutesRequireSessionAndCSRF(t *testing.T) {
 	if w := do(h, "POST", "/databases/pg/schedule", url.Values{"csrf": {csrf}, "schedule": {"hourly"}}, c); w.Header().Get("Location") == "" || !strings.Contains(w.Header().Get("Location"), "Falha") {
 		t.Errorf("agendamento inválido deveria falhar: %s", w.Header().Get("Location"))
 	}
+	for _, bad := range []string{"daily@25:00", "daily@03:00;reboot", "weekly@xyz@03:00"} {
+		if w := do(h, "POST", "/databases/pg/schedule", url.Values{"csrf": {csrf}, "schedule": {bad}}, c); !strings.Contains(w.Header().Get("Location"), "Falha") {
+			t.Errorf("%q deveria falhar: %s", bad, w.Header().Get("Location"))
+		}
+	}
+	if w := do(h, "POST", "/databases/pg/schedule", url.Values{"csrf": {csrf}, "schedule": {"weekly@mon@03:30"}}, c); w.Code != http.StatusSeeOther {
+		t.Errorf("agendar com hora: %d", w.Code)
+	}
+	if d, _ := s.store.GetDatabase("pg"); d.BackupSchedule != "weekly@mon@03:30" {
+		t.Errorf("agendamento com hora: %s", d.BackupSchedule)
+	}
 	if w := do(h, "POST", "/databases/pg/schedule", url.Values{"csrf": {csrf}, "schedule": {"daily"}}, c); w.Code != http.StatusSeeOther {
 		t.Errorf("agendar: %d", w.Code)
 	}

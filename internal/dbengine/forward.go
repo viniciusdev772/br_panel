@@ -49,6 +49,9 @@ func (m *Manager) fwdFile(db, ext string) string {
 // files themselves, so there is no second source of truth to drift.
 func (m *Manager) ForwardState(d store.Database) ForwardInfo {
 	std := StandardPort(Kind(d.Kind))
+	if d.Node != "" { // the forwarder is a unit of this server
+		return ForwardInfo{Port: std}
+	}
 	_, err := os.Stat(m.fwdFile(d.Name, ".socket"))
 	return ForwardInfo{Port: std, Active: err == nil, Possible: std != 0 && std != d.Port}
 }
@@ -139,6 +142,9 @@ func (m *Manager) EnableForward(name string) error {
 	d, ok := m.Store.GetDatabase(name)
 	if !ok {
 		return errors.New("banco não encontrado")
+	}
+	if d.Node != "" {
+		return errors.New("a porta padrão ainda não pode ser exposta num banco de outro servidor")
 	}
 	proxyd, err := findProxyd()
 	if err != nil {

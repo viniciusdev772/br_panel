@@ -1,32 +1,15 @@
 "use client";
 
-import { AlertDialog, Button, Card, Description, Form, Input, Label, Modal, Skeleton, Spinner, TextField } from "@heroui/react";
-import { CircleCheck, CircleDashed, Plus, ServerCog, Trash2, WifiOff } from "lucide-react";
-import { useEffect, useState } from "react";
+import { AlertDialog, Button, Card, Skeleton, Spinner } from "@heroui/react";
+import { CircleCheck, CircleDashed, Plus, Trash2, TriangleAlert, WifiOff } from "lucide-react";
+import { useState } from "react";
 import useSWR from "swr";
-import { CopyBox } from "@/components/copy-box";
+import { AddServer } from "@/components/add-server";
 import { FormError } from "@/components/form-error";
 import { Meter } from "@/components/meter";
 import { act, errorText, getJSON } from "@/lib/api";
 import { ago, bytes } from "@/lib/format";
-import type { HostStats } from "@/lib/live";
-
-type ServerView = {
-  name: string;
-  local: boolean;
-  online: boolean;
-  public_ip?: string;
-  hostname?: string;
-  os?: string;
-  arch?: string;
-  version?: string;
-  last_seen?: string;
-  host?: HostStats;
-};
-
-type ServersResponse = { servers: ServerView[]; pending: string[]; port: number };
-
-type Invite = { ok: boolean; name: string; command: string; expires: string; error?: string };
+import type { ServersResponse, ServerView } from "@/lib/types";
 
 export default function ServersPage() {
   const { data, mutate } = useSWR("/api/v1/servers", getJSON<ServersResponse>, { refreshInterval: 15000 });
@@ -127,6 +110,12 @@ function ServerCard({ s, onRemoved }: { s: ServerView; onRemoved: () => void }) 
             consegue ver nem mudar nada até ele voltar.
           </p>
         )}
+        {!s.local && s.update_available && <UpdateAgent s={s} onDone={onRemoved} />}
+        {s.wg_ip && (
+          <p className="text-[12px] text-muted">
+            Endereço privado: <code>{s.wg_ip}</code>
+          </p>
+        )}
       </Card.Content>
       {!s.local && (
         <Card.Footer className="justify-end">
@@ -137,9 +126,65 @@ function ServerCard({ s, onRemoved }: { s: ServerView; onRemoved: () => void }) 
   );
 }
 
+/** UpdateAgent warns that the agent is older than the panel and offers the update (up to 5 minutes). */
+function UpdateAgent({ s, onDone }: { s: ServerView; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [done, setDone] = useState("");
+  const update = async () => {
+    setBusy(true);
+    setError("");
+    setDone("");
+    try {
+      const r = await act(`/servers/${encodeURIComponent(s.name)}/update`);
+      setDone(r.message || "Servidor atualizado.");
+      onDone();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex flex-col gap-2 rounded-[10px] bg-surface-secondary p-3 text-[13px]" aria-live="polite">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <span className="flex items-center gap-2">
+          <TriangleAlert className="size-4 shrink-0 text-warning" aria-hidden="true" />
+          <span>
+            <strong>Agente desatualizado</strong>
+            {s.version ? <span className="text-muted"> · versão {s.version}</span> : null}
+          </span>
+        </span>
+        {!done && (
+          <Button size="sm" variant="secondary" onPress={update} isPending={busy} isDisabled={!s.online}>
+            {({ isPending }) => (
+              <>
+                {isPending ? <Spinner size="sm" color="current" /> : null}
+                {isPending ? "Atualizando…" : "Atualizar"}
+              </>
+            )}
+          </Button>
+        )}
+      </div>
+      {busy && (
+        <>
+          <div className="h-1 overflow-hidden rounded-full bg-default" role="progressbar" aria-label="Atualizando o agente">
+            <div className="h-full w-1/3 animate-pulse rounded-full bg-accent motion-reduce:animate-none" />
+          </div>
+          <p className="text-muted">Pode levar até 5 minutos. O servidor reconecta sozinho no fim; os projetos dele continuam rodando.</p>
+        </>
+      )}
+      {!s.online && !busy && !done && <p className="text-muted">Sem contato agora: atualize quando o servidor voltar.</p>}
+      {done && <p className="text-success">{done}</p>}
+      <FormError message={error} />
+    </div>
+  );
+}
+
 function RemoveServer({ name, onRemoved }: { name: string; onRemoved: () => void }) {
   const [error, setError] = useState("");
   const remove = async (close: () => void) => {
+    setError("");
     try {
       await act(`/servers/${encodeURIComponent(name)}/delete`);
       close();
@@ -181,124 +226,5 @@ function RemoveServer({ name, onRemoved }: { name: string; onRemoved: () => void
         </AlertDialog.Container>
       </AlertDialog.Backdrop>
     </AlertDialog>
-  );
-}
-
-function suggestName(known: string[]): string {
-  for (let i = 2; i < 100; i++) {
-    const n = `servidor-${i}`;
-    if (!known.includes(n)) return n;
-  }
-  return "servidor-novo";
-}
-
-function AddServer({ open, port, known, onClose, onJoined }: { open: boolean; port: number; known: string[]; onClose: () => void; onJoined: () => void }) {
-  const [invite, setInvite] = useState<Invite | null>(null);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const joined = invite && known.includes(invite.name);
-
-  // While the command waits to be run, look for the new server every few seconds.
-  useEffect(() => {
-    if (!invite || joined) return;
-    const t = setInterval(onJoined, 3000);
-    return () => clearInterval(t);
-  }, [invite, joined, onJoined]);
-
-  const close = () => {
-    onClose();
-    setTimeout(() => {
-      setInvite(null);
-      setError("");
-    }, 200);
-  };
-
-  const create = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const name = String(new FormData(e.currentTarget).get("name") ?? "").trim();
-    setBusy(true);
-    setError("");
-    try {
-      const res = (await act("/servers/invite", { name })) as unknown as Invite;
-      setInvite(res);
-      onJoined();
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Modal.Backdrop isOpen={open} onOpenChange={(o) => !o && close()}>
-      <Modal.Container>
-        <Modal.Dialog className="sm:max-w-[560px]">
-          <Modal.CloseTrigger />
-          <Modal.Header>
-            <Modal.Icon className="bg-accent-soft text-accent-soft-foreground">
-              <ServerCog className="size-5" />
-            </Modal.Icon>
-            <Modal.Heading>{joined ? `${invite.name} está ligado` : "Adicionar servidor"}</Modal.Heading>
-          </Modal.Header>
-          <Modal.Body>
-            {!invite ? (
-              <Form id="novo-servidor" className="flex flex-col gap-4" onSubmit={create}>
-                <FormError message={error} />
-                <TextField isRequired name="name" defaultValue={suggestName(known)} autoFocus>
-                  <Label>Como quer chamar esse servidor?</Label>
-                  <Input />
-                  <Description>Só para você reconhecer. Letras minúsculas, números e -.</Description>
-                </TextField>
-              </Form>
-            ) : joined ? (
-              <p className="flex items-start gap-2">
-                <CircleCheck className="mt-0.5 size-5 shrink-0 text-success" aria-hidden="true" />
-                Pronto. O servidor já aparece na lista com o uso de processador, memória e disco.
-              </p>
-            ) : (
-              <ol className="flex flex-col gap-5">
-                <li>
-                  <p className="font-medium">1. Entre no novo servidor pelo terminal (SSH).</p>
-                </li>
-                <li className="flex flex-col gap-2">
-                  <p className="font-medium">2. Cole e rode este comando:</p>
-                  <CopyBox value={invite.command} />
-                  <p className="text-[13px] text-muted">Vale uma vez só, por 1 hora. Ele baixa o agente deste painel e liga o servidor com segurança.</p>
-                </li>
-                <li>
-                  <p className="font-medium">3. Pronto: ele aparece aqui sozinho.</p>
-                  <p className="mt-1 flex items-center gap-2 text-[13px] text-muted">
-                    <Spinner size="sm" aria-hidden="true" />
-                    Esperando o servidor se ligar…
-                  </p>
-                </li>
-                <li className="rounded-[10px] bg-surface-secondary p-3 text-[13px] text-muted">
-                  Se não ligar: libere a porta <code>{port}</code> (TCP) para entrada <strong>neste</strong> servidor, no firewall da sua hospedagem.
-                </li>
-              </ol>
-            )}
-          </Modal.Body>
-          <Modal.Footer>
-            {!invite ? (
-              <>
-                <Button variant="ghost" onPress={close}>
-                  Cancelar
-                </Button>
-                <Button type="submit" form="novo-servidor" isPending={busy}>
-                  {({ isPending }) => (
-                    <>
-                      {isPending && <Spinner color="current" size="sm" />}
-                      Gerar comando
-                    </>
-                  )}
-                </Button>
-              </>
-            ) : (
-              <Button onPress={close}>{joined ? "Fechar" : "Ainda não, fechar"}</Button>
-            )}
-          </Modal.Footer>
-        </Modal.Dialog>
-      </Modal.Container>
-    </Modal.Backdrop>
   );
 }

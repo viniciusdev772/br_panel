@@ -497,7 +497,7 @@ func (b dockerBackend) activateCompose(ctx context.Context, rc *runCtx, art arti
 		a.PortOff, a.ActiveN, a.ActiveRelease = live.PortOff, live.ActiveN, live.ActiveRelease
 	}
 	defer d.invalidateList()
-	dk, err := d.client(ctx)
+	dk, err := d.clientFor(ctx, a)
 	if err != nil {
 		return err
 	}
@@ -623,7 +623,7 @@ func (d *Deployer) composeRestarts(ctx context.Context, dk *docker.Client, app s
 // composeRun runs a project-wide subcommand (start, stop, restart) with the active model.
 func (b dockerBackend) composeRun(ctx context.Context, a store.App, log io.Writer, sub string) error {
 	d := b.d
-	dk, err := d.client(ctx)
+	dk, err := d.clientFor(ctx, a)
 	if err != nil {
 		return err
 	}

@@ -25,8 +25,10 @@ import (
 // executable to them, so both always run the same version. `brpanel agent …` never starts a panel.
 
 const (
-	agentDir  = "/var/lib/brpanel-agent"
-	agentUnit = "/etc/systemd/system/brpanel-agent.service"
+	agentDir = "/var/lib/brpanel-agent"
+	// agentBinary is where the install script puts the program; the update replaces this file.
+	agentBinary = "/usr/local/bin/brpanel-agent"
+	agentUnit   = "/etc/systemd/system/brpanel-agent.service"
 )
 
 const agentUnitText = `[Unit]
@@ -95,18 +97,25 @@ func agentJoin(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "ERRO:", err)
 		return 1
 	}
-	if err := os.WriteFile(agentUnit, []byte(agentUnitText), 0o644); err != nil {
-		fmt.Fprintln(stderr, "ERRO: gravando o serviço do agente:", err)
+	if err := installAgentService(); err != nil {
+		fmt.Fprintln(stderr, "ERRO:", err)
 		return 1
-	}
-	for _, a := range [][]string{{"daemon-reload"}, {"enable", "--now", "brpanel-agent.service"}, {"restart", "brpanel-agent.service"}} {
-		if out, err := exec.Command("systemctl", a...).CombinedOutput(); err != nil {
-			fmt.Fprintf(stderr, "ERRO: systemctl %s: %v %s\n", a[0], err, out)
-			return 1
-		}
 	}
 	fmt.Fprintf(stdout, "OK: este servidor entrou no painel como %q. Ele já aparece em Servidores.\n", cfg.Name)
 	return 0
+}
+
+// installAgentService writes the agent's unit and (re)starts it.
+func installAgentService() error {
+	if err := os.WriteFile(agentUnit, []byte(agentUnitText), 0o644); err != nil {
+		return fmt.Errorf("gravando o serviço do agente: %w", err)
+	}
+	for _, a := range [][]string{{"daemon-reload"}, {"enable", "--now", "brpanel-agent.service"}, {"restart", "brpanel-agent.service"}} {
+		if out, err := exec.Command("systemctl", a...).CombinedOutput(); err != nil {
+			return fmt.Errorf("systemctl %s: %v %s", a[0], err, out)
+		}
+	}
+	return nil
 }
 
 func agentRun(stderr io.Writer) int {
@@ -118,7 +127,11 @@ func agentRun(stderr io.Writer) int {
 		}
 		_ = os.MkdirAll(filepath.Join(agentDir), 0o700)
 		host, _, _ := net.SplitHostPort(cfg.Panel)
-		return agent.Handler(node.Local{}, agent.Policy{Roots: cfg.Roots, Hello: hello(cfg.Name), PanelHost: host})
+		restart := func() { // Restart=always in the unit also covers a failed restart
+			_ = exec.Command("systemctl", "restart", "brpanel-agent.service").Run()
+		}
+		return agent.Handler(node.Local{}, agent.Policy{Roots: cfg.Roots, Hello: hello(cfg.Name), PanelHost: host,
+			Update: agent.UpdateFunc(cfg, agentBinary, restart)})
 	})
 	if err != nil {
 		fmt.Fprintln(stderr, "ERRO:", err)

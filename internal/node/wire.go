@@ -1,6 +1,47 @@
 package node
 
-import "github.com/viniciusdev772/br_panel/internal/systemd"
+import (
+	"context"
+
+	"github.com/viniciusdev772/br_panel/internal/systemd"
+)
+
+// PathCgroups reads the CPU time and memory of the cgroups of BR Panel units (the panel's monitor
+// samples apps that run on another server through it).
+const PathCgroups = "/v1/cgroups"
+
+// PathUpdate tells the agent to replace its own program with the one the panel serves, if its
+// SHA-256 is the one in the request, and restart. The agent decides where the program comes from
+// and where it goes: the request carries only the checksum.
+const PathUpdate = "/v1/agent/update"
+
+// UpdateReq is the body of PathUpdate.
+type UpdateReq struct {
+	SHA256 string `json:"sha256"` // hex, 64 characters
+}
+
+// CgroupRoot is where systemd places system services in cgroup v2.
+const CgroupRoot = "/sys/fs/cgroup/system.slice"
+
+// CgroupSample is the reading of one unit. OK is false when the unit has no cgroup (stopped): a
+// missing reading, never a zero.
+type CgroupSample struct {
+	Unit     string `json:"unit"`
+	CPUUsec  uint64 `json:"cpu_usec"`
+	MemBytes uint64 `json:"mem_bytes"`
+	OK       bool   `json:"ok"`
+}
+
+// CgroupReply is the answer of PathCgroups.
+type CgroupReply struct {
+	Samples []CgroupSample `json:"samples"`
+}
+
+// Sampler is implemented by the nodes that can read cgroups (Local and Remote). It is separate
+// from Node so that fakes of Node keep compiling.
+type Sampler interface {
+	Cgroups(ctx context.Context, units []string) ([]CgroupSample, error)
+}
 
 // The agent serves a Node as JSON over HTTP inside the tunnel (docs/adr/0010). These are the
 // routes and bodies; Remote is the client and internal/agent the server. Every route is a POST
@@ -107,4 +148,12 @@ type Hello struct {
 	OS       string `json:"os"`
 	Arch     string `json:"arch"`
 	Hostname string `json:"hostname"`
+}
+
+// PathPackages installs database engine packages (see PackagesOK).
+const PathPackages = "/v1/packages"
+
+// PackagesReq is the body of PathPackages.
+type PackagesReq struct {
+	Names []string `json:"names"`
 }

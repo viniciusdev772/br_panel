@@ -105,7 +105,7 @@ func (d *Deployer) CheckRollback(ctx context.Context, a store.App, seq int) (sto
 	case target.Status != store.ReleaseRetired:
 		return target, fmt.Errorf("a versão v%d não chegou a ficar pronta (%s) e não pode ser reativada", seq, target.Status)
 	}
-	dk, err := d.client(ctx)
+	dk, err := d.clientFor(ctx, a)
 	if err != nil {
 		return target, err
 	}
@@ -130,7 +130,7 @@ func (d *Deployer) rollback(ctx context.Context, a store.App, seq int, log io.Wr
 	if err != nil {
 		return err
 	}
-	dk, err := d.client(ctx)
+	dk, err := d.clientFor(ctx, a)
 	if err != nil {
 		return err
 	}
@@ -183,7 +183,7 @@ func (d *Deployer) DeleteRelease(ctx context.Context, a store.App, seq int) erro
 		return err
 	}
 	if a.Docker.Source == "compose" {
-		if dk, err := d.client(ctx); err == nil {
+		if dk, err := d.clientFor(ctx, a); err == nil {
 			d.sweepCompose(ctx, dk, a, []store.Release{r}, io.Discard)
 		}
 		return nil
@@ -191,7 +191,7 @@ func (d *Deployer) DeleteRelease(ctx context.Context, a store.App, seq int) erro
 	if r.Image == "" || d.Store.ImageReferenced(r.Image) {
 		return nil
 	}
-	dk, err := d.client(ctx)
+	dk, err := d.clientFor(ctx, a)
 	if err != nil {
 		return nil // the row is already history; the panel-side prune removes the tag later
 	}
@@ -216,7 +216,7 @@ func (d *Deployer) Exec(ctx context.Context, a store.App, instance int, service 
 	if len(cmd) == 0 {
 		return -1, errors.New("informe o comando")
 	}
-	dk, err := d.client(ctx)
+	dk, err := d.clientFor(ctx, a)
 	if err != nil {
 		return -1, err
 	}

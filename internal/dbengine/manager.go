@@ -18,6 +18,7 @@ import (
 
 	"github.com/viniciusdev772/br_panel/internal/docker"
 	"github.com/viniciusdev772/br_panel/internal/execx"
+	"github.com/viniciusdev772/br_panel/internal/node"
 	"github.com/viniciusdev772/br_panel/internal/settings"
 	"github.com/viniciusdev772/br_panel/internal/store"
 	"github.com/viniciusdev772/br_panel/internal/systemd"
@@ -60,6 +61,10 @@ type Manager struct {
 	mu       sync.Mutex
 	installs map[Kind]*installState
 	busy     map[string]string // database -> running long operation ("backup", "restore")
+
+	// Servers returns the other server called name (a database's Node); server.New sets it from
+	// the hub. nil or a nil answer means the server cannot be reached right now.
+	Servers func(name string) node.Node
 }
 
 type installState struct {
@@ -77,7 +82,11 @@ func (m *Manager) DBRoot() string { return filepath.Join(m.DataDir, "databases")
 
 // Instance resolves a database record to its on-disk instance.
 func (m *Manager) Instance(d store.Database) Instance {
-	return Instance{Database: d, Dir: filepath.Join(m.DBRoot(), d.Name), RunUser: m.Settings().DBUser}
+	inst := Instance{Database: d, Dir: filepath.Join(m.DBRoot(), d.Name), RunUser: m.Settings().DBUser}
+	if d.Node != "" {
+		inst.BindIP = m.NodeIP(d.Node)
+	}
+	return inst
 }
 
 func (m *Manager) logPath(name string) string {
@@ -273,6 +282,9 @@ type CreateOpts struct {
 	Version string
 	// Image overrides the image entirely (tests; the web forms never set it).
 	Image string
+	// Node is the server the database runs on: "" or node.LocalName is this one. Only systemd
+	// databases (PostgreSQL, MariaDB, Redis) run on another server.
+	Node string
 }
 
 // Create registers a database that runs as a systemd service and provisions it in the background.
@@ -282,6 +294,9 @@ func (m *Manager) Create(name string, k Kind) (store.Database, error) {
 
 // CreateWith is Create with a runtime and version.
 func (m *Manager) CreateWith(name string, k Kind, o CreateOpts) (store.Database, error) {
+	if o.Node != "" && o.Node != node.LocalName {
+		return m.createRemote(name, k, o)
+	}
 	switch o.Runtime {
 	case "", "systemd":
 		if o.Version != "" {
@@ -328,7 +343,12 @@ func (m *Manager) CreateWith(name string, k Kind, o CreateOpts) (store.Database,
 	return d, nil
 }
 
-func (m *Manager) runnerFor(inst Instance) runner { return runner{runUser: inst.RunUser} }
+func (m *Manager) runnerFor(inst Instance) runner {
+	if inst.Remote() {
+		return runner{runUser: inst.RunUser, rn: m.serverFor(inst.Database), rdir: inst.Dir}
+	}
+	return runner{runUser: inst.RunUser}
+}
 
 func (m *Manager) provision(inst Instance) {
 	lf, err := os.OpenFile(m.logPath(inst.Name), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o640)
@@ -362,6 +382,9 @@ func (m *Manager) doProvision(ctx context.Context, inst Instance, log io.Writer)
 	if isDockerDB(inst.Database) {
 		return m.dockerProvision(ctx, inst, log)
 	}
+	if inst.Remote() {
+		return m.remoteProvision(ctx, inst, log)
+	}
 	e, err := engineOf(Kind(inst.Kind))
 	if err != nil {
 		return err
@@ -390,7 +413,7 @@ func (m *Manager) doProvision(ctx context.Context, inst Instance, log io.Writer)
 			return err
 		}
 	}
-	if err := e.configure(inst, bins); err != nil {
+	if err := e.configure(m.runnerFor(inst), inst, bins); err != nil {
 		return err
 	}
 	if err := m.writeUnit(inst, e, bins); err != nil {
@@ -433,11 +456,16 @@ func (m *Manager) get(name string) (Instance, engine, any, error) {
 	if err != nil {
 		return Instance{}, nil, nil, err
 	}
-	bins, err := e.locate()
+	inst := m.Instance(d)
+	var f finder = localFinder{}
+	if inst.Remote() {
+		f = m.runnerFor(inst)
+	}
+	bins, err := e.locateOn(f)
 	if err != nil {
 		return Instance{}, nil, nil, err
 	}
-	return m.Instance(d), e, bins, nil
+	return inst, e, bins, nil
 }
 
 // Control runs systemctl start|stop|restart on the database's unit.
@@ -455,7 +483,7 @@ func (m *Manager) Control(name, action string) error {
 		if err := m.dockerControl(ctx, d, action); err != nil {
 			return err
 		}
-	} else if out, err := systemd.Ctl(action, systemd.DBUnitName(name)); err != nil {
+	} else if out, err := m.ctl(d, action, systemd.DBUnitName(name)); err != nil {
 		return fmt.Errorf("%s", out)
 	}
 	m.record("database", name, map[string]string{"start": "Banco iniciado", "stop": "Banco parado", "restart": "Banco reiniciado"}[action])
@@ -479,9 +507,15 @@ func (m *Manager) DeleteForce(name string, force bool) error {
 			return err
 		}
 	}
-	_ = m.DisableForward(name) // its units require the database unit
-	m.RemoveHostForward(context.Background(), name)
-	if !isDockerDB(d) {
+	if d.Node != "" {
+		if err := m.remoteDelete(d); err != nil {
+			return err
+		}
+	} else {
+		_ = m.DisableForward(name) // its units require the database unit
+		m.RemoveHostForward(context.Background(), name)
+	}
+	if !isDockerDB(d) && d.Node == "" {
 		_, _ = systemd.Ctl("disable", "--now", systemd.DBUnitName(name))
 		if err := os.Remove(m.unitFile(name)); err != nil && !os.IsNotExist(err) {
 			return err
@@ -524,7 +558,7 @@ func (m *Manager) RegeneratePassword(name string) error {
 		if err != nil {
 			return err
 		}
-		if err := e.configure(inst, bins); err != nil {
+		if err := e.configure(m.runnerFor(inst), inst, bins); err != nil {
 			return err
 		}
 	}
@@ -552,15 +586,21 @@ func (m *Manager) SetPublic(name string, public bool) error {
 		return err
 	}
 	inst.Public = public
-	if err := e.configure(inst, bins); err != nil {
+	if err := e.configure(m.runnerFor(inst), inst, bins); err != nil {
 		return err
 	}
-	if err := m.writeUnit(inst, e, bins); err != nil {
-		return err
-	}
-	_, _ = systemd.Ctl("daemon-reload")
-	if out, err := systemd.Ctl("restart", systemd.DBUnitName(name)); err != nil {
-		return fmt.Errorf("%s", out)
+	if inst.Remote() {
+		if err := m.remoteReapply(inst, e, bins); err != nil {
+			return err
+		}
+	} else {
+		if err := m.writeUnit(inst, e, bins); err != nil {
+			return err
+		}
+		_, _ = systemd.Ctl("daemon-reload")
+		if out, err := systemd.Ctl("restart", systemd.DBUnitName(name)); err != nil {
+			return fmt.Errorf("%s", out)
+		}
 	}
 	if public {
 		m.record("database", name, "Acesso externo ativado")
@@ -600,6 +640,9 @@ func (m *Manager) Connections(d store.Database) []Connection {
 		return nil
 	}
 	inst := Instance{Database: d}
+	if d.Node != "" {
+		return m.remoteConnections(d, e)
+	}
 	out := []Connection{{Label: "URL privada (apps neste servidor)", Value: e.url(inst, PrivateHost), Secret: true}}
 	if isDockerDB(d) && dockerKinds[Kind(d.Kind)].cport > 0 {
 		in := inst
@@ -627,6 +670,9 @@ func (m *Manager) ConsoleCommand(d store.Database) string {
 		return ""
 	}
 	u := e.url(Instance{Database: d}, PrivateHost)
+	if d.Node != "" { // from the panel's server the database is at the private address
+		u = e.url(Instance{Database: d}, m.NodeIP(d.Node))
+	}
 	switch Kind(d.Kind) {
 	case Postgres:
 		return fmt.Sprintf("psql %q", u)
@@ -635,7 +681,11 @@ func (m *Manager) ConsoleCommand(d store.Database) string {
 	case Redis:
 		return fmt.Sprintf("redis-cli -u %q", u)
 	}
-	return fmt.Sprintf("mariadb -h %s -P %d -u %s -p %s", PrivateHost, d.Port, d.Username, d.DBName)
+	host := PrivateHost
+	if d.Node != "" {
+		host = m.NodeIP(d.Node)
+	}
+	return fmt.Sprintf("mariadb -h %s -P %d -u %s -p %s", host, d.Port, d.Username, d.DBName)
 }
 
 // ---- data browsing ----
@@ -833,12 +883,14 @@ func (m *Manager) RunScheduler(ctx context.Context) {
 
 func (m *Manager) scheduledBackups(now time.Time) {
 	for _, d := range m.Store.ListDatabases() {
-		interval := map[string]time.Duration{"daily": 24 * time.Hour, "weekly": 7 * 24 * time.Hour}[d.BackupSchedule]
-		if interval == 0 || d.Status != store.DBReady || m.State(d) != "active" {
+		if d.BackupSchedule == "" || d.BackupSchedule == "off" || d.Status != store.DBReady || m.State(d) != "active" {
 			continue
 		}
-		b := m.Backups(d.Name)
-		if len(b) > 0 && now.Sub(b[0].Time) < interval-time.Hour {
+		var last time.Time
+		if b := m.Backups(d.Name); len(b) > 0 {
+			last = b[0].Time
+		}
+		if !validate.BackupDue(d.BackupSchedule, last, now) {
 			continue
 		}
 		_ = m.Backup(d.Name, "agendado")

@@ -47,6 +47,7 @@ export default function Home() {
           <Todos apps={apps.data!} dbs={dbs.data!} overview={overview} />
           <div className="grid gap-10 xl:grid-cols-[1fr_320px]">
             <div className="flex flex-col gap-10">
+              <ServiceMap apps={apps.data!} dbs={dbs.data!} />
               {apps.data!.length > 0 && <Projects apps={apps.data!} res={overview?.res} />}
               {dbs.data!.length > 0 && <Databases dbs={dbs.data!} res={overview?.res} />}
             </div>
@@ -89,6 +90,66 @@ function SectionTitle({ children, action }: { children: React.ReactNode; action?
   );
 }
 
+// ---- service map: which project talks to which database (DESIGN.md's signature) ----
+
+const ROW = 40;
+
+/**
+ * ServiceMap draws one line from each project to the databases it uses (the panel already knows them:
+ * DBInfo.used_by). It only appears when at least one project uses a database. On a phone the lines
+ * become a sentence per project ("usa postgres").
+ */
+function ServiceMap({ apps, dbs }: { apps: AppInfo[]; dbs: DBInfo[] }) {
+  const { left, right, links } = useMemo(() => {
+    const used = new Map<string, string[]>(); // project → databases
+    for (const d of dbs) for (const a of d.used_by ?? []) used.set(a, [...(used.get(a) ?? []), d.name]);
+    const left = apps.map((a) => a.name).filter((n) => used.has(n));
+    const right = dbs.filter((d) => d.used_by?.length).map((d) => d.name);
+    const links: [number, number][] = [];
+    left.forEach((n, i) => used.get(n)!.forEach((db) => right.includes(db) && links.push([i, right.indexOf(db)])));
+    return { left, right, links };
+  }, [apps, dbs]);
+  if (links.length === 0) return null;
+  const rows = Math.max(left.length, right.length);
+  const h = rows * ROW;
+  const y = (i: number) => i * ROW + ROW / 2;
+  return (
+    <section aria-labelledby="mapa">
+      <SectionTitle>
+        <span id="mapa">Quem usa quem</span>
+      </SectionTitle>
+      <ul className="flex flex-col gap-1 sm:hidden">
+        {left.map((n) => (
+          <li key={n} className="text-[14px]">
+            <b>{n}</b> <span className="text-muted">usa {dbs.filter((d) => d.used_by?.includes(n)).map((d) => d.name).join(", ")}</span>
+          </li>
+        ))}
+      </ul>
+      <div className="hidden grid-cols-[minmax(0,1fr)_minmax(80px,200px)_minmax(0,1fr)] sm:grid" role="img" aria-label={`Ligações: ${left.map((n) => `${n} usa ${dbs.filter((d) => d.used_by?.includes(n)).map((d) => d.name).join(", ")}`).join("; ")}`}>
+        <ol className="flex flex-col">
+          {left.map((n) => (
+            <li key={n} className="flex items-center justify-end truncate text-right font-medium" style={{ height: ROW }}>
+              {n}
+            </li>
+          ))}
+        </ol>
+        <svg viewBox={`0 0 100 ${h}`} preserveAspectRatio="none" className="w-full" style={{ height: h }} aria-hidden="true">
+          {links.map(([a, b], i) => (
+            <path key={i} d={`M0 ${y(a)} C 50 ${y(a)}, 50 ${y(b)}, 100 ${y(b)}`} fill="none" className="stroke-accent" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
+          ))}
+        </svg>
+        <ol className="flex flex-col">
+          {right.map((n) => (
+            <li key={n} className="flex items-center truncate text-muted" style={{ height: ROW }}>
+              {n}
+            </li>
+          ))}
+        </ol>
+      </div>
+    </section>
+  );
+}
+
 function Projects({ apps, res }: { apps: AppInfo[]; res?: Record<string, Resource> }) {
   return (
     <section aria-labelledby="projetos">
@@ -100,7 +161,7 @@ function Projects({ apps, res }: { apps: AppInfo[]; res?: Record<string, Resourc
           const l = live(a, res);
           return (
             <li key={a.name}>
-              <a href={`/apps/${encodeURIComponent(a.name)}`} className="group flex items-center gap-4 px-4 py-3.5 text-foreground no-underline transition-colors duration-150 hover:bg-surface-secondary sm:px-5">
+              <a href={`/app/apps/${encodeURIComponent(a.name)}/`} className="group flex items-center gap-4 px-4 py-3.5 text-foreground no-underline transition-colors duration-150 hover:bg-surface-secondary sm:px-5">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                     <span className="truncate font-semibold">{a.name}</span>
@@ -136,7 +197,7 @@ function Databases({ dbs, res }: { dbs: DBInfo[]; res?: Record<string, Resource>
           const used = d.used_by?.length ? `usado por ${d.used_by.join(", ")}` : "ainda não usado por nenhum projeto";
           return (
             <li key={d.name}>
-              <a href={`/databases/${encodeURIComponent(d.name)}`} className="group flex items-center gap-4 px-4 py-3.5 text-foreground no-underline transition-colors duration-150 hover:bg-surface-secondary sm:px-5">
+              <a href={`/app/databases/${encodeURIComponent(d.name)}/`} className="group flex items-center gap-4 px-4 py-3.5 text-foreground no-underline transition-colors duration-150 hover:bg-surface-secondary sm:px-5">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                     <span className="truncate font-semibold">{d.name}</span>
@@ -163,13 +224,13 @@ function Todos({ apps, dbs, overview }: { apps: AppInfo[]; dbs: DBInfo[]; overvi
     const out: Todo[] = [];
     for (const a of apps) {
       const l = live(a, overview?.res);
-      if (l.status === "failed") out.push({ key: "f" + a.name, text: `${a.name} não foi publicado na última tentativa.`, href: `/apps/${encodeURIComponent(a.name)}`, action: "Ver o que houve" });
+      if (l.status === "failed") out.push({ key: "f" + a.name, text: `${a.name} não foi publicado na última tentativa.`, href: `/app/apps/${encodeURIComponent(a.name)}/`, action: "Ver o que houve" });
       else if (a.missing_env?.length)
-        out.push({ key: "e" + a.name, text: `${a.name} usa variáveis que ainda não têm valor: ${a.missing_env.slice(0, 3).join(", ")}.`, href: `/apps/${encodeURIComponent(a.name)}#vars`, action: "Preencher" });
-      else if (!a.domain && l.status === "deployed") out.push({ key: "d" + a.name, text: `${a.name} ainda não tem endereço próprio.`, href: `/apps/${encodeURIComponent(a.name)}#site`, action: "Adicionar domínio" });
+        out.push({ key: "e" + a.name, text: `${a.name} usa variáveis que ainda não têm valor: ${a.missing_env.slice(0, 3).join(", ")}.`, href: `/app/apps/${encodeURIComponent(a.name)}/#variaveis`, action: "Preencher" });
+      else if (!a.domain && l.status === "deployed") out.push({ key: "d" + a.name, text: `${a.name} ainda não tem endereço próprio.`, href: `/app/apps/${encodeURIComponent(a.name)}/#dominios`, action: "Adicionar domínio" });
     }
     for (const d of dbs) {
-      if (d.status === "failed") out.push({ key: "b" + d.name, text: `O banco ${d.name} não ficou pronto.`, href: `/databases/${encodeURIComponent(d.name)}`, action: "Ver o que houve" });
+      if (d.status === "failed") out.push({ key: "b" + d.name, text: `O banco ${d.name} não ficou pronto.`, href: `/app/databases/${encodeURIComponent(d.name)}/`, action: "Ver o que houve" });
     }
     const h = overview?.host;
     if (h && h.disk_total > 0 && h.disk_used / h.disk_total > 0.85) out.push({ key: "disk", text: "O disco do servidor está quase cheio.", href: "/settings", action: "Liberar espaço" });

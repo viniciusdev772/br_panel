@@ -23,7 +23,7 @@ func (d *Deployer) Reconcile(ctx context.Context) {
 	}
 	wait, waited := 2*time.Second, false
 	for {
-		if _, err := d.client(ctx); err == nil {
+		if _, err := d.clientAt(ctx, ""); err == nil {
 			break
 		}
 		waited = true
@@ -50,7 +50,7 @@ func (d *Deployer) Reconcile(ctx context.Context) {
 
 func (d *Deployer) anyDockerApp() bool {
 	for _, a := range d.Store.List() {
-		if a.IsDocker() {
+		if a.IsDocker() && !a.Remote() { // the ones on other servers are reconciled per server
 			return true
 		}
 	}
@@ -62,7 +62,20 @@ func (d *Deployer) anyDockerApp() bool {
 // being built, apps that no longer exist). A container that exited on its own is left alone:
 // restarting it is Docker's job, and a user's `stop` must stay stopped.
 func (d *Deployer) ReconcileOnce(ctx context.Context) {
-	dk, err := d.client(ctx)
+	d.reconcileNode(ctx, "")
+	// The other servers with Docker apps. A server that does not answer is skipped: nothing is
+	// judged about what runs there until it does.
+	for _, n := range d.Store.ListNodes() {
+		if ctx.Err() != nil {
+			return
+		}
+		d.reconcileNode(ctx, n.Name)
+	}
+}
+
+// reconcileNode is ReconcileOnce for the daemon of one server ("" = this one).
+func (d *Deployer) reconcileNode(ctx context.Context, node string) {
+	dk, err := d.clientAt(ctx, node)
 	if err != nil {
 		return
 	}
@@ -83,6 +96,9 @@ func (d *Deployer) ReconcileOnce(ctx context.Context) {
 			continue
 		}
 		a, ok := apps[app]
+		if ok && a.IsDocker() && a.Node != node {
+			continue // it belongs to another server
+		}
 		if !ok || !a.IsDocker() {
 			gone = append(gone, c.ID) // an app removed while the daemon was down
 			continue
@@ -108,7 +124,7 @@ func (d *Deployer) ReconcileOnce(ctx context.Context) {
 	for _, a := range apps {
 		// Not only "deployed": after a failed blue/green deploy the status says failed while the
 		// previous release is still the one in service. reconcileApp goes by the active release.
-		if !a.IsDocker() {
+		if !a.IsDocker() || a.Node != node {
 			continue
 		}
 		if cur, ok := d.Store.Get(a.Name); ok && cur.Deploying() {

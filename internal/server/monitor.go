@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"runtime"
+	"sync"
 	"time"
 
 	"github.com/viniciusdev772/br_panel/internal/monitor"
@@ -76,8 +77,23 @@ func (s *Server) overview() map[string]resOverview {
 		}
 		out[name] = o
 	}
-	for _, a := range s.store.List() {
-		put(a.Name, "app", s.dep.State(a), a.Status, a.Name)
+	apps := s.store.List()
+	states := make([]string, len(apps))
+	var wg sync.WaitGroup // servers are asked in parallel: one slow server delays nobody else
+	for i, a := range apps {
+		if !a.Remote() {
+			states[i] = s.dep.State(a)
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			states[i] = s.appState(a)
+		}()
+	}
+	wg.Wait()
+	for i, a := range apps {
+		put(a.Name, "app", states[i], a.Status, a.Name)
 	}
 	for _, d := range s.store.ListDatabases() {
 		put(d.Name, "db", s.dbm.State(d), d.Status, monitor.DBKey(d.Name))

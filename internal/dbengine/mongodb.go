@@ -38,7 +38,10 @@ func (mongoEngine) backupExt() string    { return "archive.gz" }
 func (mongoEngine) extraUnit() []string  { return []string{"TimeoutStopSec=120", "LimitNOFILE=64000"} }
 
 func (mongoEngine) init(context.Context, runner, Instance, any, io.Writer) error { return nil }
-func (mongoEngine) configure(Instance, any) error                                { return nil }
+func (mongoEngine) configure(runner, Instance, any) error                        { return nil }
+
+// locateOn: MongoDB runs only on this server for now (its installer and shell scripts use the local file system).
+func (e mongoEngine) locateOn(finder) (any, error) { return e.locate() }
 
 func (mongoEngine) execStart(inst Instance, b any) string {
 	return fmt.Sprintf("%s --dbpath %s --port %d --bind_ip %s --auth --unixSocketPrefix %s --pidfilepath %s --wiredTigerCacheSizeGB 0.5",

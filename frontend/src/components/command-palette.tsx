@@ -1,16 +1,13 @@
 "use client";
 
-import { Button, Kbd, Modal, useOverlayState } from "@heroui/react";
+import { Kbd, Modal, useOverlayState } from "@heroui/react";
 import { Database, House, LayoutTemplate, Plus, Search, Server, Settings, Sparkles, Rocket, type LucideIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
 import { getJSON } from "@/lib/api";
 import type { AppInfo, DBInfo } from "@/lib/types";
-import { OPEN_ASSISTANT } from "./assistant";
-
-/** Dispatch this event on window to open the palette (the button of the header does). */
-export const OPEN_PALETTE = "brpanel:palette";
+import { OPEN_ASSISTANT, OPEN_PALETTE } from "@/lib/events";
 
 type Entry = {
   id: string;
@@ -33,8 +30,8 @@ const PAGES = { apps: "/app/apps/", databases: "/app/databases/" };
 type ServersDoc = { servers: { name: string; local: boolean }[] };
 
 /** CommandPalette is the Ctrl+K / ⌘K search: projects, databases, servers and the fixed places. Mount it once. */
-export function CommandPalette() {
-  const state = useOverlayState();
+export function CommandPalette({ startOpen = false }: { startOpen?: boolean }) {
+  const state = useOverlayState({ defaultOpen: startOpen });
   const { isOpen, open, toggle } = state;
   const router = useRouter();
   const [query, setQuery] = useState("");
@@ -222,20 +219,5 @@ export function CommandPalette() {
         </Modal.Dialog>
       </Modal.Container>
     </Modal.Backdrop>
-  );
-}
-
-/** PaletteButton is the visible way to open the palette: it shows the shortcut where there is a keyboard. */
-export function PaletteButton({ className }: { className?: string }) {
-  const [mac, setMac] = useState(false);
-  useEffect(() => setMac(/Mac|iPhone|iPad/.test(navigator.platform)), []);
-  return (
-    <Button variant="secondary" size="sm" className={className} onPress={() => window.dispatchEvent(new Event(OPEN_PALETTE))} aria-label="Buscar no painel">
-      <Search className="size-4" aria-hidden="true" />
-      <span className="hidden sm:inline">Buscar</span>
-      <span className="hidden text-[12px] text-muted lg:inline" aria-hidden="true">
-        {mac ? "⌘K" : "Ctrl K"}
-      </span>
-    </Button>
   );
 }

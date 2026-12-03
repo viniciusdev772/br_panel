@@ -52,6 +52,9 @@ func (p Policy) execOK(c node.Cmd) error {
 	if !p.pathOK(c.Dir) && !p.isRoot(c.Dir) {
 		return fmt.Errorf("pasta fora das pastas do BR Panel: %q", c.Dir)
 	}
+	if len(c.Stdin) > node.MaxStdin {
+		return errors.New("entrada do comando grande demais")
+	}
 	if len(c.Args) > 4096 || len(c.Env) > 2048 {
 		return errors.New("comando grande demais")
 	}

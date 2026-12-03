@@ -70,6 +70,14 @@ func pinned(pin string, certs ...tls.Certificate) *tls.Config {
 
 // Join redeems the invitation token at the panel, creating this server's key and certificate in dir.
 func Join(ctx context.Context, dir, panel, pin, token string, hello node.Hello) (Config, error) {
+	return enroll(ctx, dir, panel, pin, "/join", func(csr []byte) any {
+		return cluster.JoinRequest{Token: strings.TrimSpace(token), CSR: csr, Hello: hello}
+	})
+}
+
+// enroll posts the request built by mk to path at the panel and saves the key, the certificate and
+// the configuration it answers with. Join and Adopt differ only in what they send.
+func enroll(ctx context.Context, dir, panel, pin, path string, mk func(csr []byte) any) (Config, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return Config{}, err
 	}
@@ -81,9 +89,9 @@ func Join(ctx context.Context, dir, panel, pin, token string, hello node.Hello) 
 	if err != nil {
 		return Config{}, err
 	}
-	body, _ := json.Marshal(cluster.JoinRequest{Token: strings.TrimSpace(token), CSR: csr, Hello: hello})
+	body, _ := json.Marshal(mk(csr))
 	hc := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{TLSClientConfig: pinned(pin)}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+panel+"/join", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+panel+path, bytes.NewReader(body))
 	if err != nil {
 		return Config{}, err
 	}
@@ -135,6 +143,11 @@ func Load(dir string) (Config, tls.Certificate, error) {
 		return Config{}, tls.Certificate{}, err
 	}
 	cert, err := tls.LoadX509KeyPair(certPath, keyPath)
+	if err != nil { // a renewal that stopped between its two renames (see swapIdentity)
+		if c2, err2 := tls.LoadX509KeyPair(certPath+".new", keyPath); err2 == nil {
+			return cfg, c2, nil
+		}
+	}
 	return cfg, cert, err
 }
 
@@ -149,14 +162,20 @@ func backoff(attempt int) time.Duration {
 
 // Run keeps the tunnel to the panel open and serves h over it until ctx ends.
 func Run(ctx context.Context, dir string, h func(Config) http.Handler) error {
-	cfg, cert, err := Load(dir)
+	cfg, _, err := Load(dir)
 	if err != nil {
 		return err
 	}
 	handler := h(cfg)
 	for attempt := 0; ; attempt++ {
 		start := time.Now()
-		err := serveOnce(ctx, cfg, cert, handler)
+		_, cert, lerr := Load(dir) // read again every time: a renewal replaced the files
+		var err error
+		if lerr != nil {
+			err = lerr
+		} else {
+			err = serveOnce(ctx, dir, cfg, cert, handler)
+		}
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -179,7 +198,7 @@ func Run(ctx context.Context, dir string, h func(Config) http.Handler) error {
 var errRemoved = errors.New("este servidor foi removido do painel; rode o comando de convite de novo para religar")
 
 // serveOnce dials the panel, upgrades to the tunnel and serves until it drops.
-func serveOnce(ctx context.Context, cfg Config, cert tls.Certificate, h http.Handler) error {
+func serveOnce(ctx context.Context, dir string, cfg Config, cert tls.Certificate, h http.Handler) error {
 	d := &tls.Dialer{NetDialer: &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}, Config: pinned(cfg.Pin, cert)}
 	raw, err := d.DialContext(ctx, "tcp", cfg.Panel)
 	if err != nil {
@@ -215,12 +234,15 @@ func serveOnce(ctx context.Context, cfg Config, cert tls.Certificate, h http.Han
 		return err
 	}
 	log.Printf("ligado ao painel em %s como %q", cfg.Panel, cfg.Name)
+	wctx, wcancel := context.WithCancel(ctx)
 	srv := &http.Server{Handler: h, ReadHeaderTimeout: 30 * time.Second, ErrorLog: log.New(io.Discard, "", 0)}
+	go watchRenewal(wctx, dir, func() { _ = sess.Close() })
 	go func() {
 		select {
 		case <-ctx.Done():
 		case <-sess.CloseChan():
 		}
+		wcancel()
 		_ = srv.Close()
 		_ = sess.Close()
 	}()

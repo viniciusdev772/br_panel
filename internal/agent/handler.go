@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"path/filepath"
 	"regexp"
@@ -34,7 +35,16 @@ type Policy struct {
 	// PanelHost is the host this agent dials the panel at: a WireGuard endpoint sent as ":port"
 	// means that host, which is known to reach the panel.
 	PanelHost string
+	// Update replaces this program by the panel's, when its SHA-256 is sha (see UpdateFunc); nil
+	// refuses PathUpdate. The request never says where from or to: only the checksum.
+	Update func(ctx context.Context, sha string) error
+	// DockerSocket is the Docker daemon the panel may use through the agent ("" = /var/run/docker.sock).
+	DockerSocket string
+	// ProbeDial opens the connections of the container probe (nil = net.Dialer); a hook for tests.
+	ProbeDial func(ctx context.Context, network, addr string) (net.Conn, error)
 }
+
+var shaRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // unitRe matches the units the panel creates: brpanel-<app>, brpanelr<k>-<app>, brpaneldb-<db>.
 var unitRe = regexp.MustCompile(`^brpanel(r[0-9]{1,3}|db)?-[a-z0-9][a-z0-9-]{0,62}(\.service)?$`)
@@ -120,6 +130,21 @@ func Handler(n node.Node, p Policy) http.Handler {
 	}
 
 	route(node.PathHello, func(http.ResponseWriter, *http.Request) (any, error) { return p.Hello, nil })
+	route(node.PathUpdate, func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		var in node.UpdateReq
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		if !shaRe.MatchString(in.SHA256) {
+			return nil, errors.New("checksum inválido")
+		}
+		if p.Update == nil {
+			return nil, errors.New("este agente não se atualiza sozinho")
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
+		defer cancel()
+		return fail(p.Update(ctx, in.SHA256)), nil
+	})
 	route(node.PathSystemctl, func(_ http.ResponseWriter, r *http.Request) (any, error) {
 		var in node.Args
 		if err := decode(r, &in); err != nil {
@@ -156,6 +181,24 @@ func Handler(n node.Node, p Policy) http.Handler {
 			return nil, err
 		}
 		return node.Reply{Out: n.UnitsState(in.Units)}, nil
+	})
+	route(node.PathCgroups, func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		var in node.Units
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		if err := unitsOK(in.Units); err != nil {
+			return nil, err
+		}
+		sm, ok := n.(node.Sampler)
+		if !ok {
+			return nil, errors.New("leitura de cgroups indisponível")
+		}
+		samples, err := sm.Cgroups(r.Context(), in.Units)
+		if err != nil {
+			return nil, err
+		}
+		return node.CgroupReply{Samples: samples}, nil
 	})
 	route(node.PathInfo, func(_ http.ResponseWriter, r *http.Request) (any, error) {
 		var in node.Units
@@ -300,6 +343,26 @@ func Handler(n node.Node, p Policy) http.Handler {
 		}
 		return node.WGReply{PublicKey: pub}, nil
 	})
+	route(node.PathPackages, func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		var in node.PackagesReq
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		if err := node.PackagesOK(in.Names); err != nil {
+			return nil, err
+		}
+		pk, ok := n.(node.Packager)
+		if !ok {
+			return nil, errors.New("este servidor não instala pacotes")
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 25*time.Minute)
+		defer cancel()
+		var out strings.Builder
+		err := pk.InstallPackages(ctx, &out, in.Names)
+		rep := fail(err)
+		rep.Out = out.String()
+		return rep, nil
+	})
 	mux.HandleFunc("POST "+node.PathExec, func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 		var in node.Cmd
@@ -332,6 +395,7 @@ func Handler(n node.Node, p Policy) http.Handler {
 		}
 		return n.Host(dir), nil
 	})
+	registerDocker(mux, p)
 	return mux
 }
 

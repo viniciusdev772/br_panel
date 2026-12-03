@@ -183,7 +183,7 @@ export function DeployProgress({ app, onChange }: { app: AppInfo; onChange: () =
               </a>
             )}
             {done && !url && (
-              <a href={`/apps/${encodeURIComponent(app.name)}#site`} className="no-underline">
+              <a href={`/app/apps/${encodeURIComponent(app.name)}/#dominios`} className="no-underline">
                 <Button>Adicionar domínio</Button>
               </a>
             )}

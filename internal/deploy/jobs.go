@@ -207,7 +207,7 @@ func (d *Deployer) execJobSystemd(ctx context.Context, a store.App, j store.Job,
 }
 
 func (d *Deployer) execJobDocker(ctx context.Context, a store.App, j store.Job, w *tailBuffer) (int, error) {
-	dk, err := d.client(ctx)
+	dk, err := d.clientFor(ctx, a)
 	if err != nil {
 		return -1, err
 	}

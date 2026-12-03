@@ -1,26 +1,31 @@
 "use client";
 
 import { Alert, Button, Description, FieldError, Input, Label, SearchField, Skeleton, Spinner, Switch, TextField } from "@heroui/react";
-import { ArrowLeft, ArrowRight, Box, Database, GitBranch, LayoutTemplate, Lock, Plus, Sparkles, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Box, Database, GitBranch, LayoutTemplate, Lock, Plus, Server, Sparkles, X } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import useSWR from "swr";
 import { Choice } from "@/components/choice";
 import { FormError } from "@/components/form-error";
 import { act, errorText, getJSON } from "@/lib/api";
 import { useSession } from "@/lib/session";
-import type { Detection, GitHubRepo, NewProjectInfo, TemplateInfo } from "@/lib/types";
+import type { Detection, GitHubRepo, NewProjectInfo, ServersResponse, TemplateInfo } from "@/lib/types";
+import { ContainerAdvanced, DockerStatus, ImageFields, dockerFields, emptyContainer, imageError, nameFromImage, type ContainerOpts, type DockerSource } from "./docker";
 
 // "Novo projeto" (DESIGN.md, Assistente): one question per screen, the panel detects and the person
 // confirms, and every screen has a "do it later". It ends in the same POST /apps the classic form,
 // the CLI and the assistant use; nothing here is a rule of its own except friendlier checks.
 
-type Step = "kind" | "template" | "repo" | "detect" | "vars" | "address" | "review";
+type Step = "kind" | "template" | "image" | "repo" | "detect" | "vars" | "where" | "address" | "review";
 type Address = "auto" | "domain" | "later";
 type EnvRow = { id: number; key: string; value: string; required: boolean; found: boolean };
 
 // The GitHub path, in order; the progress bar counts these.
-const path: Step[] = ["repo", "detect", "vars", "address", "review"];
+const basePath: Step[] = ["repo", "detect", "vars", "address", "review"];
+// With more than one server there is a question "Onde vai rodar?" before the address.
+const multiPath: Step[] = ["repo", "detect", "vars", "where", "address", "review"];
+// A ready Docker image has no repository to detect; containers always run on this server for now.
+const imagePath: Step[] = ["image", "vars", "address", "review"];
 
 const nameRe = /^[a-z][a-z0-9-]{1,31}$/;
 const envKeyRe = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -55,8 +60,22 @@ function repoError(repo: string): string {
 export default function NewProjectPage() {
   const { data: session } = useSession();
   const { data: info } = useSWR("/api/v1/new-project", getJSON<NewProjectInfo>);
+  const { data: servers } = useSWR("/api/v1/servers", getJSON<ServersResponse>);
   const [step, setStep] = useState<Step>("kind");
   const [kind, setKind] = useState("github");
+  const [node, setNode] = useState("local");
+  // "runtime" is the choice between running natively (systemd) and in a container.
+  const [runtime, setRuntime] = useState<"systemd" | "docker">("systemd");
+  const [dSource, setDSource] = useState<DockerSource>("image");
+  const [cont, setCont] = useState<ContainerOpts>(emptyContainer);
+  const setContainer = (p: Partial<ContainerOpts>) => setCont((o) => ({ ...o, ...p }));
+  const container = runtime === "docker";
+  const imageFlow = container && dSource === "image";
+  const severalServers = (servers?.servers.length ?? 0) > 1;
+  const multi = severalServers && !container;
+  const path = imageFlow ? imagePath : multi ? multiPath : basePath;
+  const nodeTouched = useRef(false);
+  const remote = multi && node !== "local";
 
   const [repo, setRepo] = useState("");
   const [branch, setBranch] = useState("main");
@@ -94,6 +113,17 @@ export default function NewProjectPage() {
   useEffect(() => {
     if (info && !info.auto_base) setAddress((a) => (a === "auto" ? "later" : a));
   }, [info]);
+
+  // The temporary address points at the panel's own IP, so it only fits this server.
+  useEffect(() => {
+    if (remote) setAddress((a) => (a === "auto" ? "domain" : a));
+  }, [remote]);
+
+  // With other servers online, "Automático" is the suggested choice until the person picks one.
+  const hasOtherOnline = !!servers?.servers.some((s) => !s.local && s.online);
+  useEffect(() => {
+    if (hasOtherOnline && !nodeTouched.current) setNode("auto");
+  }, [hasOtherOnline]);
 
   useEffect(() => {
     window.scrollTo({ top: 0 });
@@ -147,25 +177,34 @@ export default function NewProjectPage() {
   };
 
   const isGitHub = /^(https:\/\/github\.com\/|git@github\.com:)/.test(repo.trim());
-  const canAutoDeploy = !!info?.github && isGitHub;
+  const canAutoDeploy = !!info?.github && isGitHub && !imageFlow;
 
   const publish = async () => {
     setPublishing(true);
     setPublishError("");
     try {
-      await act("/apps", {
+      const res = await act("/apps", {
         name,
-        repo: repo.trim(),
-        branch: branch.trim() || "main",
-        root_dir: root,
+        repo: imageFlow ? undefined : repo.trim(),
+        branch: imageFlow ? undefined : branch.trim() || "main",
+        root_dir: imageFlow || container ? undefined : root,
         domain: address === "auto" ? "auto" : address === "domain" ? domain.trim().toLowerCase() : "",
         env: env
           .filter((r) => r.key && r.value)
           .map((r) => `${r.key}=${r.value}`)
           .join("\n"),
         auto_deploy: canAutoDeploy && autoDeploy,
-        ...commandFields(),
+        node: remote ? node : undefined,
+        ...(container ? dockerFields(dSource, cont, address !== "later") : commandFields()),
       });
+      // "Vai rodar em servidor X…" (node=auto) is shown on the progress screen of the project page.
+      if (res.message) {
+        try {
+          sessionStorage.setItem(`brp-placed:${name}`, res.message);
+        } catch {
+          // storage blocked: the project page still shows the server it runs on
+        }
+      }
       // The project page is a template page served for any name: a full load, not a client route.
       window.location.assign(`/app/apps/${encodeURIComponent(name)}/`);
     } catch (e) {
@@ -183,7 +222,35 @@ export default function NewProjectPage() {
         <div className="h-full rounded-full bg-accent transition-[width] duration-300 ease-out" style={{ width: `${Math.max(4, (progress / path.length) * 100)}%` }} />
       </div>
 
-      {step === "kind" && <KindStep kind={kind} setKind={setKind} onNext={(k) => (k === "template" ? setStep("template") : setStep("repo"))} />}
+      {step === "kind" && (
+        <KindStep
+          kind={kind}
+          setKind={setKind}
+          onNext={(k) => {
+            if (k === "template") return setStep("template");
+            if (k === "docker") {
+              setRuntime("docker");
+              setDSource("image");
+              return setStep("image");
+            }
+            setRuntime("systemd");
+            setStep("repo");
+          }}
+        />
+      )}
+
+      {step === "image" && (
+        <ImageStep
+          o={cont}
+          set={setContainer}
+          severalServers={severalServers}
+          onBack={() => setStep("kind")}
+          onNext={() => {
+            if (!nameEdited) setName(freeName(nameFromImage(cont.image) || "projeto", taken));
+            setStep("vars");
+          }}
+        />
+      )}
 
       {step === "template" && <TemplateStep onBack={() => setStep("kind")} />}
 
@@ -196,6 +263,7 @@ export default function NewProjectPage() {
             setRepo(r);
             setRoot("");
             setDet(null);
+            setRuntime("systemd");
           }}
           branch={branch}
           setBranch={setBranch}
@@ -225,20 +293,32 @@ export default function NewProjectPage() {
           onRetry={(o) => detect(o)}
           onBack={() => setStep("repo")}
           onNext={() => setStep("vars")}
+          container={container}
+          setContainer={(on) => {
+            setRuntime(on ? "docker" : "systemd");
+            if (det?.docker) setDSource(det.docker.source === "compose" ? "compose" : "dockerfile");
+          }}
+          opts={cont}
+          setOpts={setContainer}
+          severalServers={severalServers}
         />
       )}
 
-      {step === "vars" && <VarsStep env={env} setEnv={setEnv} onBack={() => setStep("detect")} onNext={() => setStep("address")} />}
+      {step === "vars" && <VarsStep env={env} setEnv={setEnv} onBack={() => setStep(imageFlow ? "image" : "detect")} onNext={() => setStep(multi ? "where" : "address")} />}
+
+      {step === "where" && servers && <WhereStep servers={servers} node={node} setNode={(n) => { nodeTouched.current = true; setNode(n); }} onBack={() => setStep("vars")} onNext={() => setStep("address")} />}
 
       {step === "address" && (
         <AddressStep
-          autoBase={info?.auto_base ?? ""}
+          autoBase={remote ? "" : (info?.auto_base ?? "")}
+          remote={remote}
+          autoNode={node === "auto"}
           name={name}
           address={address}
           setAddress={setAddress}
           domain={domain}
           setDomain={setDomain}
-          onBack={() => setStep("vars")}
+          onBack={() => setStep(multi ? "where" : "vars")}
           onNext={() => setStep("review")}
         />
       )}
@@ -256,11 +336,14 @@ export default function NewProjectPage() {
           root={root}
           det={det}
           start={start}
+          container={container ? { source: dSource, image: cont.image.trim() } : null}
           envCount={env.filter((r) => r.key && r.value).length}
           missingRequired={env.filter((r) => r.required && !r.value).map((r) => r.key)}
           address={address}
           domain={domain}
           autoBase={info?.auto_base ?? ""}
+          nodeName={remote ? (node === "auto" ? "Automático" : node) : ""}
+          multi={multi}
           canAutoDeploy={canAutoDeploy}
           autoDeploy={autoDeploy}
           setAutoDeploy={setAutoDeploy}
@@ -334,8 +417,7 @@ function Next({ onPress, isDisabled, children = "Continuar" }: { onPress: () => 
 function KindStep({ kind, setKind, onNext }: { kind: string; setKind: (k: string) => void; onNext: (k: string) => void }) {
   const go = () => {
     // Not in the new interface yet: the classic forms.
-    if (kind === "docker") window.location.assign("/apps/new?runtime=docker");
-    else if (kind === "database") window.location.assign("/databases/new");
+    if (kind === "database") window.location.assign("/databases/new");
     else onNext(kind);
   };
   return (
@@ -348,10 +430,28 @@ function KindStep({ kind, setKind, onNext }: { kind: string; setKind: (k: string
         options={[
           { value: "github", icon: GitBranch, title: "Do GitHub", text: "Aponte para o repositório. O painel descobre como rodar e publica.", recommended: true },
           { value: "template", icon: LayoutTemplate, title: "Modelo pronto", text: "n8n, Uptime Kuma, WordPress e outros, já configurados." },
-          { value: "docker", icon: Box, title: "Imagem Docker", text: "Uma imagem pronta, como nginx ou ghcr.io/voce/app. Abre na interface clássica." },
+          { value: "docker", icon: Box, title: "Imagem Docker", text: "Uma imagem pronta, como nginx ou ghcr.io/voce/app, rodando em contêiner." },
           { value: "database", icon: Database, title: "Banco de dados", text: "PostgreSQL, MySQL, MongoDB ou Redis, já com senha e backup. Abre na interface clássica." },
         ]}
       />
+    </StepFrame>
+  );
+}
+
+// ---- ready Docker image ----
+
+function ImageStep({ o, set, severalServers, onBack, onNext }: { o: ContainerOpts; set: (p: Partial<ContainerOpts>) => void; severalServers: boolean; onBack: () => void; onNext: () => void }) {
+  const [tried, setTried] = useState(false);
+  const next = () => {
+    setTried(true);
+    if (!imageError(o.image) && !(o.port && !/^\d{1,5}$/.test(o.port.trim()))) onNext();
+  };
+  return (
+    <StepFrame title="Qual imagem você quer rodar?" lead="O painel baixa a imagem, sobe o contêiner ao lado da versão atual e só troca quando ele estiver saudável." onBack={onBack} action={<Next onPress={next} />}>
+      <DockerStatus />
+      <ImageFields o={o} set={set} tried={tried} />
+      {severalServers && <p className="text-[13px] text-muted">Contêineres rodam só neste servidor por enquanto.</p>}
+      <ContainerAdvanced o={o} set={set} />
     </StepFrame>
   );
 }
@@ -449,7 +549,7 @@ function RepoStep({
           {!github && (
             <p className="text-[13px] text-muted">
               Repositório privado?{" "}
-              <a href="/github" className="font-semibold text-accent no-underline hover:underline">
+              <a href="/app/settings/github/" className="font-semibold text-accent no-underline hover:underline">
                 Conecte o GitHub
               </a>{" "}
               e ele aparece numa lista aqui, com publicação a cada push.
@@ -536,6 +636,11 @@ function DetectStep(p: {
   onRetry: (o: { root?: string; ai?: boolean }) => void;
   onBack: () => void;
   onNext: () => void;
+  container: boolean;
+  setContainer: (on: boolean) => void;
+  opts: ContainerOpts;
+  setOpts: (p: Partial<ContainerOpts>) => void;
+  severalServers: boolean;
 }) {
   const { det } = p;
   const [chosen, setChosen] = useState("");
@@ -596,25 +701,35 @@ function DetectStep(p: {
   const startErr = tried && !p.start.trim() ? "Informe o comando que inicia o projeto." : "";
   const next = () => {
     setTried(true);
-    if (p.start.trim()) p.onNext();
+    if (p.container || p.start.trim()) p.onNext();
   };
+  const dockerHint = det.docker;
+  const inBox = p.container && !!dockerHint;
 
   return (
     <StepFrame
-      title={unknown ? "Não reconhecemos o tipo do projeto" : `Detectamos ${label}`}
-      lead={unknown ? "Diga como ele inicia. Se tiver um Procfile ou um brpanel.json no repositório, o painel usa." : "Confira como o projeto vai rodar. Se algo estiver errado, altere."}
+      title={inBox ? "Vamos rodar em contêiner" : unknown ? "Não reconhecemos o tipo do projeto" : `Detectamos ${label}`}
+      lead={
+        inBox
+          ? dockerHint.source === "compose"
+            ? `O painel usa o arquivo ${dockerHint.file} do repositório e sobe todos os serviços dele.`
+            : "O painel constrói a imagem com o Dockerfile do repositório e só troca de versão quando o contêiner novo estiver saudável."
+          : unknown
+            ? "Diga como ele inicia. Se tiver um Procfile ou um brpanel.json no repositório, o painel usa."
+            : "Confira como o projeto vai rodar. Se algo estiver errado, altere."
+      }
       onBack={p.onBack}
       action={<Next onPress={next} />}
     >
-      {unknown && det.error && <p className="text-muted">{det.error.charAt(0).toUpperCase() + det.error.slice(1)}.</p>}
-      {unknown && p.aiReady && (
+      {unknown && !inBox && det.error && <p className="text-muted">{det.error.charAt(0).toUpperCase() + det.error.slice(1)}.</p>}
+      {unknown && !inBox && p.aiReady && (
         <Button variant="secondary" className="self-start" onPress={() => p.onRetry({ ai: true })}>
           <Sparkles className="size-4" />
           Descobrir com a IA
         </Button>
       )}
 
-      {!unknown && (
+      {!unknown && !inBox && (
         <dl className="divide-y divide-separator rounded-[14px] border border-border bg-surface">
           <Row term="Tipo">{det.framework && det.kind !== det.framework ? `${det.framework} · ${det.kind}` : det.kind}</Row>
           {p.root && <Row term="Pasta">{<code>{p.root}</code>}</Row>}
@@ -623,7 +738,7 @@ function DetectStep(p: {
         </dl>
       )}
 
-      {det.ai && (
+      {!inBox && det.ai && (
         <Alert status="warning">
           <Alert.Indicator />
           <Alert.Content>
@@ -631,7 +746,7 @@ function DetectStep(p: {
           </Alert.Content>
         </Alert>
       )}
-      {nodeMissing.length > 0 && (
+      {!inBox && nodeMissing.length > 0 && (
         <Alert>
           <Alert.Indicator />
           <Alert.Content>
@@ -639,7 +754,7 @@ function DetectStep(p: {
           </Alert.Content>
         </Alert>
       )}
-      {otherMissing.length > 0 && (
+      {!inBox && otherMissing.length > 0 && (
         <Alert status="warning">
           <Alert.Indicator />
           <Alert.Content>
@@ -655,16 +770,38 @@ function DetectStep(p: {
           ))}
         </ul>
       )}
-      {det.docker && (
-        <p className="text-[13px] text-muted">
-          O repositório tem {det.docker.source === "compose" ? `o arquivo ${det.docker.file}` : "um Dockerfile"}. Prefere rodar em contêiner?{" "}
-          <a href={`/apps/new?runtime=docker&source=${det.docker.source}`} className="font-semibold text-accent no-underline hover:underline">
-            Criar com Docker
-          </a>
-        </p>
+      {dockerHint && (
+        <div className="flex flex-col gap-3 rounded-[14px] border border-border bg-surface p-4 sm:p-5">
+          <Switch isSelected={p.container} onChange={p.setContainer}>
+            <Switch.Content>
+              <Switch.Control>
+                <Switch.Thumb />
+              </Switch.Control>
+              Rodar em contêiner
+            </Switch.Content>
+          </Switch>
+          <p className="text-[13px] text-muted">
+            O repositório tem {dockerHint.source === "compose" ? `o arquivo ${dockerHint.file}` : "um Dockerfile"}.
+            {p.container ? " Os comandos de build e início abaixo não são usados." : " Ligue para usá-lo no lugar dos comandos detectados."}
+            {p.container && p.severalServers ? " Contêineres rodam só neste servidor por enquanto." : ""}
+          </p>
+          {p.container && (
+            <>
+              <DockerStatus />
+              {dockerHint.source === "dockerfile" && (
+                <TextField name="container_port" type="number" value={p.opts.port} onChange={(v) => p.setOpts({ port: v })}>
+                  <Label>Porta do projeto no contêiner (opcional)</Label>
+                  <Input inputMode="numeric" />
+                  <Description>Em branco, o painel usa a do EXPOSE do Dockerfile.</Description>
+                </TextField>
+              )}
+              <ContainerAdvanced o={p.opts} set={p.setOpts} />
+            </>
+          )}
+        </div>
       )}
 
-      <div className="flex flex-col gap-4">
+      <div className={p.container && dockerHint ? "hidden" : "flex flex-col gap-4"}>
         <div className="flex flex-wrap gap-x-5 gap-y-2">
           {!unknown && (
             <button type="button" aria-expanded={p.editing} className="text-[13px] font-semibold text-accent hover:underline" onClick={() => p.setEditing(!p.editing)}>
@@ -792,6 +929,8 @@ function VarsStep({ env, setEnv, onBack, onNext }: { env: EnvRow[]; setEnv: (f: 
 
 function AddressStep({
   autoBase,
+  remote,
+  autoNode,
   name,
   address,
   setAddress,
@@ -801,6 +940,8 @@ function AddressStep({
   onNext,
 }: {
   autoBase: string;
+  remote: boolean;
+  autoNode: boolean;
   name: string;
   address: Address;
   setAddress: (a: Address) => void;
@@ -836,13 +977,14 @@ function AddressStep({
                 </code>{" "}
                 já aponta para este servidor. Abre só em HTTP: bom para testar.
               </>
+            ) : remote ? (
+              autoNode ? "Indisponível com \"Automático\": o painel pode escolher outro servidor, onde o endereço temporário não funciona. Use um domínio, ou escolha \"Este servidor\" no passo anterior." : "Indisponível em outro servidor: o endereço temporário só funciona neste servidor. Use um domínio."
             ) : (
               "Indisponível: o painel não sabe o IP público deste servidor. Informe-o em Configurações."
             ),
           },
           { value: "domain", title: "Tenho um domínio", text: "O painel configura o site e o HTTPS sozinho." },
-          { value: "later", title: "Decidir depois", text: "O projeto roda só na porta do servidor, sem endereço público por enquanto." },
-        ]}
+          { value: "later", title: "Decidir depois", text: "O projeto roda só na porta do servidor, sem endereço público por enquanto." },        ]}
       />
       {address === "domain" && (
         <TextField isRequired name="domain" value={domain} onChange={setDomain} isInvalid={tried && !!err} autoFocus>
@@ -851,6 +993,38 @@ function AddressStep({
           {tried && err ? <FieldError>{err}</FieldError> : <Description>Antes de publicar, aponte o registro A do domínio para o IP deste servidor.</Description>}
         </TextField>
       )}
+    </StepFrame>
+  );
+}
+
+// ---- where it runs (only with more than one server) ----
+
+function WhereStep({ servers, node, setNode, onBack, onNext }: { servers: ServersResponse; node: string; setNode: (n: string) => void; onBack: () => void; onNext: () => void }) {
+  return (
+    <StepFrame title="Onde vai rodar?" lead="Escolha em qual servidor o projeto vai ficar. Depois de publicado, ele não muda de servidor." onBack={onBack} action={<Next onPress={onNext} />}>
+      <Choice
+        name="servidor"
+        labelledBy="passo"
+        value={node}
+        onChange={setNode}
+        options={[
+          {
+            value: "auto",
+            title: "Automático",
+            icon: Sparkles,
+            recommended: servers.servers.some((s) => !s.local && s.online),
+            text: "O painel escolhe o servidor com mais memória livre na hora de publicar e avisa qual foi. Não dá para usar o endereço temporário.",
+          },
+          ...servers.servers.map((s) => ({
+          value: s.local ? "local" : s.name,
+          title: s.local ? "Este servidor" : s.name,
+          icon: Server,
+          recommended: s.local && !servers.servers.some((o) => !o.local && o.online),
+          disabled: !s.online,
+          text: !s.online ? "Sem contato agora: o painel não consegue publicar nele até o servidor voltar." : s.local ? "Onde o painel roda." : [s.public_ip, s.hostname].filter(Boolean).join(" · ") || "Servidor ligado ao painel.",
+        })),
+        ]}
+      />
     </StepFrame>
   );
 }
@@ -866,11 +1040,14 @@ function ReviewStep(p: {
   root: string;
   det: Detection | null;
   start: string;
+  container: { source: DockerSource; image: string } | null;
   envCount: number;
   missingRequired: string[];
   address: Address;
   domain: string;
   autoBase: string;
+  nodeName: string;
+  multi: boolean;
   canAutoDeploy: boolean;
   autoDeploy: boolean;
   setAutoDeploy: (v: boolean) => void;
@@ -894,7 +1071,22 @@ function ReviewStep(p: {
     ) : (
       <span className="text-muted">sem endereço por enquanto</span>
     );
-  const how = p.det?.kind ? p.det.framework || p.det.kind : p.start ? <code className="break-all">{p.start}</code> : "—";
+  const how = p.container ? (
+    p.container.source === "image" ? (
+      <>
+        Contêiner · <code className="break-all">{p.container.image}</code>
+      </>
+    ) : (
+      `Contêiner · ${p.container.source === "compose" ? "Docker Compose" : "Dockerfile do repositório"}`
+    )
+  ) : p.det?.kind ? (
+    p.det.framework || p.det.kind
+  ) : p.start ? (
+    <code className="break-all">{p.start}</code>
+  ) : (
+    "—"
+  );
+  const imageOnly = p.container?.source === "image";
   return (
     <StepFrame
       title="Tudo pronto para publicar"
@@ -918,17 +1110,24 @@ function ReviewStep(p: {
         {nameErr ? <FieldError>{nameErr}</FieldError> : <Description>Aparece no painel e no endereço temporário.</Description>}
       </TextField>
       <dl className="divide-y divide-separator rounded-[14px] border border-border bg-surface">
-        <Summary term="Repositório" onEdit={() => p.goTo("repo")}>
-          <span className="break-all">{repoLabel(p.repo)}</span> <span className="text-muted">· {p.branch || "main"}</span>
-          {p.root && <span className="text-muted"> · {p.root}</span>}
-        </Summary>
-        <Summary term="Como roda" onEdit={() => p.goTo("detect")}>
+        {!imageOnly && (
+          <Summary term="Repositório" onEdit={() => p.goTo("repo")}>
+            <span className="break-all">{repoLabel(p.repo)}</span> <span className="text-muted">· {p.branch || "main"}</span>
+            {p.root && <span className="text-muted"> · {p.root}</span>}
+          </Summary>
+        )}
+        <Summary term="Como roda" onEdit={() => p.goTo(imageOnly ? "image" : "detect")}>
           {how}
         </Summary>
         <Summary term="Variáveis" onEdit={() => p.goTo("vars")}>
           {p.envCount === 0 ? <span className="text-muted">nenhuma</span> : p.envCount === 1 ? "1 variável" : `${p.envCount} variáveis`}
           {p.missingRequired.length > 0 && <span className="block text-[13px] text-warning">Sem valor: {p.missingRequired.join(", ")}</span>}
         </Summary>
+        {p.multi && (
+          <Summary term="Onde roda" onEdit={() => p.goTo("where")}>
+            {p.nodeName || "Este servidor"}
+          </Summary>
+        )}
         <Summary term="Endereço" onEdit={() => p.goTo("address")}>
           {where}
         </Summary>

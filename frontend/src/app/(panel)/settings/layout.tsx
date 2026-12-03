@@ -6,6 +6,8 @@ import { usePathname } from "next/navigation";
 const tabs = [
   { href: "/settings/", label: "Geral" },
   { href: "/settings/integrations/", label: "Integrações" },
+  { href: "/settings/github/", label: "GitHub" },
+  { href: "/settings/docker/", label: "Docker" },
   { href: "/settings/access/", label: "Acesso remoto" },
 ];
 

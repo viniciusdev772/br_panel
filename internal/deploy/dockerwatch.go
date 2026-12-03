@@ -61,13 +61,58 @@ func (w *dockerWatchState) afterFunc(d time.Duration, f func()) func() bool {
 // and restarts the container if it is still unhealthy, at most maxAutoRestarts per hour with a
 // growing wait. It runs until ctx ends and survives a Docker that is missing or restarting.
 func (d *Deployer) RunDockerWatcher(ctx context.Context) {
-	docker.Watch(ctx, d.Docker(), docker.WatchOpts{
+	go d.watchNodes(ctx)
+	d.watchDaemon(ctx, "")
+}
+
+// watchDaemon follows the events of the daemon on the server called node ("" = this one).
+func (d *Deployer) watchDaemon(ctx context.Context, node string) {
+	dk := d.dockerAt(node)
+	if dk == nil {
+		return
+	}
+	docker.Watch(ctx, dk, docker.WatchOpts{
 		Filter: docker.EventFilter{Types: []string{"container"}, Labels: []string{"brpanel.managed=1"}},
 		Backoff: func(attempt int) time.Duration {
 			// Docker may simply not be installed: look rarely, never spin.
 			return min(time.Duration(attempt)*15*time.Second, 2*time.Minute)
 		},
-	}, func(ev docker.Event) { d.handleDockerEvent(ctx, ev) })
+	}, func(ev docker.Event) { d.handleNodeEvent(ctx, node, ev) })
+}
+
+// watchNodes starts a watcher for each other server that has a Docker app, once. The first time a
+// server answers it is reconciled (its containers brought back in line with the database).
+func (d *Deployer) watchNodes(ctx context.Context) {
+	started := map[string]bool{}
+	for {
+		for _, a := range d.Store.List() {
+			if !a.IsDocker() || !a.Remote() || started[a.Node] {
+				continue
+			}
+			started[a.Node] = true
+			go d.watchDaemon(ctx, a.Node)
+			go d.reconcileWhenUp(ctx, a.Node)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(30 * time.Second):
+		}
+	}
+}
+
+// reconcileWhenUp runs one reconcile pass for a server as soon as its Docker answers.
+func (d *Deployer) reconcileWhenUp(ctx context.Context, node string) {
+	for wait := 5 * time.Second; ctx.Err() == nil; wait = min(wait*2, 5*time.Minute) {
+		if _, err := d.clientAt(ctx, node); err == nil {
+			d.reconcileNode(ctx, node)
+			return
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(wait):
+		}
+	}
 }
 
 // eventTarget names what an event is about: the app or database, and its kind.
@@ -102,6 +147,11 @@ func (w *dockerWatchState) throttled(key string, d time.Duration) bool {
 }
 
 func (d *Deployer) handleDockerEvent(ctx context.Context, ev docker.Event) {
+	d.handleNodeEvent(ctx, "", ev)
+}
+
+// handleNodeEvent handles an event of the daemon on the server called node ("" = this one).
+func (d *Deployer) handleNodeEvent(ctx context.Context, node string, ev docker.Event) {
 	res, kind, name := eventTarget(ev)
 	if kind == "job" || res == "" {
 		return // cron one-offs report through their own path
@@ -154,12 +204,12 @@ func (d *Deployer) handleDockerEvent(ctx context.Context, ev docker.Event) {
 			}
 			return
 		}
-		d.scheduleUnhealthy(ctx, id, res, name)
+		d.scheduleUnhealthy(ctx, node, id, res, name)
 	}
 }
 
 // scheduleUnhealthy starts the grace timer of an unhealthy container (one per container).
-func (d *Deployer) scheduleUnhealthy(ctx context.Context, id, res, name string) {
+func (d *Deployer) scheduleUnhealthy(ctx context.Context, node, id, res, name string) {
 	w := &d.dkw
 	w.mu.Lock()
 	if _, pending := w.timers[id]; pending {
@@ -172,17 +222,20 @@ func (d *Deployer) scheduleUnhealthy(ctx context.Context, id, res, name string) 
 	since := w.clock().Add(-time.Hour)
 	done := d.Store.CountEvents("docker", res, autoRestartMsg, since)
 	grace := min(unhealthyGrace<<min(done, 4), unhealthyGraceMx)
-	w.timers[id] = w.afterFunc(grace, func() { d.checkUnhealthy(ctx, id, res, name) })
+	w.timers[id] = w.afterFunc(grace, func() { d.checkUnhealthy(ctx, node, id, res, name) })
 	w.mu.Unlock()
 }
 
 // checkUnhealthy runs when the grace period ends: still unhealthy and running means restart.
-func (d *Deployer) checkUnhealthy(ctx context.Context, id, res, name string) {
+func (d *Deployer) checkUnhealthy(ctx context.Context, node, id, res, name string) {
 	w := &d.dkw
 	w.mu.Lock()
 	delete(w.timers, id)
 	w.mu.Unlock()
-	dk := d.Docker()
+	dk := d.dockerAt(node)
+	if dk == nil {
+		return
+	}
 	info, err := dk.InspectContainer(ctx, id)
 	if err != nil || !info.State.Running || info.State.Health == nil || info.State.Health.Status != "unhealthy" {
 		return // gone, stopped on purpose, or recovered meanwhile

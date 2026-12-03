@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -266,7 +265,7 @@ func (c *Client) execHijack(ctx context.Context, execID string, stdin io.Reader,
 	if err != nil {
 		return err
 	}
-	conn, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "unix", c.sock)
+	conn, err := c.connect(ctx)
 	if err != nil {
 		return c.transportErr(err)
 	}
@@ -279,7 +278,7 @@ func (c *Client) execHijack(ctx context.Context, execID string, stdin io.Reader,
 	if err != nil {
 		return err
 	}
-	path := "/v" + api + epath
+	path := c.prefix + "/v" + api + epath
 	c.logReq(http.MethodPost, path)
 	var req bytes.Buffer
 	fmt.Fprintf(&req, "POST %s HTTP/1.1\r\nHost: docker\r\nContent-Type: application/json\r\nConnection: Upgrade\r\nUpgrade: tcp\r\nContent-Length: %d\r\n\r\n", path, len(payload))
@@ -300,7 +299,7 @@ func (c *Client) execHijack(ctx context.Context, execID string, stdin io.Reader,
 	// Not waited for: a reader blocked on stdin cannot be interrupted, and must not hang Exec.
 	go func() {
 		_, _ = io.Copy(conn, stdin) // a broken pipe here just means the process stopped reading
-		if uc, ok := conn.(*net.UnixConn); ok {
+		if uc, ok := conn.(interface{ CloseWrite() error }); ok {
 			_ = uc.CloseWrite() // EOF on the process's stdin
 		}
 	}()

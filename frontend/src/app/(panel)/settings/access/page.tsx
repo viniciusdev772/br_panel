@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertDialog, Button, Skeleton } from "@heroui/react";
+import { AlertDialog, Button, Disclosure, Skeleton } from "@heroui/react";
 import { KeyRound, Trash2 } from "lucide-react";
 import { useState } from "react";
 import useSWR from "swr";
@@ -10,6 +10,7 @@ import { act, errorText, getJSON } from "@/lib/api";
 import { ago } from "@/lib/format";
 import { useSettings } from "../data";
 import { Field, useAction } from "../parts";
+import { AgentPrompt, CommandList } from "./commands";
 
 type Token = { id: number; name: string; created: string; last_used: string };
 
@@ -117,6 +118,9 @@ export default function AccessPage() {
           Para agentes de IA
         </h2>
         <p className="mt-1 text-muted">Um guia curto que qualquer agente entende, com todos os comandos e receitas. Salve como AGENTS.md ou CLAUDE.md do projeto.</p>
+        <div className="mt-4">
+          <AgentPrompt />
+        </div>
         <div className="mt-4 flex flex-wrap gap-3">
           <a href="/cli/guide.txt" target="_blank" rel="noreferrer" className="no-underline">
             <Button variant="secondary">Ver o guia</Button>
@@ -124,10 +128,25 @@ export default function AccessPage() {
           <a href="/cli/guide.txt?download=1" className="no-underline">
             <Button variant="ghost">Baixar (.txt)</Button>
           </a>
-          <a href="/cli" className="no-underline">
-            <Button variant="ghost">Lista de comandos</Button>
-          </a>
         </div>
+      </section>
+
+      <section aria-labelledby="comandos" className="border-t border-separator pt-8">
+        <Disclosure>
+          <Disclosure.Heading>
+            <Button slot="trigger" variant="ghost" className="-ml-3">
+              <span id="comandos" className="text-[17px] font-semibold">
+                Lista de comandos
+              </span>
+              <Disclosure.Indicator />
+            </Button>
+          </Disclosure.Heading>
+          <Disclosure.Content>
+            <Disclosure.Body className="pt-3">
+              <CommandList />
+            </Disclosure.Body>
+          </Disclosure.Content>
+        </Disclosure>
       </section>
     </div>
   );

@@ -11,13 +11,13 @@ export function useAction() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [done, setDone] = useState("");
-  const run = async (fn: () => Promise<Result | void>, ok = "Salvo.") => {
+  const run = async (fn: () => Promise<unknown>, ok = "Salvo.") => {
     setBusy(true);
     setError("");
     setDone("");
     try {
-      const res = await fn();
-      setDone((res && res.message) || ok);
+      const res = (await fn()) as Result | void;
+      setDone((res && typeof res === "object" && "message" in res && res.message) || ok);
       return true;
     } catch (e) {
       setError(errorText(e));

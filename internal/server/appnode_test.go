@@ -45,9 +45,9 @@ func TestAppServerField(t *testing.T) {
 		return f
 	}
 	for name, extra := range map[string]url.Values{
-		"servidor inexistente": {"node": {"srv9"}},
-		"servidor com injeção": {"node": {"srv2;rm -rf /"}},
-		"docker em outro":      {"node": {"srv2"}, "runtime": {"docker"}, "docker_form": {"1"}, "docker_source": {"image"}, "image": {"nginx:1.27"}, "repo": {""}},
+		"servidor inexistente":       {"node": {"srv9"}},
+		"servidor com injeção":       {"node": {"srv2;rm -rf /"}},
+		"docker construído em outro": {"node": {"srv2"}, "runtime": {"docker"}, "docker_form": {"1"}, "docker_source": {"dockerfile"}},
 	} {
 		if w := do(h, "POST", "/apps", form(extra), c); w.Code != http.StatusUnprocessableEntity {
 			t.Errorf("%s: deveria ser recusado: %d", name, w.Code)
@@ -96,8 +96,8 @@ func TestAppServerField(t *testing.T) {
 		t.Fatal("o servidor não deveria ter sido removido")
 	}
 
-	// Databases stay on this server for now.
-	if w := do(h, "POST", "/databases", url.Values{"csrf": {csrf}, "kind": {"redis"}, "name": {"cache"}, "node": {"srv2"}}, c); w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "só neste servidor") {
+	// A database needs the server to be in the private network (it only listens there).
+	if w := do(h, "POST", "/databases", url.Values{"csrf": {csrf}, "kind": {"redis"}, "name": {"cache"}, "node": {"srv2"}}, c); w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "rede privada") {
 		t.Fatalf("banco em outro servidor: %d", w.Code)
 	}
 }
