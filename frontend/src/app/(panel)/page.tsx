@@ -253,10 +253,11 @@ function Activity({ overview }: { overview: Overview | null }) {
 }
 
 function FirstSteps() {
+  // The first two open the "Novo projeto" assistant on their path; databases are still classic.
   const options = [
-    { href: "/apps/new", icon: GitBranch, title: "Do GitHub", text: "Aponte para o repositório. O painel descobre como rodar e publica.", rec: true },
-    { href: "/templates", icon: LayoutTemplate, title: "Modelo pronto", text: "n8n, Uptime Kuma, WordPress e outros em um clique." },
-    { href: "/databases/new", icon: Database, title: "Banco de dados", text: "PostgreSQL, MySQL, MongoDB ou Redis, já com senha e backup." },
+    { href: "/new/?de=github", inApp: true, icon: GitBranch, title: "Do GitHub", text: "Aponte para o repositório. O painel descobre como rodar e publica.", rec: true },
+    { href: "/new/?de=modelo", inApp: true, icon: LayoutTemplate, title: "Modelo pronto", text: "n8n, Uptime Kuma, WordPress e outros em um clique." },
+    { href: "/databases/new", inApp: false, icon: Database, title: "Banco de dados", text: "PostgreSQL, MySQL, MongoDB ou Redis, já com senha e backup." },
   ];
   return (
     <section aria-labelledby="comecar" className="max-w-[640px]">
@@ -268,7 +269,7 @@ function FirstSteps() {
         {options.map((o) => (
           <li key={o.href}>
             <a
-              href={o.href}
+              href={o.inApp ? "/app" + o.href : o.href}
               className={`group flex items-start gap-4 rounded-[14px] border bg-surface p-4 text-foreground no-underline transition-colors duration-150 hover:border-accent sm:p-5 ${
                 o.rec ? "border-accent" : "border-border"
               }`}

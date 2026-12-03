@@ -22,6 +22,9 @@ type Detection struct {
 	Port     int      `json:"port"`
 	Requires []string `json:"requires"` // executables the commands need
 	Notes    []string `json:"notes"`
+	// Framework names the web framework when one is recognised ("Next.js"), for the screens:
+	// the commands never depend on it.
+	Framework string `json:"framework,omitempty"`
 }
 
 var requireHints = map[string]string{
@@ -199,6 +202,7 @@ func detectNode(dir, root string) *Detection {
 	if v := pkg.Engines["node"]; v != "" {
 		d.Notes = append(d.Notes, "o projeto pede Node "+v+" (engines.node); confira a versão instalada")
 	}
+	d.Framework = nodeFramework(has)
 
 	switch {
 	case pkg.Scripts["start"] != "":
@@ -227,6 +231,24 @@ func detectNode(dir, root string) *Detection {
 		}
 	}
 	return d
+}
+
+// nodeFrameworks are checked in order: meta-frameworks before the tools they are built on (Next.js
+// and Remix bring React, Nuxt brings Vite).
+var nodeFrameworks = [][2]string{
+	{"next", "Next.js"}, {"nuxt", "Nuxt"}, {"@remix-run/node", "Remix"}, {"@sveltejs/kit", "SvelteKit"},
+	{"astro", "Astro"}, {"@nestjs/core", "NestJS"}, {"express", "Express"}, {"fastify", "Fastify"},
+	{"hono", "Hono"}, {"vite", "Vite"}, {"react-scripts", "Create React App"},
+}
+
+// nodeFramework names the framework of a package.json, or "" for none it knows.
+func nodeFramework(has func(string) bool) string {
+	for _, f := range nodeFrameworks {
+		if has(f[0]) {
+			return f[1]
+		}
+	}
+	return ""
 }
 
 // ---- Go ----
