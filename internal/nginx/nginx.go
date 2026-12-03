@@ -118,6 +118,21 @@ func (m *Manager) HasCert(domain string) bool {
 	return err == nil
 }
 
+// CertFiles reads the certificate chain and the private key of domain, for software that
+// terminates TLS itself (a mail server). The domain is validated first: it becomes a path.
+func (m *Manager) CertFiles(domain string) (fullchain, privkey []byte, err error) {
+	if err := validate.Domain(domain); err != nil || domain == "" {
+		return nil, nil, fmt.Errorf("domínio inválido para o certificado: %q", domain)
+	}
+	if fullchain, err = os.ReadFile(m.certFile(domain, "fullchain.pem")); err != nil {
+		return nil, nil, err
+	}
+	if privkey, err = os.ReadFile(m.certFile(domain, "privkey.pem")); err != nil {
+		return nil, nil, err
+	}
+	return fullchain, privkey, nil
+}
+
 // Published reports whether the vhost of key already exists.
 func (m *Manager) Published(key string) bool {
 	_, err := os.Stat(m.vhostPath(key))

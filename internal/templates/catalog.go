@@ -279,6 +279,69 @@ var catalog = []Template{
 		},
 		MemoryMB: 512,
 	},
+	{
+		ID: "stalwart", Name: "Servidor de e-mail", Category: "E-mail", Icon: "mail",
+		Summary:     "Seu próprio servidor de e-mail (Stalwart), com antispam, DKIM e caixas de e-mail para o seu domínio.",
+		Description: "Roda o Stalwart Mail Server como contêiner Docker. O painel emite o certificado do endereço do servidor, entrega-o ao contêiner e renova sozinho, configura o servidor pela API de gestão (domínio, DKIM com chave RSA de 2048 bits, porta 587, relatórios, MTA-STS em teste, backup diário) e mostra os registros de DNS prontos para copiar. As portas 25, 465, 587 e 993 ficam abertas para a internet. O que só você pode fazer (o PTR no provedor e, em alguns provedores, liberar a porta 25 de saída ou usar um relay) aparece na tela de e-mail da aplicação. Mensagens, configurações e backups ficam em pastas guardadas.",
+		Docs:        "https://stalw.art/docs/",
+		After:       "Abra a tela E-mail da aplicação: o painel configura o servidor, mostra os registros de DNS para criar no seu domínio e o que falta no provedor (PTR e porta 25). Depois crie as caixas de e-mail ali mesmo. O administrador entra em /admin com o usuário e a senha de Como acessar.",
+		DomainLabel: "Endereço do servidor de e-mail",
+		DomainHint:  "Obrigatório, com SSL: o nome que aparece nos registros MX e no certificado. Ex.: mail.exemplo.com.br",
+		NeedsDomain: true, NeedsHTTPS: true,
+		MainLabel: "Administração do servidor",
+		MainUse:   "Administração em {{url}}/admin e webmail JMAP no mesmo endereço. Nos programas de e-mail use este endereço como servidor, IMAP 993 (SSL) e SMTP 465 (SSL) ou 587 (STARTTLS).",
+		Fields: []Field{
+			{Key: "MAIL_DOMAIN", Label: "Domínio dos endereços", FromDomain: true,
+				Hint: "O que vem depois do @ nos endereços (ex.: exemplo.com.br). Em branco, usa o endereço do servidor sem o primeiro pedaço (mail.exemplo.com.br vira exemplo.com.br)."},
+			{Key: "MAIL_RELAY_HOST", Label: "Relay de saída: servidor (opcional)", Optional: true,
+				Hint: "Só se o seu provedor bloqueia a porta 25 de saída. Ex.: smtp.sendgrid.net, email-smtp.sa-east-1.amazonaws.com. Em branco, o servidor entrega direto."},
+			{Key: "MAIL_RELAY_PORT", Label: "Relay de saída: porta (em branco, 587)", Optional: true},
+			{Key: "MAIL_RELAY_USER", Label: "Relay de saída: usuário", Optional: true},
+			{Key: "MAIL_RELAY_PASSWORD", Label: "Relay de saída: senha", Kind: FieldPassword, Optional: true,
+				Hint: "Fica só nas variáveis do contêiner. Não use aspas, $ nem barra invertida."},
+			{Key: "PUBLISH_CONFIRM", Label: "Abrir as portas de e-mail (25, 465, 587 e 993) para a internet", Kind: FieldBool, Default: "false", Confirm: true,
+				Hint: "Um servidor de e-mail precisa receber conexões de qualquer lugar. O Docker ignora o firewall (UFW) nas portas publicadas, então elas ficam abertas para o mundo todo; a proteção é a senha de cada caixa e o antispam do Stalwart."},
+		},
+		Credentials: []Credential{{Label: "Administrador (usuário:senha)", Key: "STALWART_RECOVERY_ADMIN", Secret: true}},
+		Docker: &DockerPreset{
+			// Tag pinned after checking it exists on Docker Hub (v1.2.3 of 2026-12-03).
+			Image: "stalwartlabs/stalwart:{{version}}", Version: "v1.2.3", VersionHint: "uma tag da imagem stalwartlabs/stalwart, como v1.2.3",
+			Port: 8080, HealthPath: "/healthz/live",
+			Env: []EnvVar{
+				{Key: "STALWART_RECOVERY_ADMIN", Value: "admin:{{secret}}"},
+				{Key: "STALWART_PUBLIC_URL", Value: "https://{{domain}}", When: "domain"},
+			},
+			Mounts: []DockerMount{
+				{Name: "etc", Target: "/etc/stalwart"},
+				{Name: "data", Target: "/var/lib/stalwart"},
+				{Name: "backup", Target: "/var/backups/stalwart"},
+				// With this file the server starts normally (with its default listeners) on an
+				// empty RocksDB instead of waiting for the setup wizard.
+				{Name: "config", Target: "/etc/stalwart/config.json", Content: "{\"@type\":\"RocksDb\",\"path\":\"/var/lib/stalwart/\"}\n"},
+			},
+			Publish:  []PublishPort{{25, 25}, {465, 465}, {587, 587}, {993, 993}},
+			TLSFiles: &TLSFiles{Dir: "/etc/stalwart/tls", Reload: ReloadHUP},
+		},
+		MemoryMB: 1024,
+	},
+	{
+		ID: "bulwark", Name: "Webmail Bulwark", Category: "E-mail", Icon: "forward_to_inbox",
+		Summary:     "Webmail moderno (JMAP) para usar com o servidor de e-mail Stalwart.",
+		Description: "Roda o Bulwark Webmail como contêiner Docker. Ele conversa com o servidor de e-mail pelo endereço JMAP informado (por padrão, o do servidor de e-mail instalado pelo painel) e não guarda mensagens.",
+		Docs:        "https://bulwarkmail.org/docs/",
+		After:       "Abra o endereço e entre com um endereço de e-mail e a senha de uma caixa criada na tela E-mail do servidor de e-mail.",
+		DomainHint:  "Ex.: webmail.exemplo.com.br",
+		MainLabel:   "Webmail",
+		Fields: []Field{{Key: "JMAP_SERVER_URL", Label: "Endereço do servidor de e-mail", Min: 10,
+			Hint: "O endereço com https:// do servidor de e-mail, por exemplo https://mail.exemplo.com.br. Em branco, o painel usa o do servidor de e-mail que ele instalou."}},
+		Docker: &DockerPreset{
+			// 1.4.8 is the latest tag of ghcr.io/bulwarkmail/webmail with a version number.
+			Image: "ghcr.io/bulwarkmail/webmail:{{version}}", Version: "1.4.8", VersionHint: "uma tag da imagem ghcr.io/bulwarkmail/webmail, como 1.4.8",
+			Port: 3000,
+			Env:  []EnvVar{{Key: "APP_NAME", Value: "Webmail"}},
+		},
+		MemoryMB: 256,
+	},
 }
 
 // n8nEnv and giteaEnv are shared by the systemd and the Docker form of the template.

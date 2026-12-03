@@ -121,6 +121,11 @@ func (d *Deployer) prepareDockerMountsRemote(a store.App, owner string) (dockerM
 		out.Mounts = append(out.Mounts, docker.Mount{Type: "bind", Source: source, Target: mo.Target, ReadOnly: mo.Kind == store.MountFile})
 		out.Env = append(out.Env, [2]string{validate.MountEnvName(mo.Name), mo.Target})
 	}
+	tls, err := d.prepareTLSMounts(a, owner)
+	if err != nil {
+		return out, err
+	}
+	out.Mounts = append(out.Mounts, tls...)
 	return out, nil
 }
 
