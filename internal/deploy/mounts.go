@@ -439,11 +439,15 @@ func (d *Deployer) RunVolumeScheduler(ctx context.Context) {
 
 func (d *Deployer) scheduledVolumeBackups(now time.Time) {
 	for _, a := range d.Store.List() {
-		interval := map[string]time.Duration{"daily": 24 * time.Hour, "weekly": 7 * 24 * time.Hour}[d.Store.VolumeBackup(a.Name)]
-		if interval == 0 || d.VolumeBusy(a.Name) != "" || len(d.volumeMounts(a.Name)) == 0 {
+		sched := d.Store.VolumeBackup(a.Name)
+		if sched == "off" || d.VolumeBusy(a.Name) != "" || len(d.volumeMounts(a.Name)) == 0 {
 			continue
 		}
-		if b := d.VolumeBackups(a.Name); len(b) > 0 && now.Sub(b[0].Time) < interval-time.Hour {
+		var last time.Time
+		if b := d.VolumeBackups(a.Name); len(b) > 0 {
+			last = b[0].Time
+		}
+		if !validate.BackupDue(sched, last, now) {
 			continue
 		}
 		_ = d.BackupVolumes(a.Name, "agendado") // busy or nothing to copy: next tick

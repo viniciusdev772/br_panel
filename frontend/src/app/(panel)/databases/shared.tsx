@@ -44,7 +44,7 @@ export type DBDetail = {
   status: string;
   state: string;
   public: boolean;
-  schedule: "off" | "daily" | "weekly";
+  schedule: string; // off | daily | weekly | daily@HH:MM | weekly@dia@HH:MM
   busy?: string;
   created: string;
   used_by: string[];

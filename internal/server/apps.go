@@ -437,8 +437,8 @@ func (s *Server) handleAction(w http.ResponseWriter, r *http.Request) {
 		return
 	case "volume-schedule":
 		v := r.PostFormValue("schedule")
-		if v != "off" && v != "daily" && v != "weekly" {
-			tabFail(errors.New("agendamento inválido"), "armazenamento")
+		if _, err := validate.BackupSchedule(v); err != nil {
+			tabFail(err, "armazenamento")
 			return
 		}
 		if err := s.store.SetVolumeBackup(a.Name, v); err != nil {
