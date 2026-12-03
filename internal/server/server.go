@@ -74,13 +74,15 @@ type Server struct {
 	notifyQ   chan store.Event
 	live      liveHub // one overview loop shared by the new interface's event streams
 
-	hubMu    sync.Mutex             // guards hub and hubOn
-	hub      *cluster.Hub           // the other servers; nil until the first invitation (docs/adr/0010)
-	hubOn    bool                   // the agents' listener is open
-	agentDL  *agentFetcher          // agent programs per processor (agentdl.go); built on first use
-	remote   remoteCache            // last state of the apps on other servers (overview)
-	runCtx   context.Context        // lives as long as Run: background work started by a request uses it
-	detectIP func() (string, error) // the interface IPv4 when public; tests replace it
+	hubMu sync.Mutex // guards hub and hubOn
+	// dockerInstalling holds the servers where a Docker install runs (servers_docker.go).
+	dockerInstalling sync.Map
+	hub              *cluster.Hub           // the other servers; nil until the first invitation (docs/adr/0010)
+	hubOn            bool                   // the agents' listener is open
+	agentDL          *agentFetcher          // agent programs per processor (agentdl.go); built on first use
+	remote           remoteCache            // last state of the apps on other servers (overview)
+	runCtx           context.Context        // lives as long as Run: background work started by a request uses it
+	detectIP         func() (string, error) // the interface IPv4 when public; tests replace it
 
 	// vários servidores: this machine's side of the private WireGuard network (node.Local; nil in
 	// tests, which never touch the host's network) and the lock of its configuration.
@@ -372,6 +374,9 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /servers/{name}/delete", s.protected(s.handleServerDelete))
 	mux.HandleFunc("POST /servers/{name}/update", s.protected(s.handleServerUpdate))
 	mux.HandleFunc("POST /servers/{name}/drain", s.protected(s.handleServerDrain))
+	// Servidores: Docker em outro servidor (instalar pela tela e ver se existe).
+	mux.HandleFunc("POST /servers/{name}/docker-install", s.protected(s.handleServerDockerInstall))
+	mux.HandleFunc("GET /api/v1/servers/{name}/docker", s.protected(s.handleAPIServerDocker))
 	mux.HandleFunc("POST /apps/{name}/move", s.protected(s.handleAppMove))
 	// Settings screens of the new interface (read only; changes go through the existing POST routes).
 	mux.HandleFunc("GET /api/v1/settings", s.protected(s.handleAPISettings))
