@@ -29,7 +29,7 @@ var inlineScript = regexp.MustCompile(`(?s)<script([^>]*)>(.*?)</script>`)
 
 // ariaPressStyle is the one <style> element the interface creates at run time: React Aria's usePress
 // (under every HeroUI button) adds it to <head> once. Its text is fixed, so its hash is allowed
-// instead of 'unsafe-inline'. If an upgrade changes it, the browser check of `make ui-check` shows a
+// instead of 'unsafe-inline'. If an upgrade changes it, a browser check shows a
 // CSP violation naming the new hash.
 const ariaPressStyle = "@layer {\n  [data-react-aria-pressable] {\n    touch-action: pan-x pan-y pinch-zoom;\n  }\n}"
 
