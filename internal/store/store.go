@@ -299,6 +299,23 @@ CREATE TABLE backup_targets (
 );
 ALTER TABLE apps ADD COLUMN backup_target TEXT NOT NULL DEFAULT '';
 ALTER TABLE databases ADD COLUMN backup_target TEXT NOT NULL DEFAULT '';
+`, `
+CREATE TABLE nodes (
+	name       TEXT PRIMARY KEY,
+	cert_fp    TEXT NOT NULL,
+	public_ip  TEXT NOT NULL DEFAULT '',
+	hostname   TEXT NOT NULL DEFAULT '',
+	os         TEXT NOT NULL DEFAULT '',
+	arch       TEXT NOT NULL DEFAULT '',
+	version    TEXT NOT NULL DEFAULT '',
+	created_at INTEGER NOT NULL,
+	last_seen  INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE node_invites (
+	hash       TEXT PRIMARY KEY,
+	node       TEXT NOT NULL,
+	expires_at INTEGER NOT NULL
+);
 `}
 
 // Store is the panel's SQLite database: settings and apps.

@@ -1,0 +1,126 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+
+	"github.com/viniciusdev772/br_panel/internal/agent"
+	"github.com/viniciusdev772/br_panel/internal/cli"
+	"github.com/viniciusdev772/br_panel/internal/node"
+)
+
+// The same binary is the agent of the other servers (docs/adr/0010): the panel serves its own
+// executable to them, so both always run the same version. `brpanel agent …` never starts a panel.
+
+const (
+	agentDir  = "/var/lib/brpanel-agent"
+	agentUnit = "/etc/systemd/system/brpanel-agent.service"
+)
+
+const agentUnitText = `[Unit]
+Description=BR Panel - agente deste servidor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/brpanel-agent agent run
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+`
+
+func agentMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, "USO: brpanel agent join --panel HOST:PORTA --pin sha256//… (convite pela entrada padrão) | brpanel agent run | brpanel agent status")
+		return 2
+	}
+	switch args[0] {
+	case "join":
+		return agentJoin(args[1:], stdin, stdout, stderr)
+	case "run":
+		return agentRun(stderr)
+	case "status":
+		cfg, _, err := agent.Load(agentDir)
+		if err != nil {
+			fmt.Fprintln(stderr, "ERRO:", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "OK: servidor %q ligado ao painel em %s\n", cfg.Name, cfg.Panel)
+		return 0
+	}
+	fmt.Fprintf(stderr, "ERRO: comando do agente desconhecido %q\n", args[0])
+	return 2
+}
+
+func hello(name string) node.Hello {
+	host, _ := os.Hostname()
+	return node.Hello{Name: name, Version: cli.Version, OS: runtime.GOOS, Arch: runtime.GOARCH, Hostname: host}
+}
+
+func agentJoin(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("agent join", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	panel := fs.String("panel", "", "HOST:PORTA do painel")
+	pin := fs.String("pin", "", "pin da chave do painel (sha256//…)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *panel == "" || !strings.HasPrefix(*pin, "sha256//") {
+		fmt.Fprintln(stderr, "ERRO: informe --panel e --pin (copie o comando de convite do painel)")
+		return 2
+	}
+	// The invitation comes on stdin: never in argv, where other users of the machine could read it.
+	token, _ := bufio.NewReader(io.LimitReader(stdin, 256)).ReadString('\n')
+	token = strings.TrimSpace(token)
+	if token == "" {
+		fmt.Fprintln(stderr, "ERRO: o convite não chegou (ele vem pela entrada padrão)")
+		return 2
+	}
+	cfg, err := agent.Join(context.Background(), agentDir, *panel, *pin, token, hello(""))
+	if err != nil {
+		fmt.Fprintln(stderr, "ERRO:", err)
+		return 1
+	}
+	if err := os.WriteFile(agentUnit, []byte(agentUnitText), 0o644); err != nil {
+		fmt.Fprintln(stderr, "ERRO: gravando o serviço do agente:", err)
+		return 1
+	}
+	for _, a := range [][]string{{"daemon-reload"}, {"enable", "--now", "brpanel-agent.service"}, {"restart", "brpanel-agent.service"}} {
+		if out, err := exec.Command("systemctl", a...).CombinedOutput(); err != nil {
+			fmt.Fprintf(stderr, "ERRO: systemctl %s: %v %s\n", a[0], err, out)
+			return 1
+		}
+	}
+	fmt.Fprintf(stdout, "OK: este servidor entrou no painel como %q. Ele já aparece em Servidores.\n", cfg.Name)
+	return 0
+}
+
+func agentRun(stderr io.Writer) int {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	err := agent.Run(ctx, agentDir, func(cfg agent.Config) http.Handler {
+		for _, r := range cfg.Roots { // the panel's folders must exist here too
+			_ = os.MkdirAll(r, 0o711)
+		}
+		_ = os.MkdirAll(filepath.Join(agentDir), 0o700)
+		return agent.Handler(node.Local{}, agent.Policy{Roots: cfg.Roots, Hello: hello(cfg.Name)})
+	})
+	if err != nil {
+		fmt.Fprintln(stderr, "ERRO:", err)
+		return 1
+	}
+	return 0
+}

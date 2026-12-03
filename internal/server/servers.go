@@ -1,0 +1,240 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/viniciusdev772/br_panel/internal/auth"
+	"github.com/viniciusdev772/br_panel/internal/cli"
+	"github.com/viniciusdev772/br_panel/internal/cluster"
+	"github.com/viniciusdev772/br_panel/internal/node"
+	"github.com/viniciusdev772/br_panel/internal/store"
+	"github.com/viniciusdev772/br_panel/internal/sysinfo"
+	"github.com/viniciusdev772/br_panel/internal/validate"
+)
+
+// Other servers (docs/adr/0010). The agents dial a TLS listener of their own, opened only once the
+// first server is invited: a panel with one server keeps no extra port open.
+
+const inviteLife = time.Hour
+
+// clusterReg adapts the store to what cluster.Hub needs.
+type clusterReg struct{ st *store.Store }
+
+func (c clusterReg) RedeemInvite(hash string) (string, error) { return c.st.RedeemInvite(hash) }
+
+func (c clusterReg) Joined(name, fp, ip string, h node.Hello) error {
+	now := time.Now()
+	err := c.st.AddNode(store.Node{Name: name, CertFP: fp, PublicIP: ip, Hostname: h.Hostname, OS: h.OS, Arch: h.Arch, Version: h.Version, Created: now, LastSeen: now})
+	if err == nil {
+		c.st.AddEvent("app", name, "Servidor ligado ao painel")
+	}
+	return err
+}
+
+func (c clusterReg) Known(fp string) (string, bool) {
+	n, ok := c.st.NodeByFP(fp)
+	return n.Name, ok
+}
+
+func (c clusterReg) Seen(name, ip string, h node.Hello) {
+	c.st.TouchNode(name, ip, h.Hostname, h.Version, time.Now())
+}
+
+// startHub opens the agents' listener once; later calls do nothing.
+func (s *Server) startHub(ctx context.Context) error {
+	s.hubMu.Lock()
+	defer s.hubMu.Unlock()
+	if s.hubOn {
+		return nil
+	}
+	if s.hub == nil {
+		id, err := cluster.LoadOrCreate(s.cfg.DataDir + "/cluster")
+		if err != nil {
+			return err
+		}
+		set := s.settings()
+		s.hub = &cluster.Hub{
+			ID: id, Reg: clusterReg{s.store}, Version: cli.Version,
+			Roots:  []string{s.cfg.DataDir, set.UnitDir},
+			Binary: agentBinary,
+			Locked: s.auth.Locked, Fail: s.auth.Fail,
+		}
+	}
+	port := s.settings().ClusterPortN()
+	ln, err := net.Listen("tcp", ":"+strconv.Itoa(port))
+	if err != nil {
+		return fmt.Errorf("não foi possível abrir a porta %d para os outros servidores: %w", port, err)
+	}
+	s.hubOn = true
+	log.Printf("servidores: aguardando agentes na porta %d", port)
+	go func() {
+		if err := s.hub.Serve(ctx, ln); err != nil {
+			log.Printf("servidores: %v", err)
+		}
+		s.hubMu.Lock()
+		s.hubOn = false
+		s.hubMu.Unlock()
+	}()
+	return nil
+}
+
+// agentBinary is the program sent to a new server: this very executable when the processor
+// matches (agent and panel are the same binary, so they never disagree on the protocol).
+func agentBinary(arch string) (io.ReadCloser, error) {
+	if arch != runtime.GOARCH {
+		return nil, fmt.Errorf("o painel roda em %s e só envia o agente para %s; para %s, instale o binário brpanel-linux-%s da release como /usr/local/bin/brpanel-agent", runtime.GOARCH, runtime.GOARCH, arch, arch)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	return os.Open(exe)
+}
+
+// panelHost is the address new servers use to reach this one: the public IP in the settings, the
+// detected one, or the host the browser used.
+func (s *Server) panelHost(r *http.Request) string {
+	if ip := s.settings().PublicIP; ip != "" {
+		return ip
+	}
+	if s.detectIP != nil {
+		if ip, err := s.detectIP(); err == nil && ip != "" {
+			return ip
+		}
+	}
+	if h, _, err := net.SplitHostPort(r.Host); err == nil {
+		return h
+	}
+	return r.Host
+}
+
+// serverView is one server on the Servidores screen.
+type serverView struct {
+	Name     string             `json:"name"`
+	Local    bool               `json:"local"`
+	Online   bool               `json:"online"`
+	PublicIP string             `json:"public_ip,omitempty"`
+	Hostname string             `json:"hostname,omitempty"`
+	OS       string             `json:"os,omitempty"`
+	Arch     string             `json:"arch,omitempty"`
+	Version  string             `json:"version,omitempty"`
+	LastSeen time.Time          `json:"last_seen,omitzero"`
+	Host     *sysinfo.HostStats `json:"host,omitempty"`
+}
+
+type serversResponse struct {
+	Servers []serverView `json:"servers"`
+	Pending []string     `json:"pending"`
+	Port    int          `json:"port"`
+}
+
+// handleAPIServers lists this server and the others, with their usage when they answer.
+func (s *Server) handleAPIServers(w http.ResponseWriter, r *http.Request) {
+	local := node.Local{}.Host(s.cfg.DataDir)
+	hn, _ := os.Hostname()
+	out := serversResponse{Servers: []serverView{{Name: node.LocalName, Local: true, Online: true, Hostname: hn, OS: runtime.GOOS, Arch: runtime.GOARCH, Version: cli.Version, Host: &local}},
+		Pending: s.store.PendingInvites(), Port: s.settings().ClusterPortN()}
+	if out.Pending == nil {
+		out.Pending = []string{}
+	}
+	for _, n := range s.store.ListNodes() {
+		v := serverView{Name: n.Name, PublicIP: n.PublicIP, Hostname: n.Hostname, OS: n.OS, Arch: n.Arch, Version: n.Version, LastSeen: n.LastSeen}
+		if s.hub != nil && s.hub.Online(n.Name) {
+			v.Online = true
+			h := s.hub.Node(n.Name).Host(s.cfg.DataDir)
+			v.Host = &h
+		}
+		out.Servers = append(out.Servers, v)
+	}
+	writeJSON(w, out)
+}
+
+// inviteResult is the answer to "Adicionar servidor": the command to paste on the new server.
+type inviteResult struct {
+	OK      bool   `json:"ok"`
+	Name    string `json:"name"`
+	Command string `json:"command"`
+	Expires string `json:"expires"`
+	Error   string `json:"error,omitempty"`
+}
+
+// handleServerInvite creates a single-use invitation and opens the agents' listener if needed.
+func (s *Server) handleServerInvite(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimSpace(r.PostFormValue("name"))
+	fail := func(msg string) {
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		writeJSON(w, inviteResult{Error: msg})
+	}
+	if err := validate.Name(name); err != nil {
+		fail("Nome do servidor inválido: use 2 a 32 letras minúsculas, números e -, começando com letra.")
+		return
+	}
+	if name == node.LocalName {
+		fail(`"local" é o nome deste servidor. Escolha outro.`)
+		return
+	}
+	if _, exists := s.store.GetNode(name); exists {
+		fail("Já existe um servidor com esse nome.")
+		return
+	}
+	if err := s.startHub(s.hubCtx()); err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		writeJSON(w, inviteResult{Error: err.Error()})
+		return
+	}
+	token := "brj_" + auth.RandomToken(32)
+	exp := time.Now().Add(inviteLife)
+	if err := s.store.CreateInvite(cluster.TokenHash(token), name, exp); err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		writeJSON(w, inviteResult{Error: "Não foi possível criar o convite."})
+		return
+	}
+	addr := net.JoinHostPort(s.panelHost(r), strconv.Itoa(s.settings().ClusterPortN()))
+	s.store.AddEvent("app", name, "Convite de servidor criado")
+	writeJSON(w, inviteResult{OK: true, Name: name, Command: s.hub.InstallCommand(addr, token), Expires: exp.Format(time.RFC3339)})
+}
+
+// handleServerDelete forgets a server: its certificate stops working and its tunnel closes.
+func (s *Server) handleServerDelete(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	msg := "Servidor removido. O agente dele parou de ter acesso."
+	if err := s.store.DeleteNode(name); err != nil {
+		msg = "Falha: servidor não encontrado."
+	} else {
+		if s.hub != nil {
+			s.hub.Disconnect(name)
+		}
+		s.store.AddEvent("app", name, "Servidor removido do painel")
+	}
+	http.Redirect(w, r, "/app/servers/?msg="+url.QueryEscape(msg), http.StatusSeeOther)
+}
+
+// hubCtx is the context the listener lives in: Run's, or a background one in tests (no Run).
+func (s *Server) hubCtx() context.Context {
+	if s.runCtx != nil {
+		return s.runCtx
+	}
+	return context.Background()
+}
+
+// resumeHub reopens the agents' listener at start when there are servers or pending invitations.
+func (s *Server) resumeHub(ctx context.Context) {
+	if len(s.store.ListNodes()) == 0 && len(s.store.PendingInvites()) == 0 {
+		return
+	}
+	if err := s.startHub(ctx); err != nil && !errors.Is(err, context.Canceled) {
+		log.Printf("servidores: %v", err)
+	}
+}

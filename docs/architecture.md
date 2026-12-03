@@ -45,6 +45,10 @@ graph LR
   deploy --> docker
   deploy --> node
   node --> execx & systemd & sysinfo
+  server --> cluster & node
+  cluster --> node
+  agent --> cluster & node
+  cmd --> agent
   dbengine --> settings & store & systemd & validate & execx & docker
   monitor --> store & sysinfo & systemd
   monitor --> docker
@@ -162,6 +166,10 @@ Receitas Docker: `Template.Docker` (`DockerPreset`: imagem com `{{version}}` ou 
 | `GET /apps/{name}/metrics?range=1h\|6h\|24h` | sessão | JSON de CPU/RAM e status |
 | `GET /api/overview` | sessão | JSON do canvas (host, recursos, atividade) |
 | `GET /app/…` | — (cada tela pede a sessão) | Interface nova (`web/app/`, ADR 0009): HTML com CSP por hash, `_next/static` com cache imutável, `apps/<nome>` servido pela página-modelo `apps/_` |
+| `GET /api/v1/servers` | sessão | Este servidor e os outros, com estado (ligado/sem contato) e uso de CPU, memória e disco; convites pendentes |
+| `POST /servers/invite` (`name`) | sessão+CSRF | Convite de uso único (1 h) e o comando `curl … --pinnedpubkey … \| sudo sh -s -- brj_…`; abre a porta dos agentes na primeira vez |
+| `POST /servers/{name}/delete` | sessão+CSRF | Esquece o servidor: o certificado do agente deixa de valer e o túnel fecha |
+| Porta dos agentes (`cluster_port`, padrão 7443, TLS 1.3) | convite / certificado cliente | `GET /agent/install.sh`, `GET /agent/brpanel-agent?arch=`, `POST /join` (convite + CSR), `GET /tunnel` (upgrade para yamux; só com certificado da CA e impressão digital conhecida) |
 | `GET /api/v1/session` | — | Interface nova: painel configurado?, sessão aberta?, usuário e token CSRF |
 | `GET /api/v1/events[?app=NOME]` | sessão | Interface nova: fluxo SSE com `overview` (só quando muda, um laço para todas as abas, até 32 fluxos) e `log` do deploy da app |
 | `GET /api/apps`, `GET /api/apps/{name}`, `GET /api/databases` | sessão | JSON das aplicações e bancos (sem senhas de banco nem hashes); usados pela CLI |

@@ -9,6 +9,8 @@ cmd/brpanel → server, store, cli      cmd/brpanel-cli → cli (só a CLI; comp
 server      → ai, auth, autoscale, buildcache, cli, monorepo, templates, cloudflare, nodeenv, dbengine, deploy, detect, githubapp, monitor, nginx, settings, store, sysinfo, systemd, validate, volume, docker, execx, notify, s3, cron, secretbox, web
 deploy      → templates, buildcache, cloudflare, nodeenv, dbengine, detect, execx, githubapp, nginx, node, settings, store, sysinfo, systemd, validate, volume, docker, cron
 node        → execx, systemd, sysinfo   (nunca store, settings, deploy nem server)
+cluster     → node (+ yamux)           agent → cluster, node (+ yamux)     cmd/brpanel → agent (modo `brpanel agent`)
+server      → cluster, node            (o resto da linha de server acima continua valendo)
 dbengine    → execx, settings, store, systemd, validate, docker
 monitor     → store, sysinfo, systemd, docker
 autoscale   → store

@@ -74,6 +74,18 @@ type Settings struct {
 	DockerPruneHours    string // age (hours) of what the prune removes
 	DockerHostSubnet    string // private supernet for the host-database networks; empty = picked on first use
 	DockerBlockMetadata string // "1" = DOCKER-USER rule that drops the cloud metadata address
+
+	// ClusterPort is the TCP port the agents of the other servers dial (docs/adr/0010). Empty =
+	// DefaultClusterPort; the listener only opens once the first server is invited.
+	ClusterPort string
+}
+
+// DefaultClusterPort is where the agents of the other servers connect.
+const DefaultClusterPort = 7443
+
+// ClusterPortN is the port of the agents' listener.
+func (s Settings) ClusterPortN() int {
+	return intSetting(s.ClusterPort, DefaultClusterPort, clusterPortRange)
 }
 
 // Defaults of the Docker settings (also what an empty stored value means).
@@ -123,17 +135,19 @@ func (s *Settings) Fields() map[string]*string {
 		"docker_health_timeout": &s.DockerHealthTimeout, "docker_drain_seconds": &s.DockerDrainSeconds, "docker_pids_limit": &s.DockerPidsLimit,
 		"docker_max_builds": &s.DockerMaxBuilds, "docker_prune": &s.DockerPrune, "docker_prune_hours": &s.DockerPruneHours,
 		"docker_host_subnet": &s.DockerHostSubnet, "docker_block_metadata": &s.DockerBlockMetadata,
+		"cluster_port": &s.ClusterPort,
 	}
 }
 
 // Bounds of the numeric Docker settings.
 var (
-	keepRange   = [2]int{1, 20}
-	healthRange = [2]int{10, 900}
-	drainRange  = [2]int{0, 600}
-	pidsRange   = [2]int{32, 32768}
-	buildsRange = [2]int{1, 8}
-	pruneRange  = [2]int{1, 8760}
+	clusterPortRange = [2]int{1024, 65535}
+	keepRange        = [2]int{1, 20}
+	healthRange      = [2]int{10, 900}
+	drainRange       = [2]int{0, 600}
+	pidsRange        = [2]int{32, 32768}
+	buildsRange      = [2]int{1, 8}
+	pruneRange       = [2]int{1, 8760}
 )
 
 // intSetting reads a numeric setting; empty means def. Out-of-range or non-numeric text also
@@ -357,6 +371,11 @@ func validateDocker(s Settings) error {
 		}
 		if n, err := strconv.Atoi(f.v); err != nil || n < f.r[0] || n > f.r[1] {
 			return fmt.Errorf("Docker, %s: informe um número de %d a %d", f.label, f.r[0], f.r[1])
+		}
+	}
+	if s.ClusterPort != "" {
+		if n, err := strconv.Atoi(s.ClusterPort); err != nil || n < clusterPortRange[0] || n > clusterPortRange[1] {
+			return fmt.Errorf("porta dos outros servidores: informe um número de %d a %d", clusterPortRange[0], clusterPortRange[1])
 		}
 	}
 	if !slices.Contains([]string{"", "off", "daily", "weekly"}, s.DockerPrune) {

@@ -19,6 +19,10 @@ import (
 )
 
 func main() {
+	// `brpanel agent run` is the agent of another server (docs/adr/0010).
+	if len(os.Args) > 1 && os.Args[1] == "agent" {
+		os.Exit(agentMain(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
 	// `brpanel apps list` is the CLI; the server only ever takes flags.
 	if cli.IsCommand(os.Args[1:]) {
 		cli.Server = true
