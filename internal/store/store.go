@@ -62,7 +62,14 @@ type App struct {
 	PortOff       int
 	ActiveN       int
 	ActiveRelease int64
+
+	// Node is the server the app runs on (docs/adr/0010): "" is the panel's own, anything else the
+	// name of a server linked through its agent.
+	Node string
 }
+
+// Remote reports whether the app runs on another server than the panel's.
+func (a App) Remote() bool { return a.Node != "" }
 
 // AutoScale is the target tracking configuration of an app, modeled on AWS Application Auto
 // Scaling (the engine behind ECS service auto scaling): a minimum and a maximum capacity and a
@@ -316,6 +323,11 @@ CREATE TABLE node_invites (
 	node       TEXT NOT NULL,
 	expires_at INTEGER NOT NULL
 );
+`, `
+ALTER TABLE apps ADD COLUMN node TEXT NOT NULL DEFAULT '';
+ALTER TABLE databases ADD COLUMN node TEXT NOT NULL DEFAULT '';
+ALTER TABLE nodes ADD COLUMN wg_ip TEXT NOT NULL DEFAULT '';
+ALTER TABLE nodes ADD COLUMN wg_pubkey TEXT NOT NULL DEFAULT '';
 `}
 
 // Store is the panel's SQLite database: settings and apps.
@@ -407,7 +419,7 @@ func (s *Store) migrate() error {
 	return nil
 }
 
-const appCols = `name, repo, branch, build_cmd, start_cmd, port, domain, auto_deploy, env, kind, status, last_deploy, replicas, memory_mb, cpu_percent, rate_limit, autoscale, scale_at, web, root_dir, watch_paths, runtime, docker, port_off, active_n, active_release`
+const appCols = `name, repo, branch, build_cmd, start_cmd, port, domain, auto_deploy, env, kind, status, last_deploy, replicas, memory_mb, cpu_percent, rate_limit, autoscale, scale_at, web, root_dir, watch_paths, runtime, docker, port_off, active_n, active_release, node`
 
 type rowScanner interface{ Scan(...any) error }
 
@@ -416,7 +428,7 @@ func scanApp(r rowScanner) (App, error) {
 	var auto, last, scaled int64
 	var as, web, dk string
 	err := r.Scan(&a.Name, &a.Repo, &a.Branch, &a.BuildCmd, &a.StartCmd, &a.Port, &a.Domain, &auto, &a.Env, &a.Kind, &a.Status, &last, &a.Replicas, &a.MemoryMB, &a.CPUPercent, &a.RateLimit, &as, &scaled, &web, &a.RootDir, &a.WatchPaths,
-		&a.Runtime, &dk, &a.PortOff, &a.ActiveN, &a.ActiveRelease)
+		&a.Runtime, &dk, &a.PortOff, &a.ActiveN, &a.ActiveRelease, &a.Node)
 	a.AutoDeploy = auto != 0
 	if dk != "" {
 		_ = json.Unmarshal([]byte(dk), &a.Docker) // a damaged value just means an empty spec
@@ -472,17 +484,31 @@ func (s *Store) Create(a App) error {
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM databases WHERE name = ?`, a.Name).Scan(&taken); err == nil && taken > 0 {
 		return ErrExists // apps and databases share one namespace (variable references use the name)
 	}
-	_, err := s.db.Exec(`INSERT INTO apps (name, repo, branch, build_cmd, start_cmd, port, domain, auto_deploy, env, replicas, memory_mb, cpu_percent, rate_limit, autoscale, root_dir, watch_paths, runtime, docker, status, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		a.Name, a.Repo, a.Branch, a.BuildCmd, a.StartCmd, a.Port, a.Domain, b2i(a.AutoDeploy), a.Env, max(a.Replicas, 1), a.MemoryMB, a.CPUPercent, a.RateLimit, a.autoscaleJSON(), a.RootDir, a.WatchPaths, a.Runtime, a.dockerJSON(), StatusIdle, time.Now().Unix())
+	_, err := s.db.Exec(`INSERT INTO apps (name, repo, branch, build_cmd, start_cmd, port, domain, auto_deploy, env, replicas, memory_mb, cpu_percent, rate_limit, autoscale, root_dir, watch_paths, runtime, docker, status, created_at, node)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		a.Name, a.Repo, a.Branch, a.BuildCmd, a.StartCmd, a.Port, a.Domain, b2i(a.AutoDeploy), a.Env, max(a.Replicas, 1), a.MemoryMB, a.CPUPercent, a.RateLimit, a.autoscaleJSON(), a.RootDir, a.WatchPaths, a.Runtime, a.dockerJSON(), StatusIdle, time.Now().Unix(), a.Node)
 	if isConstraint(err) {
 		return ErrExists
 	}
 	return err
 }
 
-// UpdateConfig changes an app's settings without touching its deploy status, its runtime or the
-// state of its live containers (port_off, active_n, active_release).
+// SetNode moves an app to another server in the database only. UpdateConfig never touches the
+// server: an edit that forgets the field must not move an app; the caller checks that nothing
+// runs yet (moving a published app is not supported).
+func (s *Store) SetNode(name, node string) error {
+	res, err := s.db.Exec(`UPDATE apps SET node = ? WHERE name = ?`, node, name)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// UpdateConfig changes an app's settings without touching its deploy status, its runtime, its
+// server (SetNode) or the state of its live containers (port_off, active_n, active_release).
 func (s *Store) UpdateConfig(a App) error {
 	_, err := s.db.Exec(`UPDATE apps SET repo=?, branch=?, build_cmd=?, start_cmd=?, port=?, domain=?, auto_deploy=?, env=?, replicas=?, memory_mb=?, cpu_percent=?, rate_limit=?, autoscale=?, root_dir=?, watch_paths=?, docker=? WHERE name=?`,
 		a.Repo, a.Branch, a.BuildCmd, a.StartCmd, a.Port, a.Domain, b2i(a.AutoDeploy), a.Env, max(a.Replicas, 1), a.MemoryMB, a.CPUPercent, a.RateLimit, a.autoscaleJSON(), a.RootDir, a.WatchPaths, a.dockerJSON(), a.Name)
@@ -733,14 +759,16 @@ type Database struct {
 	CreatedAt      time.Time
 	Runtime        string // RuntimeSystemd ("") or RuntimeDocker
 	Image          string // docker databases: the image the container runs
+	// Node is the server the database runs on; "" is the panel's own (the only one supported yet).
+	Node string
 }
 
-const dbCols = `name, kind, port, username, password, dbname, public, status, backup_schedule, created_at, runtime, image`
+const dbCols = `name, kind, port, username, password, dbname, public, status, backup_schedule, created_at, runtime, image, node`
 
 func scanDB(r rowScanner) (Database, error) {
 	var d Database
 	var pub, created int64
-	err := r.Scan(&d.Name, &d.Kind, &d.Port, &d.Username, &d.Password, &d.DBName, &pub, &d.Status, &d.BackupSchedule, &created, &d.Runtime, &d.Image)
+	err := r.Scan(&d.Name, &d.Kind, &d.Port, &d.Username, &d.Password, &d.DBName, &pub, &d.Status, &d.BackupSchedule, &created, &d.Runtime, &d.Image, &d.Node)
 	d.Public = pub != 0
 	d.CreatedAt = time.Unix(created, 0)
 	return d, err
@@ -760,8 +788,8 @@ func (s *Store) CreateDatabase(d Database) error {
 	if n > 0 {
 		return ErrExists
 	}
-	_, err = tx.Exec(`INSERT INTO databases (`+dbCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		d.Name, d.Kind, d.Port, d.Username, d.Password, d.DBName, b2i(d.Public), DBProvisioning, "off", time.Now().Unix(), d.Runtime, d.Image)
+	_, err = tx.Exec(`INSERT INTO databases (`+dbCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		d.Name, d.Kind, d.Port, d.Username, d.Password, d.DBName, b2i(d.Public), DBProvisioning, "off", time.Now().Unix(), d.Runtime, d.Image, d.Node)
 	if isConstraint(err) {
 		return ErrExists
 	}
@@ -826,11 +854,18 @@ func (s *Store) DeleteDatabase(name string) error {
 	return tx.Commit()
 }
 
-// UsedPorts returns every port reserved by an app (all its instance slots, plus a live block that
-// lies outside them) or a database.
-func (s *Store) UsedPorts() map[int]bool {
+// UsedPorts returns every port of the panel's own server reserved by an app (all its instance
+// slots, plus a live block that lies outside them) or a database.
+func (s *Store) UsedPorts() map[int]bool { return s.UsedPortsOn("") }
+
+// UsedPortsOn is UsedPorts for the server called node ("" = the panel's): ports are per machine,
+// so an app on another server never blocks a port here, and the other way round.
+func (s *Store) UsedPortsOn(node string) map[int]bool {
 	used := map[int]bool{}
 	for _, a := range s.List() {
+		if a.Node != node {
+			continue
+		}
 		for _, r := range a.ReservedRanges() {
 			for p := r[0]; p <= r[1]; p++ {
 				used[p] = true
@@ -840,7 +875,7 @@ func (s *Store) UsedPorts() map[int]bool {
 			used[pub.Host] = true
 		}
 	}
-	rows, err := s.db.Query(`SELECT port FROM databases`)
+	rows, err := s.db.Query(`SELECT port FROM databases WHERE node = ?`, node)
 	if err != nil {
 		return used
 	}

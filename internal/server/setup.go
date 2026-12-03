@@ -162,7 +162,7 @@ func readSettingsForm(r *http.Request, cur settings.Settings, setup bool) settin
 		}
 	}
 	if !setup {
-		for k, dst := range map[string]*string{"nginx_dir": &set.NginxDir, "acme_root": &set.AcmeRoot, "cert_dir": &set.CertDir, "unit_dir": &set.UnitDir, "db_user": &set.DBUser, "cluster_port": &set.ClusterPort} {
+		for k, dst := range map[string]*string{"nginx_dir": &set.NginxDir, "acme_root": &set.AcmeRoot, "cert_dir": &set.CertDir, "unit_dir": &set.UnitDir, "db_user": &set.DBUser, "cluster_port": &set.ClusterPort, "wg_port": &set.WGPort} {
 			if r.PostForm.Has(k) {
 				*dst = v(k)
 			}
