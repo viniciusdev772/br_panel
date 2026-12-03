@@ -62,7 +62,7 @@
 - O deploy não é atômico nem sem queda de serviço: o build roda no diretório do serviço em execução.
 - Não há proteção contra repetição de webhooks assinados (apenas dispara outro deploy).
 - Repositórios privados via SSH exigem uma chave de deploy gerenciada manualmente.
-- Vários servidores: quem controla o painel controla todos os servidores ligados (o agente roda como root, como o painel). A chave da CA dos servidores fica em `<dados>/cluster/ca.key` (0600): uma cópia dela permite emitir certificados de agente, mas um agente novo ainda precisa da impressão digital gravada no banco para abrir o túnel. O agente não renova o próprio certificado ainda (validade de 1 ano): perto do fim, rode o comando de convite de novo.
+- Vários servidores: quem controla o painel controla todos os servidores ligados (o agente roda como root, como o painel). A chave da CA dos servidores fica em `<dados>/cluster/ca.key` (0600): uma cópia dela permite emitir certificados de agente, mas um agente novo ainda precisa da impressão digital gravada no banco para abrir o túnel. O agente renova o próprio certificado depois de 2/3 da validade (1 ano), com chave nova gerada no servidor; o certificado anterior continua valendo só até o novo ser usado na primeira conexão (assim uma resposta perdida não tranca o agente para fora), e então é aposentado.
 
 Para reportar uma vulnerabilidade, veja `SECURITY.md`.
 

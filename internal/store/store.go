@@ -328,6 +328,8 @@ ALTER TABLE apps ADD COLUMN node TEXT NOT NULL DEFAULT '';
 ALTER TABLE databases ADD COLUMN node TEXT NOT NULL DEFAULT '';
 ALTER TABLE nodes ADD COLUMN wg_ip TEXT NOT NULL DEFAULT '';
 ALTER TABLE nodes ADD COLUMN wg_pubkey TEXT NOT NULL DEFAULT '';
+`, `
+ALTER TABLE nodes ADD COLUMN prev_cert_fp TEXT NOT NULL DEFAULT '';
 `}
 
 // Store is the panel's SQLite database: settings and apps.

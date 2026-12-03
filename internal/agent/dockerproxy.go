@@ -199,11 +199,77 @@ func readJSON(r *http.Request, v any) error {
 	}
 	r.Body = io.NopCloser(bytes.NewReader(b))
 	r.ContentLength = int64(len(b))
+	if err := uniqueKeys(b); err != nil {
+		return err
+	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	if err := dec.Decode(v); err != nil {
 		return errors.New("corpo inválido")
 	}
 	return nil
+}
+
+// uniqueKeys refuses a body where one object repeats a key, also in another letter case. The
+// daemon decodes into structs (field names match in any case, and a repeated object is merged
+// into the first), while the checks here read a map (the last key wins, case matters): without
+// this, {"HostConfig":{"Privileged":true},"HostConfig":{}} or {"privileged":true} would pass the
+// checks and still reach the daemon as privileged.
+func uniqueKeys(b []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	var walk func() error
+	walk = func() error {
+		tok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		d, ok := tok.(json.Delim)
+		if !ok {
+			return nil
+		}
+		switch d {
+		case '{':
+			seen := map[string]bool{}
+			for dec.More() {
+				kt, err := dec.Token()
+				if err != nil {
+					return err
+				}
+				k, _ := kt.(string)
+				lk := strings.ToLower(k)
+				if seen[lk] {
+					return fmt.Errorf("o campo %q aparece mais de uma vez", k)
+				}
+				seen[lk] = true
+				if err := walk(); err != nil {
+					return err
+				}
+			}
+		case '[':
+			for dec.More() {
+				if err := walk(); err != nil {
+					return err
+				}
+			}
+		}
+		_, err = dec.Token() // the closing delimiter
+		return err
+	}
+	if err := walk(); err != nil {
+		return fmt.Errorf("corpo inválido: %w", err)
+	}
+	return nil
+}
+
+// fieldTrue reports whether body has key (in any letter case, as the daemon reads it) set to true.
+func fieldTrue(body map[string]any, key string) bool {
+	for k, v := range body {
+		if strings.EqualFold(k, key) {
+			if b, _ := v.(bool); b {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (p *dockerProxy) judge(w http.ResponseWriter, r *http.Request, rt *dkRoute, m []string) error {
@@ -232,7 +298,7 @@ func (p *dockerProxy) judge(w http.ResponseWriter, r *http.Request, rt *dkRoute,
 		if err := readJSON(r, &body); err != nil {
 			return err
 		}
-		if v, _ := body["Privileged"].(bool); v {
+		if fieldTrue(body, "Privileged") {
 			return errors.New("exec privilegiado não é permitido")
 		}
 		return nil
@@ -412,6 +478,27 @@ func createOK(b map[string]any) error {
 	}
 	if nm, _ := hc["NetworkMode"].(string); nm != "" && nm != "none" && !strings.HasPrefix(nm, "brpanel-") {
 		return fmt.Errorf("create: a rede %q não é do BR Panel", nm)
+	}
+	// The panel only sets the aliases of the container on its own network (docker.ContainerSpec):
+	// an endpoint on another network would join a container that is not the panel's.
+	if nc, ok := b["NetworkingConfig"].(map[string]any); ok {
+		for k, v := range nc {
+			if k != "EndpointsConfig" {
+				return fmt.Errorf("create: NetworkingConfig.%s não é permitido", k)
+			}
+			eps, _ := v.(map[string]any)
+			for net, ep := range eps {
+				if !strings.HasPrefix(net, "brpanel-") {
+					return fmt.Errorf("create: a rede %q não é do BR Panel", net)
+				}
+				epm, _ := ep.(map[string]any)
+				for f := range epm {
+					if f != "Aliases" {
+						return fmt.Errorf("create: EndpointsConfig.%s não é permitido", f)
+					}
+				}
+			}
+		}
 	}
 	if ms, ok := hc["Mounts"].([]any); ok {
 		for _, x := range ms {

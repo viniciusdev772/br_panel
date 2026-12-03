@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -91,6 +92,11 @@ func TestDockerProxyRefusesWhatThePanelNeverAsks(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = dk
+	// One of the panel's: exec is allowed on it, privileged exec never.
+	mine, err := fake.Client().CreateContainer(ctx, docker.ContainerSpec{Name: "brpanel-web", Image: "nginx:alpine", Labels: map[string]string{"brpanel.managed": "1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	ok := `{"Image":"nginx:alpine","Labels":{"brpanel.managed":"1"},"HostConfig":{}}`
 	with := func(hc string) string {
@@ -127,6 +133,13 @@ func TestDockerProxyRefusesWhatThePanelNeverAsks(t *testing.T) {
 		{"contêiner de outro: remover", "DELETE", "/containers/" + foreign.ID + "?force=1", ""},
 		{"contêiner de outro: parar", "POST", "/containers/database-de-outro/stop", ""},
 		{"contêiner de outro: exec", "POST", "/containers/" + foreign.ID + "/exec", `{"Cmd":["id"]}`},
+		// The daemon reads field names in any case and merges a repeated object into the first one.
+		{"HostConfig repetido", "POST", "/containers/create", `{"Image":"nginx:alpine","Labels":{"brpanel.managed":"1"},"HostConfig":{"Privileged":true},"HostConfig":{}}`},
+		{"campo repetido em outra caixa", "POST", "/containers/create", `{"Image":"nginx:alpine","Labels":{"brpanel.managed":"1"},"HostConfig":{},"hostconfig":{"Privileged":true}}`},
+		{"endpoint em rede de outro", "POST", "/containers/create", `{"Image":"nginx:alpine","Labels":{"brpanel.managed":"1"},"HostConfig":{"NetworkMode":"brpanel-web"},"NetworkingConfig":{"EndpointsConfig":{"rede-de-outro":{}}}}`},
+		{"endpoint com IP fixo", "POST", "/containers/create", `{"Image":"nginx:alpine","Labels":{"brpanel.managed":"1"},"HostConfig":{"NetworkMode":"brpanel-web"},"NetworkingConfig":{"EndpointsConfig":{"brpanel-web":{"IPAMConfig":{"IPv4Address":"10.0.0.9"}}}}}`},
+		{"exec privilegiado", "POST", "/containers/" + mine.ID + "/exec", `{"Cmd":["id"],"Privileged":true}`},
+		{"exec privilegiado em minúsculas", "POST", "/containers/" + mine.ID + "/exec", `{"Cmd":["id"],"privileged":true}`},
 		{"contêiner de outro: logs", "GET", "/containers/" + foreign.ID + "/logs?stdout=1", ""},
 		{"rede que não é do painel", "POST", "/networks/create", `{"Name":"bridge2"}`},
 		{"rede com driver host", "POST", "/networks/create", `{"Name":"brpanel-x","Driver":"host"}`},
@@ -151,7 +164,7 @@ func TestDockerProxyRefusesWhatThePanelNeverAsks(t *testing.T) {
 			t.Errorf("%s: HTTP %d, queria 403 (%s)", c.name, resp.StatusCode, strings.TrimSpace(string(msg)))
 		}
 	}
-	if names := fake.ContainerNames(); len(names) != 1 || names[0] != "database-de-outro" {
+	if names := fake.ContainerNames(); len(names) != 2 || !slices.Contains(names, "database-de-outro") || !slices.Contains(names, "brpanel-web") {
 		t.Errorf("a recusa não pode deixar nada para trás, e o contêiner de outro continua: %v", names)
 	}
 	for _, call := range fake.Calls() {

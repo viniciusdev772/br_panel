@@ -54,6 +54,9 @@ func (c clusterReg) Joined(name, fp, ip string, h node.Hello) error {
 
 func (c clusterReg) Known(fp string) (string, bool) {
 	n, ok := c.st.NodeByFP(fp)
+	if ok && fp == n.CertFP {
+		c.st.ConfirmCert(n.Name, fp) // the renewed certificate is in use: the previous one retires
+	}
 	return n.Name, ok
 }
 

@@ -156,6 +156,9 @@ type Deployer struct {
 	volMu   sync.Mutex // guards the volume backup/restore running on each app
 	volBusy map[string]string
 
+	moveMu sync.Mutex      // guards moves
+	moves  map[string]bool // apps being moved between servers: deleting them waits (see Remove)
+
 	dk      dockerRuntime // container backend state: cached list, test timings
 	jobOnce sync.Once     // scheduled tasks (jobs.go)
 	jobSt   *jobState
@@ -262,8 +265,17 @@ func (d *Deployer) envPairs(a store.App) ([][2]string, error) {
 	}
 	dbs := d.Store.ListDatabases()
 	target := dbengine.TargetForNode(a.Node, d.Store.ListNodes())
+	var unknown []string
 	for i := range kv {
-		kv[i][1], _ = dbengine.ResolveFor(kv[i][1], dbs, target)
+		var u []string
+		kv[i][1], u = dbengine.ResolveFor(kv[i][1], dbs, target)
+		unknown = append(unknown, u...)
+	}
+	if len(unknown) > 0 && a.Remote() {
+		// On another server an unresolved ${{db.VAR}} would reach the app as literal text (a
+		// database of the panel's server listens on its loopback only, and one outside the private
+		// network has no address there): say so instead of starting a misconfigured app.
+		return nil, fmt.Errorf("as referências %s não alcançam o servidor %s: o banco precisa estar no mesmo servidor da aplicação ou num servidor da rede privada", strings.Join(unknown, ", "), a.Node)
 	}
 	return kv, nil
 }
@@ -840,6 +852,11 @@ func writeFile(path, content string, mode os.FileMode) error {
 // Remove stops the service and deletes the app, its files, unit and vhost. The volumes and the
 // stored files go too; the screen asks for confirmation before calling this.
 func (d *Deployer) Remove(name string) error {
+	// A move between servers is not cancelled: undoing it (abortMove) can take minutes on a slow
+	// server and would put the old instances and the vhost back after the app is gone.
+	if d.Moving(name) {
+		return errors.New("a aplicação está mudando de servidor; espere a mudança terminar e exclua de novo")
+	}
 	// Deleting never waits for a deploy: drop the queued re-run, stop the one in progress (and its
 	// build processes) and only then take the files away from under it.
 	d.takePending(name)

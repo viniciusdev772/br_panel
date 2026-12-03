@@ -94,10 +94,46 @@ func (d *Deployer) Move(name, to string, done func(error)) error {
 		}
 		return nil
 	}
-	if !d.start(name, "mudança para "+serverLabel(to), startOpts{move: &moveOp{to: to, done: done}}) {
+	if !d.markMoving(name, true) {
+		return errors.New("esta aplicação já está mudando de servidor; espere terminar")
+	}
+	// The start goroutine always calls done (deploy.go), so the mark is always cleared.
+	finish := func(err error) {
+		d.markMoving(name, false)
+		if done != nil {
+			done(err)
+		}
+	}
+	if !d.start(name, "mudança para "+serverLabel(to), startOpts{move: &moveOp{to: to, done: finish}}) {
+		d.markMoving(name, false)
 		return errors.New("há um deploy desta aplicação em andamento; espere terminar e tente de novo")
 	}
 	return nil
+}
+
+// markMoving sets or clears the "being moved" mark of an app; setting fails when it is already set.
+func (d *Deployer) markMoving(name string, on bool) bool {
+	d.moveMu.Lock()
+	defer d.moveMu.Unlock()
+	if d.moves == nil {
+		d.moves = map[string]bool{}
+	}
+	if !on {
+		delete(d.moves, name)
+		return true
+	}
+	if d.moves[name] {
+		return false
+	}
+	d.moves[name] = true
+	return true
+}
+
+// Moving reports whether the app is being moved between servers right now.
+func (d *Deployer) Moving(name string) bool {
+	d.moveMu.Lock()
+	defer d.moveMu.Unlock()
+	return d.moves[name]
 }
 
 func serverLabel(n string) string {
