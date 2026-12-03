@@ -1,6 +1,6 @@
 # Arquitetura
 
-O BR Panel é um único binário Go (`cmd/brpanel`) que gerencia aplicações como **serviços systemd** (o padrão) e, opcionalmente por app, como **contêineres Docker** ([ADR 0008](adr/0008-docker-e-systemd.md), em implementação por pacotes). O estado fica em um banco SQLite; a interface é HTML renderizado no servidor com Material 3 (Material Web 2.x), servido do próprio binário: JS, fontes e ícones ficam em `web/static/` e a CSP só aceita a própria origem.
+O BR Panel é um único binário Go (`cmd/brpanel`) que gerencia aplicações como **serviços systemd** (o padrão) e, opcionalmente por app, como **contêineres Docker** ([ADR 0008](adr/0008-docker-e-systemd.md), em implementação por pacotes). O estado fica em um banco SQLite; a interface é HTML renderizado no servidor com Material 3 (Material Web 2.x), servido do próprio binário: JS, fontes e ícones ficam em `web/static/` e a CSP só aceita a própria origem. Uma interface nova em Next.js exportado (HeroUI, Tailwind) está sendo construída em `frontend/` e servida em `/app` ao lado da antiga ([ADR 0009](adr/0009-interface-nextjs-estatica.md)); o suporte a vários servidores com um agente está descrito na [ADR 0010](adr/0010-varios-servidores.md).
 
 ## Pacotes
 
