@@ -77,7 +77,22 @@ func (w *spfWalk) eval(domain string, depth int, top bool) {
 		w.void()
 		return
 	}
-	for _, term := range strings.Fields(spf[0])[1:] {
+	w.policy(domain, spf[0], depth, top)
+}
+
+// SPFLookups counts the DNS-querying terms a policy text would need when published (includes are
+// followed on the network through r). Callers use it before writing an SPF record, to refuse one
+// that passes the limit of 10.
+func SPFLookups(ctx context.Context, r Resolver, policy string) (int, error) {
+	res := spfResult{Includes: map[string]bool{}}
+	w := &spfWalk{ctx: ctx, r: r, res: &res, seen: map[string]bool{}}
+	w.policy("", policy, 0, true)
+	return res.Lookups, res.Err
+}
+
+// policy evaluates the terms of one SPF record; domain is the name that owns it.
+func (w *spfWalk) policy(domain, record string, depth int, top bool) {
+	for _, term := range strings.Fields(record)[1:] {
 		q := byte('+')
 		if strings.IndexByte("+-~?", term[0]) >= 0 {
 			q, term = term[0], term[1:]

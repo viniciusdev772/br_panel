@@ -236,6 +236,16 @@ func TestSPF(t *testing.T) {
 	}
 }
 
+func TestSPFLookups(t *testing.T) {
+	in, dns := world(t)
+	dns.txt = map[string][]string{"a.test": {"v=spf1 include:b.test mx"}, "b.test": {"v=spf1 a ip4:192.0.2.1"}}
+	n, err := SPFLookups(context.Background(), in.Resolver, "v=spf1 include:a.test include:b.test ip4:192.0.2.9 -all")
+	// a.test(1) + b.test inside it(1) + mx(1) + a(1) in b.test + the top-level b.test(1); a visited name is not walked twice.
+	if err != nil || n != 5 {
+		t.Errorf("n=%d err=%v", n, err)
+	}
+}
+
 func TestDKIM(t *testing.T) {
 	p2048, p1024 := rsaP(t, 2048), rsaP(t, 1024)
 	name := "mail2026._domainkey." + tDomain
