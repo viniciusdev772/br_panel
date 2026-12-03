@@ -139,6 +139,7 @@ func (s *Server) Run(ctx context.Context) error {
 	go autoscale.Run(ctx, s.store, s.dep)
 	go s.dbm.RunScheduler(ctx)
 	go s.dep.RunVolumeScheduler(ctx)
+	go s.dep.RunTLSSync(ctx)
 	go s.dep.Reconcile(ctx)
 	go s.dep.RunJobScheduler(ctx)
 	go s.dep.RunDockerJanitor(ctx)
@@ -344,6 +345,12 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /databases/{name}/limits", s.protected(s.handleDBLimits))
 	mux.HandleFunc("POST /databases/{name}/{action}", s.protected(s.handleDBAction))
 	mux.HandleFunc("POST /apps/{name}/{action}", s.protected(s.handleAction))
+	// Servidor de e-mail (modelo "stalwart", api_mail.go): leitura sem segredos; a senha de uma caixa
+	// nova só sai uma vez, no token da resposta. Todas as POST são protected() (sessão + CSRF).
+	mux.HandleFunc("GET /api/v1/apps/{name}/mail", s.protected(s.handleAPIMail))
+	mux.HandleFunc("POST /apps/{name}/mail/provision", s.protected(s.handleMailProvision))
+	mux.HandleFunc("POST /apps/{name}/mail/accounts", s.protected(s.handleMailAccountCreate))
+	mux.HandleFunc("POST /apps/{name}/mail/accounts/{account}/delete", s.protected(s.handleMailAccountDelete))
 	// interface nova: assistente "Novo projeto" (só leitura; cria pela mesma POST /apps)
 	mux.HandleFunc("GET /api/v1/new-project", s.protected(s.handleNewProjectInfo))
 	// interface nova: página do projeto (só leitura; os valores das variáveis só em /secrets)
