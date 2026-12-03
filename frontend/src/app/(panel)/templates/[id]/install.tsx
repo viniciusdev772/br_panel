@@ -1,0 +1,359 @@
+"use client";
+
+import { Button, Chip, Description, Disclosure, Form, Input, Label, ListBox, Radio, RadioGroup, Select, Skeleton, Spinner, Switch, TextField } from "@heroui/react";
+import { ArrowLeft, CircleCheck, ExternalLink, Info } from "lucide-react";
+import { usePathname } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
+import useSWR from "swr";
+import { FormError } from "@/components/form-error";
+import { act, errorText, getJSON } from "@/lib/api";
+import { tplTags, type Tpl, type TplCatalog } from "@/lib/templates";
+
+type Addr = "auto" | "own" | "none";
+
+/** The id comes from the address: /templates/<id>/ (the page is built once for "_"). */
+function useTemplateId(): string {
+  const parts = usePathname().split("/").filter(Boolean);
+  const i = parts.indexOf("templates");
+  return i >= 0 ? decodeURIComponent(parts[i + 1] ?? "") : "";
+}
+
+export function Install() {
+  const id = useTemplateId();
+  const { data, error } = useSWR("/api/v1/templates", getJSON<TplCatalog>);
+  const tpl = data?.templates.find((t) => t.id === id);
+
+  return (
+    <div className="flex flex-col gap-8">
+      <a href="/app/templates/" className="inline-flex w-fit items-center gap-1.5 text-[13.5px] font-medium text-muted no-underline hover:text-foreground">
+        <ArrowLeft className="size-4" aria-hidden="true" />
+        Modelos prontos
+      </a>
+      {error ? (
+        <FormError message={errorText(error)} />
+      ) : !data || !id || id === "_" ? (
+        <Skeleton className="h-72 max-w-[640px] rounded-[14px]" />
+      ) : !tpl ? (
+        <div>
+          <h1 className="text-[28px] leading-[34px] font-[650]">Modelo não encontrado</h1>
+          <p className="mt-1 text-muted">
+            Não existe um modelo chamado <code>{id}</code>. <a href="/app/templates/">Ver todos os modelos</a>.
+          </p>
+        </div>
+      ) : (
+        <InstallForm key={tpl.id} tpl={tpl} autoDomain={data.auto_domain} />
+      )}
+    </div>
+  );
+}
+
+function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
+  const canAuto = autoDomain && !tpl.needs_https;
+  const [name, setName] = useState(tpl.id);
+  const [addr, setAddr] = useState<Addr>(tpl.needs_domain || tpl.needs_https ? "own" : canAuto ? "auto" : "none");
+  const [domain, setDomain] = useState("");
+  const [extra, setExtra] = useState<Record<string, string>>({});
+  const [answers, setAnswers] = useState<Record<string, string>>(() => Object.fromEntries((tpl.fields ?? []).filter((f) => f.kind !== "password").map((f) => [f.name, f.default ?? ""])));
+  const [runtime, setRuntime] = useState(tpl.default_runtime);
+  const [version, setVersion] = useState("");
+  const [advanced, setAdvanced] = useState(false);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const errBox = useRef<HTMLDivElement>(null);
+  // The form is long: bring the reason into view when the install is refused.
+  useEffect(() => {
+    if (error) errBox.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [error]);
+  const [done, setDone] = useState<{ app: string; message: string } | null>(null);
+
+  const setAnswer = (k: string, v: string) => setAnswers((a) => ({ ...a, [k]: v }));
+  const both = tpl.runtimes.length > 1;
+  const defaultVersion = runtime === "docker" ? tpl.docker_version : tpl.systemd_version;
+  const versionHint = runtime === "docker" ? tpl.docker_hint : tpl.systemd_hint;
+  const domainLabel = tpl.domain_label || "Domínio";
+  const needsOwn = tpl.needs_domain || tpl.needs_https;
+
+  const submit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setError("");
+    setBusy(true);
+    const body: Record<string, string | boolean | undefined> = { name: name.trim(), runtime, version: version.trim(), fields_form: "1" };
+    body.domain = addr === "auto" ? "auto" : addr === "own" ? domain.trim() : "";
+    for (const ep of tpl.endpoints ?? []) body[ep.field] = (extra[ep.field] ?? "").trim();
+    for (const f of tpl.fields ?? []) {
+      const v = answers[f.name] ?? "";
+      if (f.kind === "bool") body[f.name] = v === "true";
+      else if (f.kind === "password") {
+        if (v.trim()) body[f.name] = v;
+      } else if (f.kind !== "database" || v) body[f.name] = v;
+    }
+    try {
+      const res = await act(`/templates/${encodeURIComponent(tpl.id)}`, body);
+      const app = (res.location ?? "").replace(/^\/apps\//, "").split(/[/#?]/)[0] || name.trim();
+      // The app page of the new interface may not exist in every build: only go there when it does.
+      let page = false;
+      try {
+        page = (await fetch("/app/apps/_/", { method: "HEAD", credentials: "same-origin" })).ok;
+      } catch {
+        // offline between the two calls: show the result below
+      }
+      if (page) {
+        window.location.assign(`/app/apps/${encodeURIComponent(app)}/`);
+        return;
+      }
+      setDone({ app, message: res.message ?? "" });
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (done) {
+    return (
+      <div className="flex max-w-[640px] flex-col gap-4" role="status">
+        <h1 className="flex items-center gap-2 text-[28px] leading-[34px] font-[650] tracking-[-0.01em]">
+          <CircleCheck className="size-7 text-success" aria-hidden="true" />
+          {tpl.name} está sendo instalado
+        </h1>
+        <p className="text-muted">A instalação segue em segundo plano e pode levar alguns minutos. Você acompanha pelo projeto.</p>
+        {tpl.after && <p>{tpl.after}</p>}
+        <div>
+          <a href={`/apps/${encodeURIComponent(done.app)}`}>
+            <Button>
+              Abrir {done.app}
+              <ExternalLink className="size-4" />
+            </Button>
+          </a>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex max-w-[640px] flex-col gap-8">
+      <header>
+        <h1 className="text-[28px] leading-[34px] font-[650] tracking-[-0.01em]">Instalar {tpl.name}</h1>
+        <p className="mt-1 text-muted">{tpl.summary}</p>
+        {tpl.description && tpl.description !== tpl.summary && (
+          <details className="mt-2 text-muted">
+            <summary className="w-fit cursor-pointer text-[13.5px] font-medium text-accent">Mais sobre o {tpl.name}</summary>
+            <p className="mt-2">{tpl.description}</p>
+          </details>
+        )}
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {tplTags(tpl).map((t) => (
+            <Chip key={t} size="sm" variant="soft">
+              {t}
+            </Chip>
+          ))}
+        </div>
+      </header>
+
+      <Form className="flex flex-col gap-8" onSubmit={submit}>
+        <div ref={errBox}>
+          <FormError message={error} />
+        </div>
+
+        <TextField isRequired name="name" value={name} onChange={setName} autoComplete="off">
+          <Label>Nome do projeto</Label>
+          <Input />
+          <Description>Letras minúsculas, números e hífen. Aparece na sua lista de projetos.</Description>
+        </TextField>
+
+        <fieldset className="flex flex-col gap-3">
+          <RadioGroup name="endereco" value={addr} onChange={(v) => setAddr(v as Addr)}>
+            <Label>Endereço</Label>
+            {canAuto && (
+              <Radio value="auto">
+                <Radio.Content>
+                  <Radio.Control>
+                    <Radio.Indicator />
+                  </Radio.Control>
+                  Endereço temporário
+                </Radio.Content>
+                <Description>O painel cria um endereço que já funciona, sem configurar nada. Bom para testar. Abre sem cadeado (HTTP).</Description>
+              </Radio>
+            )}
+            <Radio value="own">
+              <Radio.Content>
+                <Radio.Control>
+                  <Radio.Indicator />
+                </Radio.Control>
+                Meu domínio
+              </Radio.Content>
+              <Description>O painel liga o endereço e o cadeado (HTTPS). Antes, aponte o DNS do domínio para este servidor.</Description>
+            </Radio>
+            {!needsOwn && (
+              <Radio value="none">
+                <Radio.Content>
+                  <Radio.Control>
+                    <Radio.Indicator />
+                  </Radio.Control>
+                  Só pela porta do servidor
+                </Radio.Content>
+                <Description>Sem endereço. Abre pelo IP do servidor e a porta do projeto.</Description>
+              </Radio>
+            )}
+          </RadioGroup>
+          {addr === "own" && (
+            <TextField isRequired name="domain" value={domain} onChange={setDomain} autoComplete="off">
+              <Label>{domainLabel}</Label>
+              <Input placeholder="app.exemplo.com.br" />
+              <Description>{tpl.domain_hint || "Sem https:// e sem barra no final."}</Description>
+            </TextField>
+          )}
+          {!canAuto && !needsOwn && !autoDomain && addr !== "auto" && (
+            <p className="text-[13px] text-muted">O endereço temporário precisa do IP público do servidor. Informe-o em Configurações para usar.</p>
+          )}
+          {tpl.needs_https && <p className="text-[13px] text-muted">Este modelo só funciona com um domínio e HTTPS, por isso não oferece endereço temporário.</p>}
+          {(tpl.endpoints ?? []).length > 0 && (
+            <div className="flex flex-col gap-3 border-t border-separator pt-3">
+              <p className="text-[13.5px] text-muted">{tpl.name} usa mais de uma porta. Cada uma pode ter o próprio domínio (opcional). Dá para mudar depois.</p>
+              {(tpl.endpoints ?? []).map((ep) => (
+                <TextField key={ep.id} name={ep.field} value={extra[ep.field] ?? ""} onChange={(v) => setExtra((x) => ({ ...x, [ep.field]: v }))} autoComplete="off">
+                  <Label>Domínio: {ep.label} (opcional)</Label>
+                  <Input placeholder="s3.exemplo.com.br" />
+                  {ep.hint && <Description>{ep.hint}</Description>}
+                </TextField>
+              ))}
+            </div>
+          )}
+        </fieldset>
+
+        {(tpl.fields ?? []).length > 0 && (
+          <section aria-labelledby="perguntas" className="flex flex-col gap-4">
+            <div>
+              <h2 id="perguntas" className="text-[16px] font-semibold">
+                Configuração
+              </h2>
+              <p className="text-[13.5px] text-muted">Cada resposta vira uma variável do projeto. Você muda depois.</p>
+            </div>
+            {(tpl.fields ?? []).map((f) => {
+              if (f.kind === "bool")
+                return (
+                  <Switch key={f.name} name={f.name} isSelected={answers[f.name] === "true"} onChange={(on) => setAnswer(f.name, String(on))}>
+                    <Switch.Control>
+                      <Switch.Thumb />
+                    </Switch.Control>
+                    <Switch.Content>
+                      <Label>{f.label}</Label>
+                      {f.hint && <Description>{f.hint}</Description>}
+                    </Switch.Content>
+                  </Switch>
+                );
+              if (f.kind === "database")
+                return (f.options ?? []).length > 0 ? (
+                  <Select key={f.name} name={f.name} placeholder="Nenhum" selectedKey={answers[f.name] || "__none"} onSelectionChange={(k) => setAnswer(f.name, k === "__none" || k == null ? "" : String(k))}>
+                    <Label>{f.label}</Label>
+                    <Select.Trigger>
+                      <Select.Value />
+                      <Select.Indicator />
+                    </Select.Trigger>
+                    <Select.Popover>
+                      <ListBox>
+                        {[{ id: "__none", text: "Nenhum" }, ...(f.options ?? []).map((o) => ({ id: o, text: o }))].map((o) => (
+                          <ListBox.Item key={o.id} id={o.id} textValue={o.text}>
+                            {o.text}
+                            <ListBox.ItemIndicator />
+                          </ListBox.Item>
+                        ))}
+                      </ListBox>
+                    </Select.Popover>
+                    {f.hint && <Description>{f.hint}</Description>}
+                  </Select>
+                ) : (
+                  <p key={f.name} className="text-[13.5px] text-muted">
+                    <strong className="font-medium text-foreground">{f.label}:</strong> você ainda não tem um banco {(f.db_kinds ?? []).join(" ou ")}. Instale agora e ligue depois nas variáveis do projeto.
+                  </p>
+                );
+              const pass = f.kind === "password";
+              return (
+                <TextField key={f.name} name={f.name} type={pass ? "password" : "text"} value={answers[f.name] ?? ""} onChange={(v) => setAnswer(f.name, v)} autoComplete={pass ? "new-password" : "off"} minLength={f.min || undefined}>
+                  <Label>{f.label}</Label>
+                  <Input placeholder={pass ? "Deixe em branco para o painel criar uma" : undefined} />
+                  <Description>{pass && !/em branco/i.test(f.hint ?? "") ? `Em branco, o painel gera uma senha forte e a mostra no projeto.${f.hint ? " " + f.hint : ""}` : f.hint}</Description>
+                </TextField>
+              );
+            })}
+          </section>
+        )}
+
+        <Disclosure isExpanded={advanced} onExpandedChange={setAdvanced}>
+          <Disclosure.Heading>
+            <Button slot="trigger" variant="ghost" size="sm">
+              Avançado
+              <Disclosure.Indicator />
+            </Button>
+          </Disclosure.Heading>
+          <Disclosure.Content>
+            <Disclosure.Body className="flex flex-col gap-5 pt-3">
+              {both ? (
+                <RadioGroup name="runtime" value={runtime} onChange={setRuntime}>
+                  <Label>Como rodar</Label>
+                  <Radio value="systemd">
+                    <Radio.Content>
+                      <Radio.Control>
+                        <Radio.Indicator />
+                      </Radio.Control>
+                      Direto no servidor
+                    </Radio.Content>
+                    <Description>Serviço do sistema. Usa menos memória.</Description>
+                  </Radio>
+                  <Radio value="docker">
+                    <Radio.Content>
+                      <Radio.Control>
+                        <Radio.Indicator />
+                      </Radio.Control>
+                      Em contêiner (Docker)
+                    </Radio.Content>
+                    <Description>Isolado do resto, com limites de segurança. Precisa do Docker instalado.</Description>
+                  </Radio>
+                </RadioGroup>
+              ) : (
+                <p className="text-[13.5px] text-muted">
+                  <strong className="font-medium text-foreground">Como rodar:</strong> {runtime === "docker" ? "em contêiner Docker isolado, com limites de segurança. O painel baixa a imagem na primeira vez." : "como serviço do sistema, direto no servidor."}
+                </p>
+              )}
+              {(defaultVersion || tpl.systemd_version || tpl.docker_version) && (
+                <TextField name="version" value={version} onChange={setVersion} autoComplete="off">
+                  <Label>Versão</Label>
+                  <Input placeholder={defaultVersion} />
+                  <Description>Em branco usa a padrão{defaultVersion ? ` (${defaultVersion})` : ""}.{versionHint ? ` ${versionHint}.` : ""}</Description>
+                </TextField>
+              )}
+              {tpl.memory_mb ? <p className="text-[13.5px] text-muted">Costuma precisar de uns {tpl.memory_mb} MB de memória livre.</p> : null}
+              {tpl.docs && (
+                <a href={tpl.docs} target="_blank" rel="noopener noreferrer" className="inline-flex w-fit items-center gap-1.5 text-[13.5px]">
+                  Documentação do {tpl.name}
+                  <ExternalLink className="size-3.5" aria-hidden="true" />
+                </a>
+              )}
+            </Disclosure.Body>
+          </Disclosure.Content>
+        </Disclosure>
+
+        {tpl.after && (
+          <p className="flex items-start gap-2.5 rounded-[12px] bg-surface-secondary p-4">
+            <Info className="mt-0.5 size-4 shrink-0 text-muted" aria-hidden="true" />
+            <span>
+              <strong className="font-semibold">Depois de instalar:</strong> {tpl.after}
+            </span>
+          </p>
+        )}
+
+        <div className="flex flex-wrap items-center gap-3">
+          <Button type="submit" isPending={busy}>
+            {({ isPending }) => (
+              <>
+                {isPending && <Spinner color="current" size="sm" />}
+                Instalar {tpl.name}
+              </>
+            )}
+          </Button>
+          <p className="text-[13px] text-muted">Roda em segundo plano e pode levar alguns minutos.</p>
+        </div>
+      </Form>
+    </div>
+  );
+}
