@@ -145,6 +145,9 @@ func TestDockerProxyRefusesWhatThePanelNeverAsks(t *testing.T) {
 		{"rede com driver host", "POST", "/networks/create", `{"Name":"brpanel-x","Driver":"host"}`},
 		{"apagar rede de outro", "DELETE", "/networks/bridge", ""},
 		{"volume com opções", "POST", "/volumes/create", `{"Name":"brpanel-v","DriverOpts":{"type":"none","o":"bind","device":"/"}}`},
+		{"apagar imagem de outro", "DELETE", "/images/postgres:16", ""},
+		{"etiquetar por cima de imagem de outro", "POST", "/images/brpanel/app:r1/tag?repo=postgres&tag=16", ""},
+		{"apagar volume de outro", "DELETE", "/volumes/dados-de-outro", ""},
 		{"método errado", "PUT", "/containers/create", ok},
 	}
 	for _, c := range cases {

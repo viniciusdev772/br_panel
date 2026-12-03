@@ -178,7 +178,7 @@ func (d *Deployer) deployRemote(ctx context.Context, a store.App, log io.Writer,
 	}
 	rc := &runCtx{app: a, env: env, src: src, proj: d.ProjectDir(a), log: log, clean: opts.clean}
 	rc.mounts = func() (mountSetup, error) { return d.prepareMounts(ctx, rc.app) }
-	rc.publish = func(ctx context.Context) error { return d.publishApp(ctx, rc.app, log) }
+	rc.publish = func(ctx context.Context) error { return d.publishStep(ctx, rc.app, log, opts) }
 	be := systemdBackend{d}
 	art, err := be.build(ctx, rc)
 	if err != nil {

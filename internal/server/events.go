@@ -184,6 +184,9 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		tail = &logTail{path: s.dep.Paths.LogFile(a.Name)}
 		if st, err := os.Stat(tail.path); err == nil && !a.Deploying() {
 			tail.off = st.Size() // nothing running: only what comes next is news
+			// Record the first line too, so a deploy that starts and outgrows this size before the
+			// first tick is still seen as a new log.
+			_, _ = tail.read()
 		}
 	}
 	lastStatus := ""

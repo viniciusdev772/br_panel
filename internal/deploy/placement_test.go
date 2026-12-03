@@ -93,7 +93,14 @@ func TestPickServerWithDomainNeedsPrivateNetwork(t *testing.T) {
 		memNode{name: "fora-da-rede", total: 32 * gb, used: 1 * gb},
 		memNode{name: "na-rede", total: 8 * gb, used: 2 * gb},
 	)
-	if _, err := d.Store.AssignWGIP("na-rede"); err != nil {
+	for _, n := range []string{"na-rede", "fora-da-rede"} { // both get an address at join
+		if _, err := d.Store.AssignWGIP(n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Only na-rede finished setting up WireGuard (its key is known); fora-da-rede only has the
+	// address reserved and must not be chosen.
+	if err := d.Store.SetNodeWGKey("na-rede", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="); err != nil {
 		t.Fatal(err)
 	}
 	if p := d.PickServer(context.Background(), true, true); p.Node != "na-rede" {

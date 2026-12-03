@@ -84,7 +84,9 @@ func (d *Deployer) Move(name, to string, done func(error)) error {
 	if err := d.CheckMove(a, to); err != nil {
 		return err
 	}
-	if !d.backendFor(a).published(a) && a.LastDeploy.IsZero() {
+	// A first deploy still running has written nothing yet but would go on on the old server:
+	// it takes the normal path below, which refuses while a deploy runs.
+	if !d.backendFor(a).published(a) && a.LastDeploy.IsZero() && a.Status != store.StatusDeploying {
 		if err := d.Store.SetNode(name, to); err != nil {
 			return err
 		}
@@ -155,6 +157,34 @@ func (d *Deployer) beginMove(a store.App, to string, log io.Writer) (moveState, 
 	}
 	fmt.Fprintf(log, "movendo de %s para %s: a aplicação antiga continua no ar até a nova responder\n", serverLabel(a.Node), serverLabel(to))
 	return moveState{old: a, cur: cur}, nil
+}
+
+// publishStep is the nginx step of a deploy. In a move it first waits for the new instances: a
+// deploy succeeds even when the app crashes at start, and a move must not point the site at a
+// broken copy and then remove the one that works.
+func (d *Deployer) publishStep(ctx context.Context, a store.App, log io.Writer, opts startOpts) error {
+	if opts.move != nil {
+		if err := d.moveReady(ctx, a); err != nil {
+			return err
+		}
+	}
+	return d.publishApp(ctx, a, log)
+}
+
+// moveReady checks that every instance of an app with a domain answers on its port on the
+// destination. An app without a domain may be a worker that never listens: it is not judged.
+func (d *Deployer) moveReady(ctx context.Context, a store.App) error {
+	if a.Domain == "" || a.Port == 0 {
+		return nil
+	}
+	srv, host := d.serverFor(a), d.instanceHost(a)
+	wait := max(d.watchTimes.site, instanceReadyTimeout)
+	for k := 0; k < max(a.Replicas, 1); k++ {
+		if !srv.Listening(ctx, host, a.InstancePort(k), wait) {
+			return fmt.Errorf("a instância %d não respondeu na porta %d em %s; o site continua no servidor antigo. Confira se o app escuta em $HOST:$PORT", k, a.InstancePort(k), serverLabel(a.Node))
+		}
+	}
+	return nil
 }
 
 // abortMove puts the app back on its old server and removes what the failed deploy started on the

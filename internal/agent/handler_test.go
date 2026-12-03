@@ -144,3 +144,27 @@ func TestRemoteUnreachable(t *testing.T) {
 		t.Fatal("listening sem contato")
 	}
 }
+
+// The systemd unit folder is shared with the rest of the machine: the agent only writes the panel's
+// own unit files there, never another service's unit or drop-in.
+func TestPolicyUnitFolderOnlyPanelUnits(t *testing.T) {
+	units := filepath.Join(t.TempDir(), "etc", "systemd", "system")
+	data := t.TempDir()
+	p := Policy{Roots: []string{data, units}}
+	for path, want := range map[string]bool{
+		filepath.Join(units, "brpanel-web.service"):                    true,
+		filepath.Join(units, "brpanelr2-web.service"):                  true,
+		filepath.Join(units, "brpaneldb-pg.service"):                   true,
+		filepath.Join(units, "ssh.service"):                            false,
+		filepath.Join(units, "ssh.service.d", "override.conf"):         false,
+		filepath.Join(units, "brpanel-web.service.d", "override.conf"): false,
+		filepath.Join(units, "brpanel-web.timer"):                      false,
+		filepath.Join(units, "multi-user.target.wants", "x.service"):   false,
+		filepath.Join(data, "env", "web.env"):                          true,
+		filepath.Join(data, "apps", "web", "src", "x"):                 true,
+	} {
+		if got := p.pathOK(path); got != want {
+			t.Errorf("pathOK(%s) = %v, quer %v", path, got, want)
+		}
+	}
+}

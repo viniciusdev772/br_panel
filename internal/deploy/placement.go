@@ -49,7 +49,7 @@ func (d *Deployer) PickServer(ctx context.Context, remotes, needWG bool) Placeme
 	if remotes && d.Servers != nil {
 		var list []cand
 		for _, n := range d.Store.ListNodes() {
-			if needWG && n.WGIP == "" {
+			if needWG && (n.WGIP == "" || n.WGPubKey == "") { // the address is reserved at join, the key only once WireGuard is up
 				continue
 			}
 			list = append(list, cand{node: n.Name, name: n.Name})

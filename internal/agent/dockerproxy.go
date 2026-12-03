@@ -25,7 +25,8 @@ import (
 // is root on the machine, so the agent never forwards it as is: only the calls the panel makes are
 // accepted (docker.Client), and what can escape the container model is refused in the body of
 // "create": privileged mode, host namespaces, bind mounts, devices, unconfined profiles, sysctls.
-// Containers the panel did not label are never touched. /build, /commit, /plugins, /swarm,
+// Containers the panel did not label are never touched, and images and volumes are only tagged or
+// deleted inside the panel's brpanel names. /build, /commit, /plugins, /swarm,
 // /images/load and the like do not exist here.
 
 const defaultDockerSocket = "/var/run/docker.sock"
@@ -48,6 +49,9 @@ const (
 	dkNetConn               // connect/disconnect: the network and the container
 	dkExecNew               // containers/{id}/exec: a container of the panel, not privileged
 	dkNoBody                // POST that carries no body worth reading
+	dkImgTag                // images/{name}/tag: only into the panel's brpanel/ namespace
+	dkImgDel                // delete an image: only a brpanel/ release image
+	dkVolDel                // delete a volume: only one the panel names (brpanel…)
 )
 
 type dkRoute struct {
@@ -80,15 +84,15 @@ var dockerRoutes = []dkRoute{
 	rt("GET", `/images/json`, dkPlain),
 	rt("GET", `/images/`+segImg+`/json`, dkPlain),
 	rt("POST", `/images/create`, dkPull),
-	rt("POST", `/images/`+segImg+`/tag`, dkPlain),
-	rt("DELETE", `/images/`+segImg, dkPlain),
+	rt("POST", `/images/`+segImg+`/tag`, dkImgTag),
+	rt("DELETE", `/images/`+segImg, dkImgDel),
 	rt("GET", `/networks`, dkPlain),
 	rt("GET", `/networks/`+segID, dkPlain),
 	rt("POST", `/networks/create`, dkNetNew),
 	rt("POST", `/networks/`+segID+`/(connect|disconnect)`, dkNetConn),
 	rt("DELETE", `/networks/`+segID, dkNetMut),
 	rt("GET", `/volumes`, dkPlain), rt("GET", `/volumes/`+segID, dkPlain),
-	rt("DELETE", `/volumes/`+segID, dkPlain),
+	rt("DELETE", `/volumes/`+segID, dkVolDel),
 	rt("POST", `/build/prune`, dkNoBody), // the build cache only; there is no /build
 }
 
@@ -285,6 +289,25 @@ func (p *dockerProxy) judge(w http.ResponseWriter, r *http.Request, rt *dkRoute,
 	case dkNoBody:
 		r.Body = http.NoBody
 		r.ContentLength = 0
+		return nil
+	case dkImgTag:
+		// Retagging is how a release image is made (brpanel/<app>:rN); a tag elsewhere could
+		// replace an image the machine's own containers run.
+		r.Body = http.NoBody
+		r.ContentLength = 0
+		if repo := r.URL.Query().Get("repo"); !strings.HasPrefix(repo, "brpanel/") {
+			return fmt.Errorf("a etiqueta %q não é do BR Panel", repo)
+		}
+		return nil
+	case dkImgDel:
+		if !strings.HasPrefix(m[1], "brpanel/") {
+			return fmt.Errorf("a imagem %q não é do BR Panel", m[1])
+		}
+		return nil
+	case dkVolDel:
+		if !strings.HasPrefix(m[1], "brpanel") {
+			return fmt.Errorf("o volume %q não é do BR Panel", m[1])
+		}
 		return nil
 	case dkCtr:
 		return p.managed(r.Context(), m[1])

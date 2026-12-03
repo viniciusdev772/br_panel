@@ -253,7 +253,14 @@ func (s *Server) handleServerDelete(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	msg := "Servidor removido. O agente dele parou de ter acesso."
 	old, _ := s.store.GetNode(name)
-	if apps, dbs := s.store.NodeApps(name); len(apps)+len(dbs) > 0 {
+	if moving := s.movingApps(); s.drain.running(name) || len(moving) > 0 {
+		// A moving app already points at its destination while its old copy still runs here (and
+		// a failed move puts it back): forgetting the server now would strand one or the other.
+		msg = "Falha: este servidor está sendo esvaziado. Espere terminar e remova de novo."
+		if len(moving) > 0 {
+			msg = "Falha: há aplicações mudando de servidor (" + strings.Join(moving, ", ") + "). Espere as mudanças terminarem e remova de novo."
+		}
+	} else if apps, dbs := s.store.NodeApps(name); len(apps)+len(dbs) > 0 {
 		// Their units keep running there; forgetting the server would leave them out of reach.
 		msg = "Falha: o servidor ainda tem aplicações ou bancos (" + strings.Join(append(apps, dbs...), ", ") + "). Use \"Esvaziar\" para movê-las para outro servidor ou exclua-as antes de remover este."
 	} else if err := s.store.DeleteNode(name); err != nil {

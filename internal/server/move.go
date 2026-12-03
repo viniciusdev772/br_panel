@@ -40,6 +40,24 @@ func (d *drainState) end(name string) {
 	d.mu.Unlock()
 }
 
+// running reports whether the server called name is being emptied right now.
+func (d *drainState) running(name string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.busy[name]
+}
+
+// movingApps lists the apps that are changing server right now.
+func (s *Server) movingApps() []string {
+	var out []string
+	for _, a := range s.store.List() {
+		if s.dep.Moving(a.Name) {
+			out = append(out, a.Name)
+		}
+	}
+	return out
+}
+
 // handleAppMove moves one app to the server in the field "node" ("local" = this server).
 func (s *Server) handleAppMove(w http.ResponseWriter, r *http.Request) {
 	a, ok := s.appFor(w, r)
@@ -88,7 +106,7 @@ func (s *Server) pickDestination(from string, needWG bool) (string, bool) {
 	best, bestFree := "", int64(-1)
 	cands := []string{node.LocalName}
 	for _, n := range s.store.ListNodes() {
-		if needWG && n.WGIP == "" {
+		if needWG && (n.WGIP == "" || n.WGPubKey == "") { // the address is reserved at join, the key only once WireGuard is up
 			continue
 		}
 		cands = append(cands, n.Name)
