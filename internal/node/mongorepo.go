@@ -1,4 +1,4 @@
-package dbengine
+package node
 
 import (
 	"bufio"
@@ -151,10 +151,10 @@ func mongoSourceLine(repoPath, component, codename, version, keyPath string) str
 		keyPath, mongoRepoBase, repoPath, codename, version, component)
 }
 
-// prepareMongoRepo adds the vendor's apt repository for the newest compatible release line, so the
+// PrepareMongoRepo adds the vendor's apt repository for the newest compatible release line, so the
 // following apt-get install mongodb-org gets it. Running it again moves the repository to a newer
 // line when one has appeared.
-func prepareMongoRepo(ctx context.Context, log io.Writer) error {
+func PrepareMongoRepo(ctx context.Context, log io.Writer) error {
 	id, codename, err := readOSRelease()
 	if err != nil || codename == "" {
 		return errors.New("não foi possível identificar a distribuição (/etc/os-release)")

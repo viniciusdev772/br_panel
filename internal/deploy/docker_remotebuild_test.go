@@ -329,8 +329,10 @@ func TestRemoteDockerDatabaseReferences(t *testing.T) {
 	if !strings.Contains(body, "10.77.0.2:5433") || strings.Contains(body, "${{") || strings.Contains(body, "127.0.0.1:5433") {
 		t.Errorf("a referência deve virar o endereço do banco na rede privada:\n%s", body)
 	}
+	// a database of the panel's own server is reached at the panel's address of the private network
+	// (dbengine.ExposeOnHub opens it at deploy time)
 	bad := withNode(store.App{Name: "x", Env: "DB=${{local-pg.URL}}"})
-	if err := r.d.CheckRemoteDocker(bad); err == nil || !strings.Contains(err.Error(), "servidor principal") {
+	if err := r.d.CheckRemoteDocker(bad); err != nil {
 		t.Errorf("banco do servidor principal: %v", err)
 	}
 	bad.Env = "DB=${{nao-existe.URL}}"

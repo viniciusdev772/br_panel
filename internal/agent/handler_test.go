@@ -115,6 +115,9 @@ func TestPolicyRefuses(t *testing.T) {
 		{"poweroff"},
 		{"daemon-reload", "x"},
 		{"enable", "brpanel-web; rm -rf /"},
+		{"enable", "--now", "brpanelfwd-pg.timer"},
+		{"enable", "--now", "brpanel-pg.socket"},
+		{"enable", "--now", "sshd.socket"},
 		{"start"},
 	} {
 		if err := r.Systemctl(ctx, io.Discard, args...); err == nil {
@@ -155,6 +158,12 @@ func TestPolicyUnitFolderOnlyPanelUnits(t *testing.T) {
 		filepath.Join(units, "brpanel-web.service"):                    true,
 		filepath.Join(units, "brpanelr2-web.service"):                  true,
 		filepath.Join(units, "brpaneldb-pg.service"):                   true,
+		filepath.Join(units, "brpanelfwd-pg.socket"):                   true,
+		filepath.Join(units, "brpanelfwd-pg.service"):                  true,
+		filepath.Join(units, "brpanel-pg.socket"):                      false, // only the forward has a socket
+		filepath.Join(units, "brpaneldb-pg.socket"):                    false,
+		filepath.Join(units, "brpanelfwd-pg.socket.d", "x.conf"):       false,
+		filepath.Join(units, "brpanelfwd-.socket"):                     false,
 		filepath.Join(units, "ssh.service"):                            false,
 		filepath.Join(units, "ssh.service.d", "override.conf"):         false,
 		filepath.Join(units, "brpanel-web.service.d", "override.conf"): false,

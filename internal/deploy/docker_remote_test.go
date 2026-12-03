@@ -123,16 +123,13 @@ func remoteApp(t *testing.T, r *remoteRig, name string) store.App {
 	return a
 }
 
-// What still stays on this server: compose (it reads and writes the checkout and the volume
-// folders from the panel's file system), storage, and databases of the panel's own server.
+// What still stays on this server: compose (it reads and writes the checkout and the models from
+// the panel's file system), and references to databases that do not exist.
 func TestRemoteDockerRefusesWhatItCannotDo(t *testing.T) {
 	r := newRemoteRig(t)
-	if err := r.st.CreateDatabase(store.Database{Name: "pg", Kind: "postgres", Port: 5433, Username: "u", Password: "pw", DBName: "app"}); err != nil {
-		t.Fatal(err)
-	}
 	for name, a := range map[string]store.App{
 		"compose": {Name: "a2", Port: 3311, Docker: store.DockerSpec{Source: "compose"}},
-		"banco":   {Name: "a3", Port: 3312, Env: "DB=${{pg.URL}}"},
+		"banco":   {Name: "a3", Port: 3312, Env: "DB=${{nao-existe.URL}}"},
 	} {
 		if err := r.d.CheckRemoteDocker(withNode(a)); err == nil {
 			t.Errorf("%s: deveria ser recusado", name)

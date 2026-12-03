@@ -44,9 +44,20 @@ func TestRefsToADatabaseOnAnotherServer(t *testing.T) {
 		t.Errorf("sem alvo de servidor: %q %v", got, unknown)
 	}
 	// A database of the panel's server listens on its loopback: from another server, 127.0.0.1
-	// would be that server itself.
-	if got, unknown := ResolveFor("${{pg.HOST}}", dbs, TargetForNode("srv2", nodes)); len(unknown) != 1 || got != "${{pg.HOST}}" {
+	// would be that server itself, so it is reached at the panel's address of the private network
+	// (where ExposeOnHub puts a forwarder).
+	if got, unknown := ResolveFor("${{pg.HOST}}:${{pg.PORT}}", dbs, TargetForNode("srv2", nodes)); len(unknown) != 0 || got != "10.77.0.1:5433" {
 		t.Errorf("banco do painel visto de outro servidor: %q %v", got, unknown)
+	}
+	// Docker app on another server reads it the same way.
+	dt := TargetForNode("srv2", nodes)
+	dt.Docker = true
+	if got, _ := ResolveFor("${{pg.HOST}}", dbs, dt); got != "10.77.0.1" {
+		t.Errorf("app Docker em outro servidor: %q", got)
+	}
+	// Without the private network (no server joined) the reference is still reported.
+	if got, unknown := ResolveFor("${{pg.HOST}}", dbs, Target{Node: "srv9"}); len(unknown) != 1 || got != "${{pg.HOST}}" {
+		t.Errorf("sem rede privada: %q %v", got, unknown)
 	}
 
 	// The existence check does not depend on where the reader runs.

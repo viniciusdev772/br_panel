@@ -100,6 +100,9 @@ type Target struct {
 	// hostPort). TargetForNode fills both.
 	Node    string
 	NodeIPs map[string]string
+	// HubIP is the panel's own address in the private network ("" while no server has joined it):
+	// where a process on another server reaches a database of the panel's server.
+	HubIP string
 }
 
 // TargetForNode is the Target of a process on the server called node ("" = the panel's own).
@@ -108,6 +111,7 @@ func TargetForNode(node string, nodes []store.Node) Target {
 	for _, n := range nodes {
 		if n.WGIP != "" && n.WGPubKey != "" {
 			t.NodeIPs[n.Name] = n.WGIP
+			t.HubIP = store.WGHub
 		}
 	}
 	return t
@@ -122,19 +126,22 @@ func TargetForNode(node string, nodes []store.Node) Target {
 //	                           which listens on the private address only) and <wg ip> : d.Port
 //	                           for everyone else, through the private network (via the panel's
 //	                           server when both ends are other servers)
-//	DB of the panel's server   unknown for a process on another server (it listens on loopback)
+//	DB of the panel's server   <hub ip> : d.Port for a process on another server: 10.77.0.1, where
+//	                           ExposeOnHub puts a forwarder (unknown while no server joined)
 func (t Target) hostPort(d store.Database) (host string, port int, ok bool) {
 	switch {
 	case d.Node != "":
-		if !t.Docker && t.Node == d.Node && Kind(d.Kind) != MySQL {
+		// A systemd MariaDB listens on the private address only; its container publishes on loopback too.
+		if !t.Docker && t.Node == d.Node && (Kind(d.Kind) != MySQL || isDockerDB(d)) {
 			return PrivateHost, d.Port, true
 		}
 		ip := t.NodeIPs[d.Node]
 		return ip, d.Port, ip != ""
 	case t.Node != "":
-		// A database of the panel's own server listens on its loopback only: 127.0.0.1 on another
-		// server is that server itself, so the reference is reported instead of pointing there.
-		return "", 0, false
+		// A database of the panel's own server listens on its loopback, which on another server is
+		// that server itself: it is reached at the panel's address of the private network, where
+		// ExposeOnHub puts a forwarder. Without that network the reference is reported instead.
+		return t.HubIP, d.Port, t.HubIP != ""
 	case !t.Docker:
 		return PrivateHost, d.Port, true
 	case d.Runtime == store.RuntimeDocker:

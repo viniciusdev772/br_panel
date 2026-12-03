@@ -26,6 +26,10 @@ import (
 // DockerContainerName is the container of a Docker database.
 func DockerContainerName(db string) string { return "brpaneldb-" + db }
 
+// DockerVolName is a named volume of a Docker database on another server (what: "data" or "conf").
+// The agent only deletes volumes whose name starts with brpanel.
+func DockerVolName(db, what string) string { return "brpaneldb-" + db + "-" + what }
+
 const (
 	dockerProvisionWait = 180 * time.Second
 	dockerStopTimeout   = 60
@@ -47,6 +51,9 @@ type dockerKind struct {
 	bins any
 	env  func(inst Instance) []string
 	cmd  func(inst Instance) []string
+	// remoteCmd replaces cmd on another server, where there is no folder to hold a config file
+	// (Redis takes its settings on the command line there).
+	remoteCmd func(inst Instance) []string
 	// conf mounts <db>/conf read-only at /conf.
 	conf bool
 	// confRW mounts <db>/conf read-write at this path (MongoDB keeps /data/configdb there, which
@@ -137,6 +144,12 @@ var dockerKinds = map[Kind]dockerKind{
 		bins:     redisBins{server: "redis-server", cli: "redis-cli"},
 		conf:     true,
 		cmd:      func(Instance) []string { return []string{"redis-server", "/conf/redis.conf"} },
+		remoteCmd: func(i Instance) []string {
+			// Same settings as writeRedisDockerConf. The entrypoint steps down to the redis account
+			// only when the command starts with redis-server, so no shell wrapper here.
+			return []string{"redis-server", "--bind", "* -::*", "--port", fmt.Sprint(redisContainerPort), "--requirepass", i.Password,
+				"--dir", "/data", "--appendonly", "no", "--save", "900 1 300 10 60 10000", "--protected-mode", "yes", "--logfile", ""}
+		},
 		health: func(Instance) *docker.Healthcheck {
 			// With requirepass a PING answers NOAUTH, which is still a live server.
 			return &docker.Healthcheck{Test: []string{"CMD-SHELL", `redis-cli -h 127.0.0.1 ping | grep -Eq "PONG|NOAUTH"`},
@@ -286,21 +299,37 @@ func (m *Manager) containerSpec(inst Instance, k dockerKind) docker.ContainerSpe
 	for key, v := range m.ExtraLabels {
 		labels[key] = v
 	}
-	mounts := []docker.Mount{
-		{Type: "bind", Source: inst.DataDir(), Target: k.dataPath},
-		// The same absolute path inside: a backup the engine writes there is the host's file.
-		{Type: "bind", Source: inst.BackupDir(), Target: inst.BackupDir()},
-		{Type: "bind", Source: inst.RunDir(), Target: inst.RunDir()},
-	}
-	if k.conf {
-		mounts = append(mounts, docker.Mount{Type: "bind", Source: filepath.Join(inst.Dir, "conf"), Target: "/conf", ReadOnly: true})
-	}
-	if k.confRW != "" {
-		mounts = append(mounts, docker.Mount{Type: "bind", Source: filepath.Join(inst.Dir, "conf"), Target: k.confRW})
+	var mounts []docker.Mount
+	var publish []docker.PortBinding
+	if inst.Remote() {
+		// The agent of another server refuses bind mounts: the data lives in named volumes, the
+		// engine's config in its command line, and nothing is shared with the panel's folders.
+		mounts = []docker.Mount{{Type: "volume", Source: DockerVolName(inst.Name, "data"), Target: k.dataPath}}
+		if k.confRW != "" {
+			mounts = append(mounts, docker.Mount{Type: "volume", Source: DockerVolName(inst.Name, "conf"), Target: k.confRW})
+		}
+		// Loopback for the apps of that server, the private-network address for the others.
+		for _, ip := range inst.BindAddrs() {
+			publish = append(publish, docker.PortBinding{HostIP: ip, Public: ip == "0.0.0.0", HostPort: inst.Port, ContainerPort: k.cport})
+		}
+	} else {
+		mounts = []docker.Mount{
+			{Type: "bind", Source: inst.DataDir(), Target: k.dataPath},
+			// The same absolute path inside: a backup the engine writes there is the host's file.
+			{Type: "bind", Source: inst.BackupDir(), Target: inst.BackupDir()},
+			{Type: "bind", Source: inst.RunDir(), Target: inst.RunDir()},
+		}
+		if k.conf {
+			mounts = append(mounts, docker.Mount{Type: "bind", Source: filepath.Join(inst.Dir, "conf"), Target: "/conf", ReadOnly: true})
+		}
+		if k.confRW != "" {
+			mounts = append(mounts, docker.Mount{Type: "bind", Source: filepath.Join(inst.Dir, "conf"), Target: k.confRW})
+		}
+		publish = []docker.PortBinding{{HostIP: inst.BindAddr(), Public: inst.Public, HostPort: inst.Port, ContainerPort: k.cport}}
 	}
 	spec := docker.ContainerSpec{
 		Name: DockerContainerName(inst.Name), Image: inst.Image, Labels: labels,
-		Publish: []docker.PortBinding{{HostIP: inst.BindAddr(), Public: inst.Public, HostPort: inst.Port, ContainerPort: k.cport}},
+		Publish: publish,
 		Restart: "unless-stopped", StopTimeout: &grace, PidsLimit: &pids, Init: true,
 		CapDrop:     []string{"ALL"},
 		CapAdd:      []string{"CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID", "KILL", "NET_BIND_SERVICE"},
@@ -311,7 +340,10 @@ func (m *Manager) containerSpec(inst Instance, k dockerKind) docker.ContainerSpe
 	if k.env != nil {
 		spec.Env = k.env(inst)
 	}
-	if k.cmd != nil {
+	switch {
+	case inst.Remote() && k.remoteCmd != nil:
+		spec.Cmd = k.remoteCmd(inst)
+	case k.cmd != nil:
 		spec.Cmd = k.cmd(inst)
 	}
 	if k.health != nil {

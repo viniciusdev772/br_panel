@@ -49,8 +49,8 @@ func (m *Manager) fwdFile(db, ext string) string {
 // files themselves, so there is no second source of truth to drift.
 func (m *Manager) ForwardState(d store.Database) ForwardInfo {
 	std := StandardPort(Kind(d.Kind))
-	if d.Node != "" { // the forwarder is a unit of this server
-		return ForwardInfo{Port: std}
+	if d.Node != "" { // the forwarder is a unit of the database's own server
+		return ForwardInfo{Port: std, Active: m.serverFor(d).Exists(m.fwdFile(d.Name, ".socket")), Possible: std != 0 && std != d.Port}
 	}
 	_, err := os.Stat(m.fwdFile(d.Name, ".socket"))
 	return ForwardInfo{Port: std, Active: err == nil, Possible: std != 0 && std != d.Port}
@@ -144,7 +144,7 @@ func (m *Manager) EnableForward(name string) error {
 		return errors.New("banco não encontrado")
 	}
 	if d.Node != "" {
-		return errors.New("a porta padrão ainda não pode ser exposta num banco de outro servidor")
+		return m.enableForwardRemote(d)
 	}
 	proxyd, err := findProxyd()
 	if err != nil {
@@ -195,6 +195,20 @@ func (m *Manager) removeForwardFiles(name string) {
 
 // DisableForward stops and removes the forward. It is a no-op when there is none.
 func (m *Manager) DisableForward(name string) error {
+	d, ok := m.Store.GetDatabase(name)
+	if !ok {
+		return nil
+	}
+	return m.disableForwardOf(d)
+}
+
+// disableForwardOf is DisableForward for the instance d describes (a move cleans up an instance
+// the record no longer points at).
+func (m *Manager) disableForwardOf(d store.Database) error {
+	if d.Node != "" {
+		return m.disableForwardRemote(d)
+	}
+	name := d.Name
 	if _, err := os.Stat(m.fwdFile(name, ".socket")); err != nil {
 		return nil
 	}

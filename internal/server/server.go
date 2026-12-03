@@ -112,7 +112,8 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 	s.dep.Node = s.node
 	s.dbm = dbengine.New(st, cfg.DataDir, s.settings)
 	s.dbm.Docker = s.dep.Docker
-	s.dbm.Servers = s.serverNode // bancos em outro servidor (docs/adr/0010)
+	s.dbm.Servers = s.serverNode    // bancos em outro servidor (docs/adr/0010)
+	s.dbm.DockerAt = s.dep.DockerAt // contêineres de bancos em outro servidor, pelo agente
 	s.dbm.SaveHostSubnet = s.saveHostSubnet
 	s.dep.DBs = s.dbm
 	s.initDockerOps()
@@ -334,6 +335,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /databases/{name}/metrics", s.protected(s.handleDBMetrics))
 	mux.HandleFunc("GET /databases/{name}/data", s.protected(s.handleDBData))
 	mux.HandleFunc("GET /databases/{name}/backups/{file}", s.protected(s.handleDBBackupDownload))
+	mux.HandleFunc("POST /databases/{name}/move", s.protected(s.handleDBMove)) // mudar o banco de servidor (dbmove.go)
 	mux.HandleFunc("POST /databases/{name}/{action}", s.protected(s.handleDBAction))
 	mux.HandleFunc("POST /apps/{name}/{action}", s.protected(s.handleAction))
 	// interface nova: assistente "Novo projeto" (só leitura; cria pela mesma POST /apps)

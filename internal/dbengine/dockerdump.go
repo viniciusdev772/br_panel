@@ -123,21 +123,21 @@ func mysqlDockerSetPassword(ctx context.Context, ct *containerRunner, inst Insta
 var mongoRestoreExcludes = []string{"--nsExclude=admin.system.users", "--nsExclude=admin.system.roles", "--nsExclude=admin.system.version"}
 
 func mongoDockerBackup(ctx context.Context, ct *containerRunner, inst Instance, dst string, log io.Writer) error {
-	cfg, err := mongoEngine{}.configFile(inst)
+	cfg, cleanup, err := mongoEngine{}.configFile(ctx, runner{ct: ct}, inst)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(cfg)
+	defer cleanup()
 	// --archive without a path writes to stdout; --gzip compresses the archive itself.
 	return toFile(ctx, ct, nil, dst, false, log, "mongodump", "--config="+cfg, "--archive", "--gzip")
 }
 
 func mongoDockerRestore(ctx context.Context, ct *containerRunner, inst Instance, src string, log io.Writer) error {
-	cfg, err := mongoEngine{}.configFile(inst)
+	cfg, cleanup, err := mongoEngine{}.configFile(ctx, runner{ct: ct}, inst)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(cfg)
+	defer cleanup()
 	in, err := os.Open(src)
 	if err != nil {
 		return err

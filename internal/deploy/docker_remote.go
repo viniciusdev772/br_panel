@@ -14,7 +14,6 @@ import (
 	"github.com/viniciusdev772/br_panel/internal/githubapp"
 	"github.com/viniciusdev772/br_panel/internal/node"
 	"github.com/viniciusdev772/br_panel/internal/store"
-	"github.com/viniciusdev772/br_panel/internal/templates"
 )
 
 // Docker apps on another server (docs/adr/0010, 0008). The containers run in that server's
@@ -26,8 +25,8 @@ import (
 // Every source but compose works there: `image` is pulled by that daemon, `dockerfile` and `auto`
 // are built there too: the repository is cloned there (as for a systemd app) and the agent runs
 // `docker buildx build` on that checkout (docker_remotebuild.go). Compose reads and writes the
-// checkout, the models and the volume folders from the panel's own file system, and storage
-// (volumes, mounted files) stays on this server until the volumes of other servers exist.
+// checkout, the models and the volume folders from the panel's own file system. Storage (volumes,
+// mounted files) is made on the app's server (volumes_remote.go).
 
 // ErrRemoteDockerSource is the answer to a compose app on another server.
 var ErrRemoteDockerSource = errors.New("em outro servidor, apps Docker aceitam as origens \"imagem\", \"Dockerfile\" e \"automática\"; a origem \"compose\" ainda só funciona em \"Este servidor\"")
@@ -39,9 +38,6 @@ func (d *Deployer) remoteDockerOK(a store.App) error {
 	}
 	if a.Docker.Source == "compose" {
 		return ErrRemoteDockerSource
-	}
-	if _, tpl := templates.ForRepo(a.Repo); tpl || strings.HasPrefix(a.Repo, templates.RefPrefix) {
-		return errors.New("templates ainda são publicados só neste servidor")
 	}
 	if strings.Contains(a.Env, "${{") {
 		if _, err := d.remoteDBContext(a); err != nil {
@@ -60,9 +56,18 @@ func (d *Deployer) remoteDBContext(a store.App) (dbContext, error) {
 	out := dbContext{DBs: dbs, Target: dbengine.TargetForNode(a.Node, d.Store.ListNodes())}
 	out.Target.Docker = true
 	if _, unknown := dbengine.ResolveFor(a.Env, dbs, out.Target); len(unknown) > 0 {
-		return out, fmt.Errorf("as referências %s não alcançam o servidor %s: o banco precisa estar num servidor da rede privada (um banco do servidor principal escuta só nele mesmo)", strings.Join(unknown, ", "), a.Node)
+		return out, fmt.Errorf("as referências %s não alcançam o servidor %s: o banco não existe ou a rede privada ainda não está pronta", strings.Join(unknown, ", "), a.Node)
 	}
 	return out, nil
+}
+
+// remoteDBContextOpen is remoteDBContext for a deploy: the databases of the panel's own server
+// that the app mentions are opened on the private network first (dbexpose.go).
+func (d *Deployer) remoteDBContextOpen(a store.App) (dbContext, error) {
+	if err := d.exposeRefs(a); err != nil {
+		return dbContext{}, err
+	}
+	return d.remoteDBContext(a)
 }
 
 // publishIP is the address a container's host port is bound to: loopback, except for an app with a

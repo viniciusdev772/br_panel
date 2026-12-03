@@ -209,7 +209,7 @@ func (d *Deployer) prepareSetup(ctx context.Context, dk *docker.Client, a store.
 	}
 	var err error
 	if a.Remote() { // databases are reached at their address in the private network
-		if su.dbc, err = d.remoteDBContext(a); err != nil {
+		if su.dbc, err = d.remoteDBContextOpen(a); err != nil {
 			return su, err
 		}
 	} else if su.dbc, err = d.dockerDBContext(ctx, a, log); err != nil {
