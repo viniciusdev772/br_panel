@@ -1,7 +1,7 @@
 "use client";
 
 import { Alert, Button, Description, FieldError, Input, Label, SearchField, Skeleton, Spinner, Switch, TextField } from "@heroui/react";
-import { ArrowLeft, ArrowRight, Box, Database, GitBranch, LayoutTemplate, Lock, Plus, Sparkles, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Box, Database, GitBranch, LayoutTemplate, Lock, Plus, Server, Sparkles, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import useSWR from "swr";
@@ -9,18 +9,20 @@ import { Choice } from "@/components/choice";
 import { FormError } from "@/components/form-error";
 import { act, errorText, getJSON } from "@/lib/api";
 import { useSession } from "@/lib/session";
-import type { Detection, GitHubRepo, NewProjectInfo, TemplateInfo } from "@/lib/types";
+import type { Detection, GitHubRepo, NewProjectInfo, ServersResponse, TemplateInfo } from "@/lib/types";
 
 // "Novo projeto" (DESIGN.md, Assistente): one question per screen, the panel detects and the person
 // confirms, and every screen has a "do it later". It ends in the same POST /apps the classic form,
 // the CLI and the assistant use; nothing here is a rule of its own except friendlier checks.
 
-type Step = "kind" | "template" | "repo" | "detect" | "vars" | "address" | "review";
+type Step = "kind" | "template" | "repo" | "detect" | "vars" | "where" | "address" | "review";
 type Address = "auto" | "domain" | "later";
 type EnvRow = { id: number; key: string; value: string; required: boolean; found: boolean };
 
 // The GitHub path, in order; the progress bar counts these.
-const path: Step[] = ["repo", "detect", "vars", "address", "review"];
+const basePath: Step[] = ["repo", "detect", "vars", "address", "review"];
+// With more than one server there is a question "Onde vai rodar?" before the address.
+const multiPath: Step[] = ["repo", "detect", "vars", "where", "address", "review"];
 
 const nameRe = /^[a-z][a-z0-9-]{1,31}$/;
 const envKeyRe = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -55,8 +57,13 @@ function repoError(repo: string): string {
 export default function NewProjectPage() {
   const { data: session } = useSession();
   const { data: info } = useSWR("/api/v1/new-project", getJSON<NewProjectInfo>);
+  const { data: servers } = useSWR("/api/v1/servers", getJSON<ServersResponse>);
   const [step, setStep] = useState<Step>("kind");
   const [kind, setKind] = useState("github");
+  const [node, setNode] = useState("local");
+  const multi = (servers?.servers.length ?? 0) > 1;
+  const path = multi ? multiPath : basePath;
+  const remote = multi && node !== "local";
 
   const [repo, setRepo] = useState("");
   const [branch, setBranch] = useState("main");
@@ -94,6 +101,11 @@ export default function NewProjectPage() {
   useEffect(() => {
     if (info && !info.auto_base) setAddress((a) => (a === "auto" ? "later" : a));
   }, [info]);
+
+  // The temporary address points at the panel's own IP, so it only fits this server.
+  useEffect(() => {
+    if (remote) setAddress((a) => (a === "auto" ? "domain" : a));
+  }, [remote]);
 
   useEffect(() => {
     window.scrollTo({ top: 0 });
@@ -164,6 +176,7 @@ export default function NewProjectPage() {
           .map((r) => `${r.key}=${r.value}`)
           .join("\n"),
         auto_deploy: canAutoDeploy && autoDeploy,
+        node: remote ? node : undefined,
         ...commandFields(),
       });
       // The project page is a template page served for any name: a full load, not a client route.
@@ -228,17 +241,20 @@ export default function NewProjectPage() {
         />
       )}
 
-      {step === "vars" && <VarsStep env={env} setEnv={setEnv} onBack={() => setStep("detect")} onNext={() => setStep("address")} />}
+      {step === "vars" && <VarsStep env={env} setEnv={setEnv} onBack={() => setStep("detect")} onNext={() => setStep(multi ? "where" : "address")} />}
+
+      {step === "where" && servers && <WhereStep servers={servers} node={node} setNode={setNode} onBack={() => setStep("vars")} onNext={() => setStep("address")} />}
 
       {step === "address" && (
         <AddressStep
-          autoBase={info?.auto_base ?? ""}
+          autoBase={remote ? "" : (info?.auto_base ?? "")}
+          remote={remote}
           name={name}
           address={address}
           setAddress={setAddress}
           domain={domain}
           setDomain={setDomain}
-          onBack={() => setStep("vars")}
+          onBack={() => setStep(multi ? "where" : "vars")}
           onNext={() => setStep("review")}
         />
       )}
@@ -261,6 +277,8 @@ export default function NewProjectPage() {
           address={address}
           domain={domain}
           autoBase={info?.auto_base ?? ""}
+          nodeName={remote ? node : ""}
+          multi={multi}
           canAutoDeploy={canAutoDeploy}
           autoDeploy={autoDeploy}
           setAutoDeploy={setAutoDeploy}
@@ -792,6 +810,7 @@ function VarsStep({ env, setEnv, onBack, onNext }: { env: EnvRow[]; setEnv: (f: 
 
 function AddressStep({
   autoBase,
+  remote,
   name,
   address,
   setAddress,
@@ -801,6 +820,7 @@ function AddressStep({
   onNext,
 }: {
   autoBase: string;
+  remote: boolean;
   name: string;
   address: Address;
   setAddress: (a: Address) => void;
@@ -836,13 +856,14 @@ function AddressStep({
                 </code>{" "}
                 já aponta para este servidor. Abre só em HTTP: bom para testar.
               </>
+            ) : remote ? (
+              "Indisponível em outro servidor: o endereço temporário só funciona neste servidor. Use um domínio."
             ) : (
               "Indisponível: o painel não sabe o IP público deste servidor. Informe-o em Configurações."
             ),
           },
           { value: "domain", title: "Tenho um domínio", text: "O painel configura o site e o HTTPS sozinho." },
-          { value: "later", title: "Decidir depois", text: "O projeto roda só na porta do servidor, sem endereço público por enquanto." },
-        ]}
+          { value: "later", title: "Decidir depois", text: "O projeto roda só na porta do servidor, sem endereço público por enquanto." },        ]}
       />
       {address === "domain" && (
         <TextField isRequired name="domain" value={domain} onChange={setDomain} isInvalid={tried && !!err} autoFocus>
@@ -851,6 +872,29 @@ function AddressStep({
           {tried && err ? <FieldError>{err}</FieldError> : <Description>Antes de publicar, aponte o registro A do domínio para o IP deste servidor.</Description>}
         </TextField>
       )}
+    </StepFrame>
+  );
+}
+
+// ---- where it runs (only with more than one server) ----
+
+function WhereStep({ servers, node, setNode, onBack, onNext }: { servers: ServersResponse; node: string; setNode: (n: string) => void; onBack: () => void; onNext: () => void }) {
+  return (
+    <StepFrame title="Onde vai rodar?" lead="Escolha em qual servidor o projeto vai ficar. Depois de publicado, ele não muda de servidor." onBack={onBack} action={<Next onPress={onNext} />}>
+      <Choice
+        name="servidor"
+        labelledBy="passo"
+        value={node}
+        onChange={setNode}
+        options={servers.servers.map((s) => ({
+          value: s.local ? "local" : s.name,
+          title: s.local ? "Este servidor" : s.name,
+          icon: Server,
+          recommended: s.local,
+          disabled: !s.online,
+          text: !s.online ? "Sem contato agora: o painel não consegue publicar nele até o servidor voltar." : s.local ? "Onde o painel roda." : [s.public_ip, s.hostname].filter(Boolean).join(" · ") || "Servidor ligado ao painel.",
+        }))}
+      />
     </StepFrame>
   );
 }
@@ -871,6 +915,8 @@ function ReviewStep(p: {
   address: Address;
   domain: string;
   autoBase: string;
+  nodeName: string;
+  multi: boolean;
   canAutoDeploy: boolean;
   autoDeploy: boolean;
   setAutoDeploy: (v: boolean) => void;
@@ -929,6 +975,11 @@ function ReviewStep(p: {
           {p.envCount === 0 ? <span className="text-muted">nenhuma</span> : p.envCount === 1 ? "1 variável" : `${p.envCount} variáveis`}
           {p.missingRequired.length > 0 && <span className="block text-[13px] text-warning">Sem valor: {p.missingRequired.join(", ")}</span>}
         </Summary>
+        {p.multi && (
+          <Summary term="Onde roda" onEdit={() => p.goTo("where")}>
+            {p.nodeName || "Este servidor"}
+          </Summary>
+        )}
         <Summary term="Endereço" onEdit={() => p.goTo("address")}>
           {where}
         </Summary>
