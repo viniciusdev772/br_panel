@@ -166,7 +166,7 @@ func TestBulwarkNeedsJMAPAddress(t *testing.T) {
 		t.Error("sem o endereço do servidor de e-mail")
 	}
 	p, err := tp.Instantiate(Input{Name: "webmail", Domain: "webmail.example.com", Runtime: RuntimeDocker, Fields: map[string]string{"JMAP_SERVER_URL": "https://mail.example.com"}})
-	if err != nil || !strings.Contains(p.Env, "JMAP_SERVER_URL=https://mail.example.com") || p.Docker.Image != "ghcr.io/bulwarkmail/webmail:1.4.8" {
+	if err != nil || !strings.Contains(p.Env, "JMAP_SERVER_URL=https://mail.example.com") || p.Docker.Image != "ghcr.io/bulwarkmail/webmail:1.22.2" {
 		t.Errorf("bulwark: %+v %v", p, err)
 	}
 }

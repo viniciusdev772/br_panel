@@ -77,6 +77,10 @@ func TestProvisionFromScratchAndAgain(t *testing.T) {
 	if f.singles["Http"].str("clientIpSource") != "xForwardedFor" {
 		t.Error("clientIpSource")
 	}
+	// The webmail (Bulwark) calls JMAP from another address: without this the browser blocks it.
+	if v, _ := f.singles["Http"]["usePermissiveCors"].(bool); !v {
+		t.Errorf("usePermissiveCors: %+v", f.singles["Http"])
+	}
 	if bt := f.singles["DataRetention"].obj("backupTarget"); bt.str("@type") != "FileSystem" || bt.str("path") != "/var/backups/stalwart" {
 		t.Errorf("backup: %+v", bt)
 	}
