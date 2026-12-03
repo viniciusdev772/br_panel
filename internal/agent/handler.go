@@ -157,6 +157,24 @@ func Handler(n node.Node, p Policy) http.Handler {
 		}
 		return node.Reply{Out: n.UnitsState(in.Units)}, nil
 	})
+	route(node.PathCgroups, func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		var in node.Units
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		if err := unitsOK(in.Units); err != nil {
+			return nil, err
+		}
+		sm, ok := n.(node.Sampler)
+		if !ok {
+			return nil, errors.New("leitura de cgroups indisponível")
+		}
+		samples, err := sm.Cgroups(r.Context(), in.Units)
+		if err != nil {
+			return nil, err
+		}
+		return node.CgroupReply{Samples: samples}, nil
+	})
 	route(node.PathInfo, func(_ http.ResponseWriter, r *http.Request) (any, error) {
 		var in node.Units
 		if err := decode(r, &in); err != nil {

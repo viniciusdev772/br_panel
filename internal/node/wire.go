@@ -1,6 +1,37 @@
 package node
 
-import "github.com/viniciusdev772/br_panel/internal/systemd"
+import (
+	"context"
+
+	"github.com/viniciusdev772/br_panel/internal/systemd"
+)
+
+// PathCgroups reads the CPU time and memory of the cgroups of BR Panel units (the panel's monitor
+// samples apps that run on another server through it).
+const PathCgroups = "/v1/cgroups"
+
+// CgroupRoot is where systemd places system services in cgroup v2.
+const CgroupRoot = "/sys/fs/cgroup/system.slice"
+
+// CgroupSample is the reading of one unit. OK is false when the unit has no cgroup (stopped): a
+// missing reading, never a zero.
+type CgroupSample struct {
+	Unit     string `json:"unit"`
+	CPUUsec  uint64 `json:"cpu_usec"`
+	MemBytes uint64 `json:"mem_bytes"`
+	OK       bool   `json:"ok"`
+}
+
+// CgroupReply is the answer of PathCgroups.
+type CgroupReply struct {
+	Samples []CgroupSample `json:"samples"`
+}
+
+// Sampler is implemented by the nodes that can read cgroups (Local and Remote). It is separate
+// from Node so that fakes of Node keep compiling.
+type Sampler interface {
+	Cgroups(ctx context.Context, units []string) ([]CgroupSample, error)
+}
 
 // The agent serves a Node as JSON over HTTP inside the tunnel (docs/adr/0010). These are the
 // routes and bodies; Remote is the client and internal/agent the server. Every route is a POST

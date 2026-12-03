@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/viniciusdev772/br_panel/internal/docker"
+	"github.com/viniciusdev772/br_panel/internal/node"
 	"github.com/viniciusdev772/br_panel/internal/store"
 	"github.com/viniciusdev772/br_panel/internal/sysinfo"
 	"github.com/viniciusdev772/br_panel/internal/systemd"
@@ -45,6 +46,9 @@ type sampler struct {
 	store  *store.Store
 	cgRoot string // /sys/fs/cgroup/system.slice
 	prev   map[string]cpuPrev
+	// remote yields the node of an app that runs on another server (nil for local apps and when
+	// the server cannot be reached). The monitor never imports cluster: server injects it.
+	remote func(store.App) node.Node
 
 	// Containers. dk is nil when the panel has no Docker client; the daemon is only asked when an
 	// app or database runs in a container.
@@ -59,8 +63,8 @@ type sampler struct {
 
 // Run samples until ctx is cancelled. dk yields the Docker client (nil or a daemon that does not
 // answer simply leave container apps without points).
-func Run(ctx context.Context, st *store.Store, dk func() *docker.Client) {
-	sm := &sampler{store: st, cgRoot: CgroupRoot, prev: map[string]cpuPrev{}, dk: dk,
+func Run(ctx context.Context, st *store.Store, dk func() *docker.Client, remote func(store.App) node.Node) {
+	sm := &sampler{store: st, remote: remote, cgRoot: CgroupRoot, prev: map[string]cpuPrev{}, dk: dk,
 		procRoot: sysinfo.ProcRoot, cgMount: cgroupMount, cgByID: map[string]docker.Cgroup{}, viaAPI: map[string]int{}}
 	tick := time.NewTicker(SampleEvery)
 	defer tick.Stop()
@@ -129,9 +133,22 @@ func (sm *sampler) sample(now time.Time) {
 			}
 		}
 	}
+	remoteReadings := sm.fetchRemote(apps)
 	for _, a := range apps {
 		if a.IsDocker() {
 			record(a.Name, groups[a.Name]...)
+			continue
+		}
+		if a.Remote() {
+			// A server with no contact has no readings: a gap in the chart, never a zero.
+			var rds []reader
+			for _, unit := range systemd.ReplicaUnits(a.Name, a.Replicas) {
+				rds = append(rds, func() (uint64, uint64, bool) {
+					s, ok := remoteReadings[a.Node][unit]
+					return s.CPUUsec, s.MemBytes, ok && s.OK
+				})
+			}
+			record(a.Name, rds...)
 			continue
 		}
 		record(a.Name, unitReaders(systemd.ReplicaUnits(a.Name, a.Replicas)...)...)
@@ -148,6 +165,57 @@ func (sm *sampler) sample(now time.Time) {
 			delete(sm.prev, name)
 		}
 	}
+}
+
+// remoteDeadline bounds the readings of one server in a tick.
+const remoteDeadline = 8 * time.Second
+
+// fetchRemote reads, in parallel and one request per server, the units of the systemd apps that
+// run on other servers. A server that fails is simply absent from the result.
+func (sm *sampler) fetchRemote(apps []store.App) map[string]map[string]node.CgroupSample {
+	units := map[string][]string{}
+	nodes := map[string]node.Sampler{}
+	if sm.remote == nil {
+		return nil
+	}
+	for _, a := range apps {
+		if !a.Remote() || a.IsDocker() {
+			continue
+		}
+		if _, seen := nodes[a.Node]; !seen {
+			sampler, _ := sm.remote(a).(node.Sampler)
+			nodes[a.Node] = sampler
+		}
+		units[a.Node] = append(units[a.Node], systemd.ReplicaUnits(a.Name, a.Replicas)...)
+	}
+	out := map[string]map[string]node.CgroupSample{}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for name, list := range units {
+		sampler := nodes[name]
+		if sampler == nil {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ctx, cancel := context.WithTimeout(context.Background(), remoteDeadline)
+			defer cancel()
+			got, err := sampler.Cgroups(ctx, list)
+			if err != nil {
+				return
+			}
+			m := map[string]node.CgroupSample{}
+			for _, s := range got {
+				m[s.Unit] = s
+			}
+			mu.Lock()
+			out[name] = m
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	return out
 }
 
 // DBKey is the metrics key of a database (app names cannot contain a colon, so keys never collide).
