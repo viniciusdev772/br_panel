@@ -100,6 +100,22 @@ Cada um recebe senhas geradas na hora, um lugar protegido para guardar os dados 
 
 ![Lista de programas prontos](img/28-templates.png)
 
+## Servidor de e-mail
+
+O modelo **Servidor de e-mail** (em Modelos prontos, categoria E-mail) instala o Stalwart como contêiner Docker e liga as portas 25, 465, 587 e 993 para a internet; por isso o formulário pede uma confirmação marcada à mão. O endereço do servidor (por exemplo `mail.exemplo.com.br`) é obrigatório e com cadeado; o domínio dos endereços já vem preenchido (`exemplo.com.br`) e as perguntas do relay ficam em "Avançado". O painel emite o certificado do endereço do servidor, entrega ao contêiner e renova sozinho.
+
+Na página do projeto aparece a aba **E-mail**, que leva até a nota 10 no [mail-tester.com](https://www.mail-tester.com/), em ordem:
+
+1. **Configurar o servidor.** Um botão cria o domínio, a assinatura DKIM (RSA 2048), a porta 587, os relatórios, o MTA-STS em teste e o backup, e mostra a senha de `postmaster@` uma vez. Pode ser repetido sem estragar nada. Pela CLI: `brpanel mail provision`.
+2. **Registros de DNS.** A tela lista cada registro (A, MX, SPF, DKIM, DMARC, MTA-STS, TLS-RPT, SRV, autoconfig) com um botão de copiar por linha; o DKIM longo mostra também os pedaços de 255 caracteres para painéis que pedem assim. Com a integração da Cloudflare ligada, **Criar na Cloudflare** cria ou atualiza tudo sem apagar registros de outros serviços (o SPF existente é mesclado, nunca duplicado). Sem a Cloudflare, copie um a um ou use **Baixar como arquivo de zona** (formato BIND). Deixe a nuvem laranja desligada no registro do servidor de e-mail.
+3. **DNS reverso (PTR).** Só o provedor do servidor pode criá-lo. A tela mostra o texto pronto do pedido (em inglês, para colar no chamado) e o link do lugar certo no provedor detectado (AWS, Google, Azure, Oracle, DigitalOcean, Hetzner, Vultr, Linode, Contabo, OVH, Hostinger, Locaweb, Magalu). Crie o registro A antes de pedir.
+4. **Porta 25 de saída.** O painel testa, no servidor da app (também em outro servidor), se a porta 25 abre para o Gmail e o Outlook. Se estiver bloqueada, peça a liberação ao provedor ou use um **relay** (serviço de envio) pela porta 587: preencha `MAIL_RELAY_HOST`, `MAIL_RELAY_PORT`, `MAIL_RELAY_USER` e `MAIL_RELAY_PASSWORD` nas variáveis, publique de novo e use "Conferir de novo". O recebimento continua direto no servidor.
+5. **Certificado, MTA-STS e configuração automática.** O botão **Adicionar à aplicação** acrescenta `mta-sts.exemplo.com.br` (e, se quiser, `autoconfig` e `autodiscover`) como domínios extras, com certificado, apontando para o Stalwart, que serve a política MTA-STS e o arquivo de configuração dos aplicativos. Os CNAME desses nomes estão na lista de registros.
+6. **Caixas de e-mail.** Crie e apague caixas na própria aba; a senha aparece uma vez ("Guarde agora"). A tela também mostra os dados para o celular ou o Outlook: servidor, IMAP 993, SMTP 465 ou 587 e o usuário, que é o e-mail completo.
+7. **Teste final.** Mande uma mensagem de texto de verdade para o endereço do mail-tester.com e veja a nota; para SPF, DKIM e DMARC, mande para `check-auth@verifier.port25.com`. Com IP novo, aqueça aos poucos: poucas dezenas de mensagens por dia, para quem costuma responder, dobrando a cada 2 ou 3 dias.
+
+O topo da aba diz "Pronto para enviar e receber" quando nada obrigatório falta, ou quantas coisas faltam, com o que fazer em cada uma; **Conferir de novo** repete a conferência (sem isso, vale o resultado de até 1 minuto atrás). O painel **não** cria o PTR nem libera a porta 25 no provedor, e não consulta blacklists (resolvedores públicos dão "limpo" falso): confira o IP em `check.spamhaus.org`. Pela linha de comando: `brpanel mail status`, `provision`, `accounts`, `account-add`, `account-remove`, `dns` e `extras`.
+
 ## Bancos de dados
 
 O painel cria bancos PostgreSQL, MySQL (ou MariaDB), MongoDB e Redis. Cada banco é separado dos outros e só aceita conexões do próprio servidor, a menos que você libere acesso externo.
