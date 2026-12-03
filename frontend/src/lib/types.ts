@@ -60,3 +60,19 @@ export type Detection = {
 };
 
 export type TemplateInfo = { id: string; name: string; category: string; summary: string };
+
+export type ServerView = {
+  name: string;
+  local: boolean;
+  online: boolean;
+  public_ip?: string;
+  hostname?: string;
+  os?: string;
+  arch?: string;
+  version?: string;
+  last_seen?: string;
+  wg_ip?: string;
+  host?: import("./live").HostStats;
+};
+
+export type ServersResponse = { servers: ServerView[]; pending: string[]; port: number };
