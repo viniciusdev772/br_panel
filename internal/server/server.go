@@ -23,6 +23,7 @@ import (
 	"github.com/viniciusdev772/br_panel/internal/buildcache"
 	"github.com/viniciusdev772/br_panel/internal/cli"
 	"github.com/viniciusdev772/br_panel/internal/cloudflare"
+	"github.com/viniciusdev772/br_panel/internal/cluster"
 	"github.com/viniciusdev772/br_panel/internal/dbengine"
 	"github.com/viniciusdev772/br_panel/internal/deploy"
 	"github.com/viniciusdev772/br_panel/internal/detect"
@@ -78,8 +79,13 @@ type Server struct {
 
 	hookFails *auth.Auth // lockout counter of the deploy URLs, apart from the login one
 	notifyQ   chan store.Event
-	live      liveHub                // one overview loop shared by the new interface's event streams
-	detectIP  func() (string, error) // the interface IPv4 when public; tests replace it
+	live      liveHub // one overview loop shared by the new interface's event streams
+
+	hubMu    sync.Mutex             // guards hub and hubOn
+	hub      *cluster.Hub           // the other servers; nil until the first invitation (docs/adr/0010)
+	hubOn    bool                   // the agents' listener is open
+	runCtx   context.Context        // lives as long as Run: background work started by a request uses it
+	detectIP func() (string, error) // the interface IPv4 when public; tests replace it
 }
 
 // New builds a Server on top of an open store, loading the saved settings.
@@ -129,7 +135,9 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.dep.RunJobScheduler(ctx)
 	go s.dep.RunDockerJanitor(ctx)
 	go s.dep.RunDockerWatcher(ctx)
+	s.runCtx = ctx
 	go s.serveCLI(ctx)
+	s.resumeHub(ctx)
 	s.startNotifier(ctx)
 	if s.configured.Load() {
 		if s.settings().PanelDomain != "" {
@@ -356,6 +364,9 @@ func (s *Server) routes() http.Handler {
 	mux.Handle("GET /app/", s.app.handler()) // public static files: every screen asks /api/v1/session first
 	mux.HandleFunc("GET /api/v1/session", s.handleSession)
 	mux.HandleFunc("GET /api/v1/events", s.protected(s.handleEvents))
+	mux.HandleFunc("GET /api/v1/servers", s.protected(s.handleAPIServers))
+	mux.HandleFunc("POST /servers/invite", s.protected(s.handleServerInvite))
+	mux.HandleFunc("POST /servers/{name}/delete", s.protected(s.handleServerDelete))
 	return securityHeaders(jsonAPI(s.gate(s.cliAuth(mux))))
 }
 

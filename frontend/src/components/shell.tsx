@@ -1,7 +1,7 @@
 "use client";
 
 import { Button } from "@heroui/react";
-import { ArrowUpRight, House, LogOut, Plus, type LucideIcon } from "lucide-react";
+import { ArrowUpRight, House, LogOut, Plus, Server, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
@@ -12,7 +12,10 @@ import { ThemeToggle } from "./theme-toggle";
 type NavItem = { href: string; label: string; icon: LucideIcon };
 
 // Screens join this list as they move to the new interface (docs/adr/0009).
-const nav: NavItem[] = [{ href: "/", label: "Início", icon: House }];
+const nav: NavItem[] = [
+  { href: "/", label: "Início", icon: House },
+  { href: "/servers/", label: "Servidores", icon: Server },
+];
 
 // Still on the classic pages: plain links, outside /app.
 const classic = [
@@ -22,7 +25,7 @@ const classic = [
 ];
 
 function active(path: string, href: string) {
-  return href === "/" ? path === "/" : path.startsWith(href);
+  return href === "/" ? path === "/" : path.startsWith(href.replace(/\/$/, ""));
 }
 
 /** Shell is the frame of every signed-in screen: side bar on desktop, top and bottom bars on phones. */

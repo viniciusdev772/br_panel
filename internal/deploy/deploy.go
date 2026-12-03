@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,9 +21,9 @@ import (
 	"github.com/viniciusdev772/br_panel/internal/cloudflare"
 	"github.com/viniciusdev772/br_panel/internal/dbengine"
 	"github.com/viniciusdev772/br_panel/internal/docker"
-	"github.com/viniciusdev772/br_panel/internal/execx"
 	"github.com/viniciusdev772/br_panel/internal/githubapp"
 	"github.com/viniciusdev772/br_panel/internal/nginx"
+	"github.com/viniciusdev772/br_panel/internal/node"
 	"github.com/viniciusdev772/br_panel/internal/nodeenv"
 	"github.com/viniciusdev772/br_panel/internal/settings"
 	"github.com/viniciusdev772/br_panel/internal/store"
@@ -117,7 +116,10 @@ type Deployer struct {
 	Settings func() settings.Settings
 	GitHub   func() *githubapp.Client
 	Node     *nodeenv.Installer // installs Node.js (nvm) when a project needs it; may be nil
-	Cache    *buildcache.Cache  // package cache shared by every build; nil leaves the tools on their own caches
+	// Server is the machine apps run on (docs/adr/0010). New sets node.Local; with several servers
+	// serverFor picks the app's own.
+	Server node.Node
+	Cache  *buildcache.Cache // package cache shared by every build; nil leaves the tools on their own caches
 	// Docker yields the Engine API client for the socket in the settings. New sets it; tests assign
 	// a client that points at dockertest. Nothing in the systemd runtime calls it.
 	Docker func() *docker.Client
@@ -163,8 +165,11 @@ func New(st *store.Store, dataDir string, set func() settings.Settings, gh func(
 		Docker:  docker.Factory(func() string { return set().DockerSocketPath() }, docker.WithDataDir(dataDir)),
 		appSem:  map[string]chan struct{}{},
 		pending: map[string]bool{}, runs: map[string]*run{}, volBusy: map[string]string{}, repoSem: map[string]chan struct{}{},
-		probe: liveProbe{}, watchTimes: defaultWatch}
+		probe: liveProbe{}, watchTimes: defaultWatch, Server: node.Local{}}
 }
+
+// serverFor is the server the app runs on.
+func (d *Deployer) serverFor(store.App) node.Node { return d.Server }
 
 func (d *Deployer) unitFile(app string, k int) string {
 	return filepath.Join(d.Settings().UnitDir, systemd.ReplicaUnitName(app, k))
@@ -656,7 +661,8 @@ func (d *Deployer) ensureRequires(ctx context.Context, requires []string, log io
 // writeInstance writes the environment file and the unit of instance k. Every instance mounts the
 // same storage: the volume is shared, not one copy per instance.
 func (d *Deployer) writeInstance(a store.App, k int, m mountSetup) error {
-	if err := writeFile(d.Paths.EnvFileN(a.Name, k), d.envFileContent(a, a.Port+k, m), 0o600); err != nil {
+	srv := d.serverFor(a)
+	if err := srv.WriteFile(d.Paths.EnvFileN(a.Name, k), []byte(d.envFileContent(a, a.Port+k, m)), 0o600); err != nil {
 		return err
 	}
 	unit := systemd.Unit{App: a.Name, WorkDir: d.ProjectDir(a), EnvFile: d.Paths.EnvFileN(a.Name, k), StartCmd: a.StartCmd, User: d.Settings().AppUser,
@@ -665,7 +671,7 @@ func (d *Deployer) writeInstance(a store.App, k int, m mountSetup) error {
 	if k > 0 {
 		unit.Desc = fmt.Sprintf("BR Panel app %s (instância %d)", a.Name, k)
 	}
-	return writeFile(d.unitFile(a.Name, k), unit.Render(), 0o644)
+	return srv.WriteFile(d.unitFile(a.Name, k), []byte(unit.Render()), 0o644)
 }
 
 // siteFor is the nginx vhost of an app with its current instances.
@@ -690,47 +696,32 @@ const instanceReadyTimeout = 30 * time.Second
 // the site stays up through a deploy. An instance that never listens (a worker without a port)
 // only produces a warning.
 func (d *Deployer) restartInstances(ctx context.Context, a store.App, log io.Writer) error {
+	srv := d.serverFor(a)
 	units := systemd.ReplicaUnits(a.Name, a.Replicas)
 	for k, u := range units {
-		if err := execx.Run(ctx, log, "systemctl", "restart", u); err != nil {
+		if err := srv.Systemctl(ctx, log, "restart", u); err != nil {
 			return fmt.Errorf("systemctl restart: %w", err)
 		}
-		if len(units) > 1 && !waitListening(ctx, a.InstancePort(k), instanceReadyTimeout) {
+		if len(units) > 1 && !srv.Listening(ctx, a.InstancePort(k), instanceReadyTimeout) {
 			fmt.Fprintf(log, "AVISO: a instância %d não respondeu na porta %d em %s; seguindo para a próxima.\n", k, a.InstancePort(k), instanceReadyTimeout)
 		}
 	}
 	return nil
 }
 
-// waitListening polls 127.0.0.1:port until it accepts a connection.
-func waitListening(ctx context.Context, port int, timeout time.Duration) bool {
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), time.Second); err == nil {
-			c.Close()
-			return true
-		}
-		select {
-		case <-ctx.Done():
-			return false
-		case <-time.After(500 * time.Millisecond):
-		}
-	}
-	return false
-}
-
 // removeSurplusInstances stops and deletes the units and env files of instances beyond a.Replicas
 // (left over after lowering the count).
 func (d *Deployer) removeSurplusInstances(ctx context.Context, log io.Writer, a store.App) {
+	srv := d.serverFor(a)
 	for k := max(a.Replicas, 1); k < validate.MaxReplicas; k++ {
 		unitPath := d.unitFile(a.Name, k)
-		if _, err := os.Stat(unitPath); err != nil {
+		if !srv.Exists(unitPath) {
 			continue
 		}
 		fmt.Fprintf(log, "removendo a instância %d (o número de instâncias diminuiu)\n", k)
-		_ = execx.Run(ctx, log, "systemctl", "disable", "--now", systemd.ReplicaUnitName(a.Name, k))
-		_ = os.Remove(unitPath)
-		_ = os.Remove(d.Paths.EnvFileN(a.Name, k))
+		_ = srv.Systemctl(ctx, log, "disable", "--now", systemd.ReplicaUnitName(a.Name, k))
+		_ = srv.Remove(unitPath)
+		_ = srv.Remove(d.Paths.EnvFileN(a.Name, k))
 	}
 }
 

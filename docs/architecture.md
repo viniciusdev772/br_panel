@@ -30,7 +30,8 @@ O BR Panel é um único binário Go (`cmd/brpanel`) que gerencia aplicações co
 | `internal/secretbox` | Sela segredos guardados no banco (senha de registro, canais de notificação, chaves S3) com AES-256-GCM; chave em `<data>/secret.key` (0600); só biblioteca padrão |
 | `internal/docker` | Cliente do Docker Engine: API REST sobre o socket unix (só `net/http`; versão negociada `min(daemon, 1.44)`, recusa abaixo de 1.41), contêineres, logs (demux e remontagem de linhas), stats e leitura direta do cgroup (v1 e v2), exec (mata o processo pelo PID host ao cancelar), eventos, imagens (pull com erro em banda), redes, volumes, uso de disco; CLI só para `buildx build` e `docker compose` (sanitizador de arquivos compose por lista de permitidos em `composesan.go`; ambiente em lista branca, segredos fora do argv, `DOCKER_CONFIG` descartável com um registro). Recebe valores simples e nunca importa `store`, `settings` nem `deploy` |
 | `internal/docker/dockertest` | Só para testes: daemon falso do Engine (API em memória num socket unix) e os auxiliares dos testes com daemon real (`RequireDaemon`, `RealImage`, `Cleanup`, `FreePort`) |
-| `web` | Templates e estáticos embutidos (`go:embed`) |
+| `internal/node` | O servidor onde uma app roda ([ADR 0010](adr/0010-varios-servidores.md)): interface `Node` (systemctl, journal, arquivos, porta aberta, estatísticas) e `node.Local`, que só repassa para `execx`, `systemd` e `sysinfo`. O runtime systemd do `deploy` passa por `Deployer.serverFor(app)`; o agente dos outros servidores vai servir um `Local` pelo túnel |
+| `web` | Templates e estáticos embutidos (`go:embed`); `web/app` é a interface nova compilada de `frontend/` |
 
 ### Dependências permitidas
 
@@ -42,6 +43,12 @@ graph LR
   server --> docker & notify & s3 & secretbox
   deploy --> cron & cloudflare & nodeenv & detect & nginx & githubapp & settings & store & systemd & validate & execx & dbengine & volume
   deploy --> docker
+  deploy --> node
+  node --> execx & systemd & sysinfo
+  server --> cluster & node
+  cluster --> node
+  agent --> cluster & node
+  cmd --> agent
   dbengine --> settings & store & systemd & validate & execx & docker
   monitor --> store & sysinfo & systemd
   monitor --> docker
@@ -159,6 +166,10 @@ Receitas Docker: `Template.Docker` (`DockerPreset`: imagem com `{{version}}` ou 
 | `GET /apps/{name}/metrics?range=1h\|6h\|24h` | sessão | JSON de CPU/RAM e status |
 | `GET /api/overview` | sessão | JSON do canvas (host, recursos, atividade) |
 | `GET /app/…` | — (cada tela pede a sessão) | Interface nova (`web/app/`, ADR 0009): HTML com CSP por hash, `_next/static` com cache imutável, `apps/<nome>` servido pela página-modelo `apps/_` |
+| `GET /api/v1/servers` | sessão | Este servidor e os outros, com estado (ligado/sem contato) e uso de CPU, memória e disco; convites pendentes |
+| `POST /servers/invite` (`name`) | sessão+CSRF | Convite de uso único (1 h) e o comando `curl … --pinnedpubkey … \| sudo sh -s -- brj_…`; abre a porta dos agentes na primeira vez |
+| `POST /servers/{name}/delete` | sessão+CSRF | Esquece o servidor: o certificado do agente deixa de valer e o túnel fecha |
+| Porta dos agentes (`cluster_port`, padrão 7443, TLS 1.3) | convite / certificado cliente | `GET /agent/install.sh`, `GET /agent/brpanel-agent?arch=`, `POST /join` (convite + CSR), `GET /tunnel` (upgrade para yamux; só com certificado da CA e impressão digital conhecida) |
 | `GET /api/v1/session` | — | Interface nova: painel configurado?, sessão aberta?, usuário e token CSRF |
 | `GET /api/v1/events[?app=NOME]` | sessão | Interface nova: fluxo SSE com `overview` (só quando muda, um laço para todas as abas, até 32 fluxos) e `log` do deploy da app |
 | `GET /api/apps`, `GET /api/apps/{name}`, `GET /api/databases` | sessão | JSON das aplicações e bancos (sem senhas de banco nem hashes); usados pela CLI |
