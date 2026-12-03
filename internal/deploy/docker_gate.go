@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/viniciusdev772/br_panel/internal/docker"
+	"github.com/viniciusdev772/br_panel/internal/node"
 	"github.com/viniciusdev772/br_panel/internal/store"
 )
 
@@ -25,6 +27,11 @@ type gate struct {
 	hasHC   bool // the image (or spec) defines a healthcheck
 	timeout time.Duration
 	network string
+	// srv probes on the machine that owns the container (an app on another server: the container
+	// address exists only there); nil probes from this process. pubHost is where the published port
+	// answers ("" = 127.0.0.1).
+	srv     node.Prober
+	pubHost string
 }
 
 // target is one container the gate looks at.
@@ -52,8 +59,12 @@ func (d *Deployer) gateFor(a store.App, hasHealthcheck bool) gate {
 	if host == "" {
 		host = "127.0.0.1"
 	}
-	return gate{cport: sp.ContainerPort, path: sp.HealthPath, host: host, any: sp.HealthAny, hasHC: hasHealthcheck,
+	g := gate{cport: sp.ContainerPort, path: sp.HealthPath, host: host, any: sp.HealthAny, hasHC: hasHealthcheck,
 		timeout: time.Duration(secs) * time.Second, network: appNetwork(a.Name)}
+	if a.Remote() {
+		g.srv, g.pubHost = d.prober(a), cmp.Or(d.instanceHost(a), "127.0.0.1")
+	}
+	return g
 }
 
 func (d *Deployer) gateEvery() time.Duration {
@@ -130,7 +141,7 @@ func (d *Deployer) waitOne(ctx context.Context, dk *docker.Client, t target, g g
 			if successes >= need {
 				if g.cport > 0 {
 					// The mapping itself: the published port must reach the same app.
-					if ok, why := d.probeAddr(ctx, "127.0.0.1:"+strconv.Itoa(t.hostPort), g); !ok {
+					if ok, why := d.probeAddr(ctx, net.JoinHostPort(cmp.Or(g.pubHost, "127.0.0.1"), strconv.Itoa(t.hostPort)), g); !ok {
 						successes, last = 0, "porta publicada "+strconv.Itoa(t.hostPort)+": "+why
 					} else {
 						return nil
@@ -184,6 +195,9 @@ func (d *Deployer) checkRunning(ctx context.Context, info docker.ContainerInfo, 
 
 // probeAddr connects to addr (TCP) or requests the health path (HTTP, 3 s, redirects not followed).
 func (d *Deployer) probeAddr(ctx context.Context, addr string, g gate) (bool, string) {
+	if g.srv != nil {
+		return g.srv.ProbeHTTP(ctx, node.ProbeReq{Addr: addr, Path: g.path, Host: g.host, Any: g.any})
+	}
 	pctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	if g.path == "" {

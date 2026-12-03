@@ -171,6 +171,7 @@ func (d *Deployer) janitorTick(ctx context.Context, now time.Time) {
 	if d.Busy() {
 		return
 	}
+	d.janitorNodes(ctx)
 	dk := d.Docker()
 	if _, err := dk.Ping(ctx); err != nil {
 		return // no Docker: nothing to clean, and never an error
@@ -208,13 +209,19 @@ func (d *Deployer) janitorTick(ctx context.Context, now time.Time) {
 // Docker). An app deleted while the daemon did not answer keeps its containers, restarted by their
 // unless-stopped policy and holding their ports, and Reconcile only runs when the panel starts.
 func (d *Deployer) sweepOrphans(ctx context.Context, dk *docker.Client) {
+	d.sweepOrphansOn(ctx, dk, "")
+}
+
+// sweepOrphansOn is sweepOrphans for the daemon of the server called node ("" = this one): a
+// container of an app that lives on another server is an orphan here too.
+func (d *Deployer) sweepOrphansOn(ctx context.Context, dk *docker.Client, node string) {
 	list, err := dk.ListContainers(ctx, docker.ListOpts{All: true, Filters: map[string][]string{"label": {labelManaged + "=1", labelKind + "=app"}}})
 	if err != nil {
 		return
 	}
 	var gone []string
 	for _, c := range list {
-		if a, ok := d.Store.Get(c.Labels[labelApp]); !ok || !a.IsDocker() {
+		if a, ok := d.Store.Get(c.Labels[labelApp]); !ok || !a.IsDocker() || a.Node != node {
 			gone = append(gone, c.ID)
 		}
 	}

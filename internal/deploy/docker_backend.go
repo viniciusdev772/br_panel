@@ -20,16 +20,11 @@ import (
 	"github.com/viniciusdev772/br_panel/internal/systemd"
 )
 
-// errNoDocker is what the user reads when the daemon is not there.
-var errNoDocker = errors.New("O Docker não está instalado ou não está rodando. Abra Docker no menu para instalar.")
-
 // dockerRuntime holds the state of the container backend inside Deployer: the cached container
 // list that status reads (the dashboard polls it) and the timings tests shorten.
 type dockerRuntime struct {
-	listMu  sync.Mutex
-	listAt  time.Time
-	list    []docker.ContainerSummary
-	listErr error
+	listMu sync.Mutex
+	lists  map[string]*listEntry // by server name ("" = this one)
 
 	buildMu  sync.Mutex // guards buildSem, created at the first build with the size of the setting
 	buildSem chan struct{}
@@ -43,52 +38,6 @@ type dockerRuntime struct {
 // dockerBackend is the container runtime: one container per instance, started beside the running
 // ones on another block of host ports (blue/green), switched in nginx once healthy.
 type dockerBackend struct{ d *Deployer }
-
-// client returns a client whose daemon answers.
-func (d *Deployer) client(ctx context.Context) (*docker.Client, error) {
-	if d.Docker == nil {
-		return nil, errNoDocker
-	}
-	dk := d.Docker()
-	if dk == nil {
-		return nil, errNoDocker
-	}
-	if _, err := dk.Ping(ctx); err != nil {
-		if errors.Is(err, docker.ErrNoDocker) {
-			return nil, errNoDocker
-		}
-		return nil, err
-	}
-	return dk, nil
-}
-
-func (d *Deployer) invalidateList() {
-	d.dk.listMu.Lock()
-	d.dk.listAt = time.Time{}
-	d.dk.listMu.Unlock()
-}
-
-// managedContainers is every panel container, cached for 2 s: the dashboard asks for the state of
-// every app at once and one list answers them all.
-func (d *Deployer) managedContainers(ctx context.Context) ([]docker.ContainerSummary, error) {
-	d.dk.listMu.Lock()
-	defer d.dk.listMu.Unlock()
-	if time.Since(d.dk.listAt) < 2*time.Second {
-		return d.dk.list, d.dk.listErr
-	}
-	var list []docker.ContainerSummary
-	var err error
-	if d.Docker == nil || d.Docker() == nil {
-		err = errNoDocker
-	} else {
-		list, err = d.Docker().ListContainers(ctx, docker.ListOpts{All: true, Filters: map[string][]string{"label": {labelManaged + "=1"}}})
-		if err != nil && errors.Is(err, docker.ErrNoDocker) {
-			err = errNoDocker
-		}
-	}
-	d.dk.list, d.dk.listErr, d.dk.listAt = list, err, time.Now()
-	return list, err
-}
 
 // instanceOf is the instance number a container carries in its label.
 func instanceOf(c docker.ContainerSummary) int {
@@ -145,7 +94,10 @@ func (b dockerBackend) build(ctx context.Context, rc *runCtx) (artifact, error) 
 	if sp.Source != "image" && sp.Source != "dockerfile" && sp.Source != "auto" && sp.Source != "compose" {
 		return artifact{}, fmt.Errorf("a origem %q de apps Docker não existe; use imagem, Dockerfile, automática ou compose", sp.Source)
 	}
-	dk, err := d.client(ctx)
+	if err := d.remoteDockerOK(a); err != nil {
+		return artifact{}, err
+	}
+	dk, err := d.clientFor(ctx, a)
 	if err != nil {
 		return artifact{}, err
 	}
@@ -212,7 +164,10 @@ func (b dockerBackend) artifactOf(ctx context.Context, dk *docker.Client, a stor
 		art.ImageVolumes = append(art.ImageVolumes, v)
 	}
 	sort.Strings(art.ImageVolumes)
-	art.Owner = b.d.resolveOwner(ctx, dk, a, image, info.Config.User, log)
+	art.Owner = "0:0" // storage is not supported on another server: the owner of a folder never matters there
+	if !a.Remote() {
+		art.Owner = b.d.resolveOwner(ctx, dk, a, image, info.Config.User, log)
+	}
 	return art, nil
 }
 
@@ -251,6 +206,9 @@ func (d *Deployer) prepareSetup(ctx context.Context, dk *docker.Client, a store.
 	if _, err := dk.EnsureNetwork(ctx, docker.NetworkSpec{Name: appNetwork(a.Name),
 		Labels: map[string]string{labelManaged: "1", labelKind: "net", labelApp: a.Name}}); err != nil {
 		return su, fmt.Errorf("criar a rede do app: %w", err)
+	}
+	if a.Remote() {
+		return su, nil // no databases or storage on another server (docker_remote.go refuses them first)
 	}
 	var err error
 	if su.dbc, err = d.dockerDBContext(ctx, a, log); err != nil {
@@ -352,7 +310,7 @@ func (b dockerBackend) activate(ctx context.Context, rc *runCtx, art artifact) e
 		a.PortOff, a.ActiveN, a.ActiveRelease = live.PortOff, live.ActiveN, live.ActiveRelease
 	}
 	defer d.invalidateList()
-	dk, err := d.client(ctx)
+	dk, err := d.clientFor(ctx, a)
 	if err != nil {
 		return err
 	}
@@ -401,7 +359,7 @@ func (b dockerBackend) activate(ctx context.Context, rc *runCtx, art artifact) e
 	}
 	if hasPort {
 		for k := 0; k < n; k++ {
-			if p := a.Port + off + k; portBusy(p) {
+			if p := a.Port + off + k; !a.Remote() && portBusy(p) {
 				return fmt.Errorf("a porta %d já está em uso%s; escolha outra porta ou libere-a", p, holdersNote(p))
 			}
 		}
@@ -530,7 +488,7 @@ func (b dockerBackend) scale(ctx context.Context, a store.App, n int, log io.Wri
 	if n > rel.Stride {
 		return fmt.Errorf("a reserva de portas dessa versão comporta %d instâncias: faça um deploy para aplicar a nova reserva", rel.Stride)
 	}
-	dk, err := d.client(ctx)
+	dk, err := d.clientFor(ctx, a)
 	if err != nil {
 		return err
 	}
@@ -573,7 +531,7 @@ func (b dockerBackend) scale(ctx context.Context, a store.App, n int, log io.Wri
 		}
 	}
 	if hasPort && a.Domain != "" {
-		if err := d.nginx().Reload(ctx, log, siteFor(grown)); err != nil {
+		if err := d.nginx().Reload(ctx, log, d.site(grown)); err != nil {
 			if n > old {
 				var fresh []string
 				for _, c := range d.freshAbove(ctx, dk, a.Name, rel.Seq, old) {
@@ -635,7 +593,7 @@ func (b dockerBackend) restart(ctx context.Context, a store.App, log io.Writer) 
 	if a.Docker.Source == "compose" {
 		return b.composeRun(ctx, a, log, "restart")
 	}
-	dk, err := d.client(ctx)
+	dk, err := d.clientFor(ctx, a)
 	if err != nil {
 		return err
 	}
@@ -681,7 +639,7 @@ func (b dockerBackend) control(ctx context.Context, a store.App, action string) 
 		}
 		return "", nil
 	}
-	dk, err := d.client(ctx)
+	dk, err := d.clientFor(ctx, a)
 	if err != nil {
 		return err.Error(), err
 	}
@@ -750,7 +708,7 @@ func stateOf(cs []docker.ContainerSummary) string {
 }
 
 func (b dockerBackend) containersOf(ctx context.Context, a store.App) ([]docker.ContainerSummary, error) {
-	list, err := b.d.managedContainers(ctx)
+	list, err := b.d.managedContainers(ctx, a)
 	if err != nil {
 		return nil, err
 	}
@@ -801,7 +759,7 @@ func (b dockerBackend) status(a store.App) Status {
 	}
 	st := Status{State: stateOf(cs)}
 	st.Info.State = st.State
-	dk := b.d.Docker()
+	dk := b.d.DockerFor(a)
 	var oldest time.Time
 	for _, c := range cs[:min(len(cs), 8)] {
 		info, err := dk.InspectContainer(ctx, c.ID)
@@ -830,7 +788,7 @@ func (b dockerBackend) status(a store.App) Status {
 // logs merges the output of the active release's containers, oldest first, in the journal-like
 // "time message" shape the log viewer reads.
 func (b dockerBackend) logs(ctx context.Context, a store.App, lines int) string {
-	dk, err := b.d.client(ctx)
+	dk, err := b.d.clientFor(ctx, a)
 	if err != nil {
 		return err.Error() + "\n"
 	}
@@ -874,7 +832,7 @@ func (b dockerBackend) logs(ctx context.Context, a store.App, lines int) string 
 func (b dockerBackend) remove(ctx context.Context, a store.App, log io.Writer) error {
 	d := b.d
 	defer d.invalidateList()
-	dk, err := d.client(ctx)
+	dk, err := d.clientFor(ctx, a)
 	if err != nil {
 		return nil
 	}
