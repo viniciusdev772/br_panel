@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -116,7 +117,8 @@ func agentRun(stderr io.Writer) int {
 			_ = os.MkdirAll(r, 0o711)
 		}
 		_ = os.MkdirAll(filepath.Join(agentDir), 0o700)
-		return agent.Handler(node.Local{}, agent.Policy{Roots: cfg.Roots, Hello: hello(cfg.Name)})
+		host, _, _ := net.SplitHostPort(cfg.Panel)
+		return agent.Handler(node.Local{}, agent.Policy{Roots: cfg.Roots, Hello: hello(cfg.Name), PanelHost: host})
 	})
 	if err != nil {
 		fmt.Fprintln(stderr, "ERRO:", err)

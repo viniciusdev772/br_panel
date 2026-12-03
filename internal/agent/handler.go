@@ -7,6 +7,8 @@
 package agent
 
 import (
+	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +21,7 @@ import (
 	"time"
 
 	"github.com/viniciusdev772/br_panel/internal/node"
+	"github.com/viniciusdev772/br_panel/internal/validate"
 )
 
 // Policy limits what the panel may ask of this server.
@@ -28,6 +31,9 @@ type Policy struct {
 	Roots []string
 	// Hello is what the agent says about itself.
 	Hello node.Hello
+	// PanelHost is the host this agent dials the panel at: a WireGuard endpoint sent as ":port"
+	// means that host, which is known to reach the panel.
+	PanelHost string
 }
 
 // unitRe matches the units the panel creates: brpanel-<app>, brpanelr<k>-<app>, brpaneldb-<db>.
@@ -215,8 +221,105 @@ func Handler(n node.Node, p Policy) http.Handler {
 		if in.Port < 1 || in.Port > 65535 {
 			return nil, errors.New("porta inválida")
 		}
+		if err := listenHostOK(in.Host); err != nil {
+			return nil, err
+		}
 		timeout := min(max(time.Duration(in.TimeoutMS)*time.Millisecond, 0), 2*time.Minute)
-		return node.Reply{OK: n.Listening(r.Context(), in.Port, timeout)}, nil
+		return node.Reply{OK: n.Listening(r.Context(), in.Host, in.Port, timeout)}, nil
+	})
+	route(node.PathMkdir, func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		var in node.Mkdir
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		if !p.pathOK(in.Path) {
+			return nil, fmt.Errorf("caminho fora das pastas do BR Panel: %q", in.Path)
+		}
+		if in.Owner != "" {
+			if err := userOK(in.Owner); err != nil {
+				return nil, err
+			}
+		}
+		return fail(n.MkdirAll(in.Path, in.Owner)), nil
+	})
+	route(node.PathRemoveAll, func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		in, err := file(r)
+		if err != nil {
+			return nil, err
+		}
+		return fail(n.RemoveAll(in.Path)), nil
+	})
+	route(node.PathUser, func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		var in node.UserReq
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		if err := userOK(in.Name); err != nil {
+			return nil, err
+		}
+		return fail(n.EnsureUser(in.Name)), nil
+	})
+	route(node.PathProject, func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		var in node.ProjectReq
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		if !p.pathOK(in.Src) {
+			return nil, fmt.Errorf("caminho fora das pastas do BR Panel: %q", in.Src)
+		}
+		if root, err := validate.RootDir(in.Root); err != nil || root != in.Root {
+			return nil, fmt.Errorf("diretório raiz inválido: %q", in.Root)
+		}
+		info, err := n.Project(in.Src, in.Root)
+		if err != nil {
+			return struct {
+				Err string `json:"err"`
+			}{err.Error()}, nil
+		}
+		return info, nil
+	})
+	route(node.PathWireGuard, func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		var in node.WGConfig
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		if err := p.fillEndpoints(&in); err != nil {
+			return nil, err
+		}
+		if err := in.Validate(); err != nil {
+			return nil, err
+		}
+		// Installing wireguard-tools may outlive the request: the panel retries on its next sync.
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
+		defer cancel()
+		pub, err := n.WireGuard(ctx, in)
+		if err != nil {
+			return struct {
+				Err string `json:"err"`
+			}{err.Error()}, nil
+		}
+		return node.WGReply{PublicKey: pub}, nil
+	})
+	mux.HandleFunc("POST "+node.PathExec, func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+		var in node.Cmd
+		if err := decode(r, &in); err != nil {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
+		if err := p.execOK(in); err != nil {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Trailer", node.ExecErrTrailer)
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.WriteHeader(http.StatusOK)
+		fw := &flushWriter{w: w, rc: http.NewResponseController(w)}
+		res := node.ExecOK
+		if err := n.Exec(r.Context(), in, fw); err != nil {
+			res = cmp.Or(strings.Join(strings.Fields(err.Error()), " "), "falhou") // a trailer is one line
+		}
+		w.Header().Set(node.ExecErrTrailer, res)
 	})
 	route(node.PathHost, func(_ http.ResponseWriter, r *http.Request) (any, error) {
 		var in node.HostReq

@@ -1,6 +1,6 @@
 //go:build linux
 
-package deploy
+package node
 
 import (
 	"os"
@@ -53,7 +53,7 @@ func TestKillTreeReachesOtherSessions(t *testing.T) {
 	if len(before) < 3 {
 		t.Skipf("não consegui montar a árvore de processos (%v)", before)
 	}
-	killTree(c.Process.Pid)
+	KillTree(c.Process.Pid)
 	select {
 	case <-done:
 	case <-time.After(3 * time.Second):

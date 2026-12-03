@@ -180,6 +180,9 @@ func (d *Deployer) execJob(ctx context.Context, a store.App, j store.Job, w *tai
 
 func (d *Deployer) execJobSystemd(ctx context.Context, a store.App, j store.Job, w *tailBuffer) (int, error) {
 	dir := d.ProjectDir(a)
+	if a.Remote() {
+		return d.execJobRemote(ctx, a, j, w)
+	}
 	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
 		return -1, errors.New("o código do app ainda não foi baixado; faça um deploy")
 	}

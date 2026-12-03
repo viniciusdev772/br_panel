@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"time"
 
+	"github.com/viniciusdev772/br_panel/internal/detect"
 	"github.com/viniciusdev772/br_panel/internal/sysinfo"
 	"github.com/viniciusdev772/br_panel/internal/systemd"
 )
@@ -46,8 +47,50 @@ type Node interface {
 	// Exists reports whether path exists.
 	Exists(path string) bool
 
-	// Listening waits up to timeout for 127.0.0.1:port on that server to accept a connection.
-	Listening(ctx context.Context, port int, timeout time.Duration) bool
+	// MkdirAll creates path and its parents (0755) and, when owner is given, hands path itself to
+	// that account (its primary group too).
+	MkdirAll(path, owner string) error
+	// RemoveAll deletes path and everything under it; a missing path is not an error.
+	RemoveAll(path string) error
+
+	// Listening waits up to timeout for host:port on that server to accept a connection; host ""
+	// is 127.0.0.1.
+	Listening(ctx context.Context, host string, port int, timeout time.Duration) bool
 	// Host reads the server's memory, load, disk (of dataDir) and uptime.
 	Host(dataDir string) sysinfo.HostStats
+
+	// Exec runs c on that server and streams what it prints (stdout and stderr) to out. It is how
+	// git and the build commands of an app run on the app's own server; the agent only accepts it
+	// as the apps' unprivileged user, in the panel's folders.
+	Exec(ctx context.Context, c Cmd, out io.Writer) error
+	// EnsureUser creates the unprivileged system account name when it does not exist.
+	EnsureUser(name string) error
+	// Project checks that the app's folder root inside the checkout src is a real folder (no
+	// symbolic link on the way: the repository is not trusted) and detects the kind of project.
+	Project(src, root string) (ProjectInfo, error)
+	// WireGuard sets up the private network between the servers (docs/adr/0010) and returns the
+	// server's WireGuard public key. With a zero cfg it only makes sure the key exists. The private
+	// key is created on the server and never leaves it.
+	WireGuard(ctx context.Context, cfg WGConfig) (string, error)
+}
+
+// Cmd is a program to run with Exec. Args are separate words: nothing goes through a shell unless
+// Name is one ("/bin/sh", "-c", the admin's build command).
+type Cmd struct {
+	Name string   `json:"name"`
+	Args []string `json:"args,omitempty"`
+	Dir  string   `json:"dir"`
+	// Env is the whole environment ("K=V"): nothing of the agent's own leaks into it. It may hold
+	// the GitHub token for git (GIT_CONFIG_*), so it is never logged.
+	Env []string `json:"env,omitempty"`
+	// User runs the program as this account (runuser -u User -m); "" runs it as root, which only
+	// the panel's own server allows.
+	User string `json:"user,omitempty"`
+}
+
+// ProjectInfo is what Project finds: the detected project (nil when unknown) and the programs its
+// commands need that the server lacks.
+type ProjectInfo struct {
+	Det     *detect.Detection `json:"det,omitempty"`
+	Missing []string          `json:"missing,omitempty"`
 }

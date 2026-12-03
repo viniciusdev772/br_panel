@@ -52,10 +52,22 @@ func (d *Deployer) PickPort(except string) int { return d.PickPortRange(except, 
 
 // PickPortRange returns the first port of n consecutive free ports (instance k of an app listens
 // on first+k), or 0 when there is no such range. Ports of the other apps' instances and of
-// databases count as taken, and so does anything already listening.
+// databases count as taken, and so does anything already listening. The server is the one of the
+// app called except, this one for a new app (PickPortRangeOn names it).
 func (d *Deployer) PickPortRange(except string, n int) int {
-	used := d.Store.UsedPorts()
-	if self, ok := d.Store.Get(except); ok { // its own ports are free to reuse
+	srv := ""
+	if self, ok := d.Store.Get(except); ok {
+		srv = self.Node
+	}
+	return d.PickPortRangeOn(srv, except, n)
+}
+
+// PickPortRangeOn is PickPortRange on the server called srv ("" = this one). Only apps and
+// databases of that server count; what listens is only checked here (another server answers
+// through its agent, too slow for a loop over a thousand ports).
+func (d *Deployer) PickPortRangeOn(srv, except string, n int) int {
+	used := d.Store.UsedPortsOn(srv)
+	if self, ok := d.Store.Get(except); ok && self.Node == srv { // its own ports are free to reuse
 		for _, r := range self.ReservedRanges() {
 			for p := r[0]; p <= r[1]; p++ {
 				delete(used, p)
@@ -70,7 +82,7 @@ func (d *Deployer) PickPortRange(except string, n int) int {
 				ok = false
 				continue
 			}
-			if portBusy(p + k) {
+			if srv == "" && portBusy(p+k) {
 				ok = false
 			}
 		}
@@ -94,7 +106,7 @@ func (d *Deployer) PortConflict(a store.App) string {
 		return fmt.Sprintf("as %d instâncias não cabem a partir da porta %d (o limite é 65535)", a.Slots(), a.Port)
 	}
 	for _, o := range d.Store.List() {
-		if o.Name == a.Name {
+		if o.Name == a.Name || o.Node != a.Node { // ports are per server
 			continue
 		}
 		for _, r := range o.ReservedRanges() {
@@ -104,7 +116,7 @@ func (d *Deployer) PortConflict(a store.App) string {
 		}
 	}
 	for _, db := range d.Store.ListDatabases() {
-		if a.CoversPort(db.Port) {
+		if db.Node == a.Node && a.CoversPort(db.Port) {
 			return fmt.Sprintf("a porta %d é do banco %q e cai entre as portas das instâncias (%d a %d)", db.Port, db.Name, a.Port, last)
 		}
 	}
@@ -147,6 +159,11 @@ func (d *Deployer) autoConfigure(ctx context.Context, a store.App, src string, l
 	if len(missing) > 0 {
 		return a, fmt.Errorf("faltam programas no servidor: %s", strings.Join(missing, ", "))
 	}
+	return d.applyDetection(a, det, log)
+}
+
+// applyDetection fills the app's empty commands and port from det and saves them.
+func (d *Deployer) applyDetection(a store.App, det *detect.Detection, log io.Writer) (store.App, error) {
 	a.StartCmd = det.Start
 	a.Kind = det.Kind
 	if a.BuildCmd == "" {

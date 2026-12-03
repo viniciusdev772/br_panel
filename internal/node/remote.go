@@ -159,9 +159,113 @@ func (r *Remote) Exists(path string) bool {
 }
 
 // Listening implements Node.
-func (r *Remote) Listening(ctx context.Context, port int, timeout time.Duration) bool {
+func (r *Remote) Listening(ctx context.Context, host string, port int, timeout time.Duration) bool {
 	var rep Reply
-	return r.call(ctx, PathListening, Port{Port: port, TimeoutMS: timeout.Milliseconds()}, &rep) == nil && rep.OK
+	return r.call(ctx, PathListening, Port{Host: host, Port: port, TimeoutMS: timeout.Milliseconds()}, &rep) == nil && rep.OK
+}
+
+// MkdirAll implements Node.
+func (r *Remote) MkdirAll(path, owner string) error {
+	ctx, cancel := quick()
+	defer cancel()
+	var rep Reply
+	if err := r.call(ctx, PathMkdir, Mkdir{Path: path, Owner: owner}, &rep); err != nil {
+		return err
+	}
+	return replyErr(rep)
+}
+
+// RemoveAll implements Node. Erasing a big node_modules takes a while: it gets more than quick().
+func (r *Remote) RemoveAll(path string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	var rep Reply
+	if err := r.call(ctx, PathRemoveAll, File{Path: path}, &rep); err != nil {
+		return err
+	}
+	return replyErr(rep)
+}
+
+// EnsureUser implements Node.
+func (r *Remote) EnsureUser(name string) error {
+	ctx, cancel := quick()
+	defer cancel()
+	var rep Reply
+	if err := r.call(ctx, PathUser, UserReq{Name: name}, &rep); err != nil {
+		return err
+	}
+	return replyErr(rep)
+}
+
+// Project implements Node.
+func (r *Remote) Project(src, root string) (ProjectInfo, error) {
+	ctx, cancel := quick()
+	defer cancel()
+	var rep struct {
+		ProjectInfo
+		Err string `json:"err,omitempty"`
+	}
+	if err := r.call(ctx, PathProject, ProjectReq{Src: src, Root: root}, &rep); err != nil {
+		return ProjectInfo{}, err
+	}
+	if rep.Err != "" {
+		return ProjectInfo{}, errors.New(rep.Err)
+	}
+	return rep.ProjectInfo, nil
+}
+
+// WireGuard implements Node. Installing wireguard-tools may take a minute on a fresh server.
+func (r *Remote) WireGuard(ctx context.Context, cfg WGConfig) (string, error) {
+	var rep struct {
+		WGReply
+		Err string `json:"err,omitempty"`
+	}
+	if err := r.call(ctx, PathWireGuard, cfg, &rep); err != nil {
+		return "", err
+	}
+	if rep.Err != "" {
+		return "", errors.New(rep.Err)
+	}
+	return rep.PublicKey, nil
+}
+
+// Exec implements Node. The agent answers with the command's output as it comes (chunked) and the
+// command's error in the ExecErrTrailer trailer once it ended. Cancelling ctx closes the stream,
+// which kills the command on the other side. The environment (with the GitHub token for git) only
+// travels inside the tunnel, in the body.
+func (r *Remote) Exec(ctx context.Context, c Cmd, out io.Writer) error {
+	body, err := json.Marshal(c)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://agent"+PathExec, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := r.hc.Do(req)
+	if err != nil {
+		return fmt.Errorf("%w (%s): %v", ErrUnreachable, r.name, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		return fmt.Errorf("servidor %s recusou: %s", r.name, strings.TrimSpace(string(msg)))
+	}
+	if _, err := io.Copy(out, resp.Body); err != nil {
+		if ctx.Err() != nil {
+			return fmt.Errorf("%s: %w", c.Name, ctx.Err())
+		}
+		return fmt.Errorf("%w (%s): a conexão caiu durante o comando: %v", ErrUnreachable, r.name, err)
+	}
+	switch msg := resp.Trailer.Get(ExecErrTrailer); msg {
+	case ExecOK:
+		return nil
+	case "":
+		return fmt.Errorf("%w (%s): o comando terminou sem resposta do agente", ErrUnreachable, r.name)
+	default:
+		return errors.New(msg)
+	}
 }
 
 // Host implements Node.

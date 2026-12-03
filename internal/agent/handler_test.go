@@ -140,7 +140,7 @@ func TestRemoteUnreachable(t *testing.T) {
 	if !strings.Contains(r.Journal([]string{"brpanel-web.service"}, 5), "Sem contato") {
 		t.Fatal("journal sem contato")
 	}
-	if r.Listening(context.Background(), 80, time.Millisecond) {
+	if r.Listening(context.Background(), "", 80, time.Millisecond) {
 		t.Fatal("listening sem contato")
 	}
 }
