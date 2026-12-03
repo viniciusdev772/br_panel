@@ -188,6 +188,9 @@ Receitas Docker: `Template.Docker` (`DockerPreset`: imagem com `{{version}}` ou 
 | `POST /servers/ssh/check` | sessão+CSRF | Adicionar por SSH, passo 1: lê a impressão digital do host sem credenciais; com ela confirmada, autentica e descreve o sistema (systemd, processador, root/sudo) |
 | `POST /servers/ssh/install` | sessão+CSRF | Cria o convite e instala o agente por SSH; progresso em texto em fluxo, última linha `[ok]` ou `[erro]`. Senha e chave nunca gravadas |
 | `POST /servers/{name}/update` | sessão+CSRF | Atualiza o agente do servidor para a versão do painel pelo túnel (SHA-256 conferido; até 5 min) |
+| `POST /servers/{name}/drain` (`to` opcional) | sessão+CSRF | Move em sequência as apps móveis do servidor para outros e informa o que ficou e por quê |
+| `POST /apps/{name}/move` (`node`) | sessão+CSRF | Muda a app systemd de servidor: sobe no novo, troca o Nginx, limpa o antigo; falha volta tudo |
+| `POST /adopt` (porta dos agentes) | convite | Adota as apps de um BR Panel existente (`brpanel cluster join`); conflitos devolvem 409 sem gastar o convite |
 | `POST /renew` (porta dos agentes) | certificado cliente válido e registrado | Renova o certificado do agente (chave nova gerada no servidor) |
 | Porta dos agentes (`cluster_port`, padrão 7443, TLS 1.3) | convite / certificado cliente | `GET /agent/install.sh`, `GET /agent/brpanel-agent?arch=`, `POST /join` (convite + CSR), `GET /tunnel` (upgrade para yamux; só com certificado da CA e impressão digital conhecida) |
 | UDP `wg_port` (padrão 51820) | chave WireGuard | Rede privada `10.77.0.0/24` em estrela com centro neste servidor; pelo túnel o painel também usa as rotas do agente `/v1/exec` (fluxo + trailer `X-Exec-Error`), `/v1/file/mkdir`, `/v1/file/removeall`, `/v1/user`, `/v1/project`, `/v1/wireguard` |
