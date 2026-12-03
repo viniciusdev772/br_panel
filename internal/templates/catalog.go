@@ -335,8 +335,9 @@ var catalog = []Template{
 		Fields: []Field{{Key: "JMAP_SERVER_URL", Label: "Endereço do servidor de e-mail", Min: 10,
 			Hint: "O endereço com https:// do servidor de e-mail, por exemplo https://mail.exemplo.com.br. Em branco, o painel usa o do servidor de e-mail que ele instalou."}},
 		Docker: &DockerPreset{
-			// 1.4.8 is the latest tag of ghcr.io/bulwarkmail/webmail with a version number.
-			Image: "ghcr.io/bulwarkmail/webmail:{{version}}", Version: "1.4.8", VersionHint: "uma tag da imagem ghcr.io/bulwarkmail/webmail, como 1.4.8",
+			// Stalwart 1.x needs Bulwark 1.18.0 or newer (bulwarkmail.org, "Stalwart setup"); 1.22.2
+			// is the latest release (2026-12-02), published on ghcr.io as both 1.22.2 and v1.22.2.
+			Image: "ghcr.io/bulwarkmail/webmail:{{version}}", Version: "1.22.2", VersionHint: "uma tag da imagem ghcr.io/bulwarkmail/webmail, como 1.22.2 (o Stalwart 1.x precisa da 1.18.0 ou mais nova)",
 			Port: 3000,
 			Env:  []EnvVar{{Key: "APP_NAME", Value: "Webmail"}},
 		},

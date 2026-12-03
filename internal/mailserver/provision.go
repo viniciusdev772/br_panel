@@ -151,6 +151,14 @@ func (c *Client) Provision(ctx context.Context, cfg Config) (*Result, error) {
 	c.stepErr(res, "IP real dos visitantes (atrás do Nginx)", func() (string, string, error) {
 		return c.ensureSingleton(ctx, "Http", map[string]any{"clientIpSource": "xForwardedFor"})
 	})
+	// A webmail on another address (the Bulwark template) calls JMAP from the browser: without a
+	// permissive CORS policy it stops at "blocking cross-origin requests". This is the setting
+	// Bulwark documents for Stalwart 1.x (Settings > Network > HTTP > Security). JMAP is
+	// authenticated by header, and Stalwart answers with a wildcard origin and no
+	// Allow-Credentials, so a browser never sends cookies cross-origin under it.
+	c.stepErr(res, "Webmail em outro endereço (CORS)", func() (string, string, error) {
+		return c.ensureSingleton(ctx, "Http", map[string]any{"usePermissiveCors": true})
+	})
 	if cfg.BackupDir != "" {
 		c.stepErr(res, "Backup diário", func() (string, string, error) {
 			return c.ensureSingleton(ctx, "DataRetention", map[string]any{"backupTarget": map[string]any{"@type": "FileSystem", "path": cfg.BackupDir}})
