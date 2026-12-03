@@ -374,6 +374,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/session", s.handleSession)
 	mux.HandleFunc("GET /api/v1/events", s.protected(s.handleEvents))
 	mux.HandleFunc("GET /api/v1/servers", s.protected(s.handleAPIServers))
+	// Modelos prontos (new interface): the catalog with everything the install screen asks.
+	mux.HandleFunc("GET /api/v1/templates", s.protected(s.handleAPITemplateCatalog))
 	mux.HandleFunc("POST /servers/invite", s.protected(s.handleServerInvite))
 	mux.HandleFunc("POST /servers/ssh/check", s.protected(s.handleSSHCheck))
 	mux.HandleFunc("POST /servers/ssh/install", s.protected(s.handleSSHInstall))
