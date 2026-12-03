@@ -10,7 +10,7 @@ import { FormError } from "@/components/form-error";
 import { act, errorText, getJSON } from "@/lib/api";
 import { useSession } from "@/lib/session";
 import type { Detection, GitHubRepo, NewProjectInfo, ServersResponse, TemplateInfo } from "@/lib/types";
-import { ContainerAdvanced, DockerStatus, ImageFields, dockerFields, emptyContainer, imageError, nameFromImage, type ContainerOpts, type DockerSource } from "./docker";
+import { ContainerAdvanced, DockerStatus, composeRemoteText, ImageFields, dockerFields, emptyContainer, imageError, nameFromImage, type ContainerOpts, type DockerSource } from "./docker";
 
 // "Novo projeto" (DESIGN.md, Assistente): one question per screen, the panel detects and the person
 // confirms, and every screen has a "do it later". It ends in the same POST /apps the classic form,
@@ -26,6 +26,7 @@ const basePath: Step[] = ["repo", "detect", "vars", "address", "review"];
 const multiPath: Step[] = ["repo", "detect", "vars", "where", "address", "review"];
 // A ready Docker image has no repository to detect; containers always run on this server for now.
 const imagePath: Step[] = ["image", "vars", "address", "review"];
+const imageMultiPath: Step[] = ["image", "vars", "where", "address", "review"];
 
 const nameRe = /^[a-z][a-z0-9-]{1,31}$/;
 const envKeyRe = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -72,10 +73,13 @@ export default function NewProjectPage() {
   const container = runtime === "docker";
   const imageFlow = container && dSource === "image";
   const severalServers = (servers?.servers.length ?? 0) > 1;
-  const multi = severalServers && !container;
-  const path = imageFlow ? imagePath : multi ? multiPath : basePath;
+  const multi = severalServers;
+  const composeFlow = container && dSource === "compose";
+  // "Automático" never places a container elsewhere (the panel keeps it here) and Compose only runs here.
+  const effNode = (container && node === "auto") || (composeFlow && node !== "local") ? "local" : node;
+  const path = imageFlow ? (multi ? imageMultiPath : imagePath) : multi ? multiPath : basePath;
   const nodeTouched = useRef(false);
-  const remote = multi && node !== "local";
+  const remote = multi && effNode !== "local";
 
   const [repo, setRepo] = useState("");
   const [branch, setBranch] = useState("main");
@@ -194,7 +198,7 @@ export default function NewProjectPage() {
           .map((r) => `${r.key}=${r.value}`)
           .join("\n"),
         auto_deploy: canAutoDeploy && autoDeploy,
-        node: remote ? node : undefined,
+        node: remote ? effNode : undefined,
         ...(container ? dockerFields(dSource, cont, address !== "later") : commandFields()),
       });
       // "Vai rodar em servidor X…" (node=auto) is shown on the progress screen of the project page.
@@ -243,7 +247,7 @@ export default function NewProjectPage() {
         <ImageStep
           o={cont}
           set={setContainer}
-          severalServers={severalServers}
+          remote={remote}
           onBack={() => setStep("kind")}
           onNext={() => {
             if (!nameEdited) setName(freeName(nameFromImage(cont.image) || "projeto", taken));
@@ -300,19 +304,19 @@ export default function NewProjectPage() {
           }}
           opts={cont}
           setOpts={setContainer}
-          severalServers={severalServers}
+          remote={remote}
         />
       )}
 
       {step === "vars" && <VarsStep env={env} setEnv={setEnv} onBack={() => setStep(imageFlow ? "image" : "detect")} onNext={() => setStep(multi ? "where" : "address")} />}
 
-      {step === "where" && servers && <WhereStep servers={servers} node={node} setNode={(n) => { nodeTouched.current = true; setNode(n); }} onBack={() => setStep("vars")} onNext={() => setStep("address")} />}
+      {step === "where" && servers && <WhereStep servers={servers} node={effNode} container={container} compose={composeFlow} build={container && dSource === "dockerfile"} setNode={(n) => { nodeTouched.current = true; setNode(n); }} onBack={() => setStep("vars")} onNext={() => setStep("address")} />}
 
       {step === "address" && (
         <AddressStep
           autoBase={remote ? "" : (info?.auto_base ?? "")}
           remote={remote}
-          autoNode={node === "auto"}
+          autoNode={effNode === "auto"}
           name={name}
           address={address}
           setAddress={setAddress}
@@ -342,7 +346,7 @@ export default function NewProjectPage() {
           address={address}
           domain={domain}
           autoBase={info?.auto_base ?? ""}
-          nodeName={remote ? (node === "auto" ? "Automático" : node) : ""}
+          nodeName={remote ? (effNode === "auto" ? "Automático" : effNode) : ""}
           multi={multi}
           canAutoDeploy={canAutoDeploy}
           autoDeploy={autoDeploy}
@@ -440,7 +444,7 @@ function KindStep({ kind, setKind, onNext }: { kind: string; setKind: (k: string
 
 // ---- ready Docker image ----
 
-function ImageStep({ o, set, severalServers, onBack, onNext }: { o: ContainerOpts; set: (p: Partial<ContainerOpts>) => void; severalServers: boolean; onBack: () => void; onNext: () => void }) {
+function ImageStep({ o, set, remote, onBack, onNext }: { o: ContainerOpts; set: (p: Partial<ContainerOpts>) => void; remote: boolean; onBack: () => void; onNext: () => void }) {
   const [tried, setTried] = useState(false);
   const next = () => {
     setTried(true);
@@ -450,8 +454,7 @@ function ImageStep({ o, set, severalServers, onBack, onNext }: { o: ContainerOpt
     <StepFrame title="Qual imagem você quer rodar?" lead="O painel baixa a imagem, sobe o contêiner ao lado da versão atual e só troca quando ele estiver saudável." onBack={onBack} action={<Next onPress={next} />}>
       <DockerStatus />
       <ImageFields o={o} set={set} tried={tried} />
-      {severalServers && <p className="text-[13px] text-muted">Contêineres rodam só neste servidor por enquanto.</p>}
-      <ContainerAdvanced o={o} set={set} />
+      <ContainerAdvanced o={o} set={set} remote={remote} />
     </StepFrame>
   );
 }
@@ -640,7 +643,7 @@ function DetectStep(p: {
   setContainer: (on: boolean) => void;
   opts: ContainerOpts;
   setOpts: (p: Partial<ContainerOpts>) => void;
-  severalServers: boolean;
+  remote: boolean;
 }) {
   const { det } = p;
   const [chosen, setChosen] = useState("");
@@ -783,7 +786,6 @@ function DetectStep(p: {
           <p className="text-[13px] text-muted">
             O repositório tem {dockerHint.source === "compose" ? `o arquivo ${dockerHint.file}` : "um Dockerfile"}.
             {p.container ? " Os comandos de build e início abaixo não são usados." : " Ligue para usá-lo no lugar dos comandos detectados."}
-            {p.container && p.severalServers ? " Contêineres rodam só neste servidor por enquanto." : ""}
           </p>
           {p.container && (
             <>
@@ -795,7 +797,7 @@ function DetectStep(p: {
                   <Description>Em branco, o painel usa a do EXPOSE do Dockerfile.</Description>
                 </TextField>
               )}
-              <ContainerAdvanced o={p.opts} set={p.setOpts} />
+              <ContainerAdvanced o={p.opts} set={p.setOpts} remote={p.remote} />
             </>
           )}
         </div>
@@ -999,32 +1001,61 @@ function AddressStep({
 
 // ---- where it runs (only with more than one server) ----
 
-function WhereStep({ servers, node, setNode, onBack, onNext }: { servers: ServersResponse; node: string; setNode: (n: string) => void; onBack: () => void; onNext: () => void }) {
+function WhereStep({
+  servers,
+  node,
+  container,
+  compose,
+  build,
+  setNode,
+  onBack,
+  onNext,
+}: {
+  servers: ServersResponse;
+  node: string;
+  container: boolean;
+  compose: boolean;
+  build: boolean;
+  setNode: (n: string) => void;
+  onBack: () => void;
+  onNext: () => void;
+}) {
+  const auto = {
+    value: "auto",
+    title: "Automático",
+    icon: Sparkles,
+    recommended: servers.servers.some((s) => !s.local && s.online),
+    text: "O painel escolhe o servidor com mais memória livre na hora de publicar e avisa qual foi. Não dá para usar o endereço temporário.",
+  };
+  const list = servers.servers.map((s) => {
+    const blocked = compose && !s.local;
+    return {
+      value: s.local ? "local" : s.name,
+      title: s.local ? "Este servidor" : s.name,
+      icon: Server,
+      recommended: s.local && !servers.servers.some((o) => !o.local && o.online),
+      disabled: !s.online || blocked,
+      text: blocked
+        ? composeRemoteText
+        : !s.online
+          ? "Sem contato agora: o painel não consegue publicar nele até o servidor voltar."
+          : s.local
+            ? "Onde o painel roda."
+            : [s.public_ip, s.hostname].filter(Boolean).join(" · ") || "Servidor ligado ao painel.",
+    };
+  });
   return (
-    <StepFrame title="Onde vai rodar?" lead="Escolha em qual servidor o projeto vai ficar. Depois de publicado, ele não muda de servidor." onBack={onBack} action={<Next onPress={onNext} />}>
-      <Choice
-        name="servidor"
-        labelledBy="passo"
-        value={node}
-        onChange={setNode}
-        options={[
-          {
-            value: "auto",
-            title: "Automático",
-            icon: Sparkles,
-            recommended: servers.servers.some((s) => !s.local && s.online),
-            text: "O painel escolhe o servidor com mais memória livre na hora de publicar e avisa qual foi. Não dá para usar o endereço temporário.",
-          },
-          ...servers.servers.map((s) => ({
-          value: s.local ? "local" : s.name,
-          title: s.local ? "Este servidor" : s.name,
-          icon: Server,
-          recommended: s.local && !servers.servers.some((o) => !o.local && o.online),
-          disabled: !s.online,
-          text: !s.online ? "Sem contato agora: o painel não consegue publicar nele até o servidor voltar." : s.local ? "Onde o painel roda." : [s.public_ip, s.hostname].filter(Boolean).join(" · ") || "Servidor ligado ao painel.",
-        })),
-        ]}
-      />
+    <StepFrame
+      title="Onde vai rodar?"
+      lead="Escolha em qual servidor o projeto vai ficar. Depois de publicado, dá para mudar em Mover, na página do projeto."
+      onBack={onBack}
+      action={<Next onPress={onNext} />}
+    >
+      <Choice name="servidor" labelledBy="passo" value={node} onChange={setNode} options={container ? list : [auto, ...list]} />
+      {container && !compose && <p className="text-[13px] text-muted">Contêineres só vão para um servidor escolhido: o modo Automático não vale para eles.</p>}
+      {build && node !== "local" && (
+        <p className="text-[13px] text-muted">Construir a imagem em outro servidor exige o usuário das apps (Configurações). Se faltar, o painel avisa ao publicar.</p>
+      )}
     </StepFrame>
   );
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { Button, Spinner } from "@heroui/react";
+import { Alert, Button, Spinner } from "@heroui/react";
 import { useState } from "react";
 import useSWR from "swr";
 import { FormError } from "@/components/form-error";
@@ -11,8 +11,8 @@ import type { AppDetail, ServersResponse } from "@/lib/types";
 import { appPath } from "./config";
 
 /**
- * MoveApp moves the project to another linked server (POST /apps/{name}/move). The panel refuses
- * what cannot move (Docker with build, templates, kept folders…) and says why; when it accepts, the
+ * MoveApp moves the project to another linked server (POST /apps/{name}/move). Kept folders, Docker
+ * and templates move too; only a Compose app is refused (and the panel says why). When it accepts, the
  * project is published on the new server and only then leaves the old one, which the progress
  * block above the tabs follows.
  */
@@ -26,6 +26,10 @@ export function MoveApp({ app, refresh }: { app: AppDetail; refresh: () => unkno
   const [done, setDone] = useState("");
 
   if (!data || choices.length === 0) return null;
+  const hasFolders = app.mounts.some((m) => m.kind === "volume" || m.kind === "bind");
+  const hasBind = app.mounts.some((m) => m.kind === "bind");
+  const compose = app.runtime === "docker" && app.source === "compose";
+  const composeText = "Apps Docker com origem Compose ainda só funcionam em \"Este servidor\". Para usar outro servidor, crie o projeto de novo lá com imagem, Dockerfile ou detecção automática.";
   const target = choices.some((c) => c.id === to) ? to : choices[0].id;
 
   const move = async () => {
@@ -49,13 +53,34 @@ export function MoveApp({ app, refresh }: { app: AppDetail; refresh: () => unkno
   return (
     <Section
       title="Mover para outro servidor"
-      help={`Hoje o projeto está em ${app.node ? app.node : "este servidor"}. Ele é publicado no servidor novo e só depois sai do antigo, sem tirar o site do ar. Bancos de dados não vão junto.`}
+      help={`Hoje o projeto está em ${app.node ? app.node : "este servidor"}. Ele é publicado no servidor novo e só depois sai do antigo, sem tirar o site do ar. Bancos de dados não vão junto. Projetos com contêiner e modelos prontos também podem mudar.`}
     >
       <div className="flex max-w-[520px] flex-col gap-4">
+        {compose && (
+          <Alert status="warning">
+            <Alert.Indicator />
+            <Alert.Content>
+              <Alert.Title>Este projeto não muda de servidor</Alert.Title>
+              <Alert.Description>{composeText}</Alert.Description>
+            </Alert.Content>
+          </Alert>
+        )}
+        {hasFolders && !compose && (
+          <Alert status="warning">
+            <Alert.Indicator />
+            <Alert.Content>
+              <Alert.Title>O projeto fica parado durante a cópia</Alert.Title>
+              <Alert.Description>
+                A aplicação fica parada enquanto as pastas são copiadas; a cópia é conferida e a pasta antiga só é apagada depois que tudo der certo.
+                {hasBind && " As \"pastas do servidor\" não são copiadas: elas precisam existir no servidor de destino, com o mesmo caminho."}
+              </Alert.Description>
+            </Alert.Content>
+          </Alert>
+        )}
         <ServerSelect label="Servidor de destino" value={target} onChange={setTo} choices={choices} />
         <FormError message={error} />
         <div className="flex flex-wrap items-center gap-3">
-          <Button variant="secondary" onPress={move} isPending={busy}>
+          <Button variant="secondary" onPress={move} isPending={busy} isDisabled={compose}>
             {({ isPending }) => (
               <>
                 {isPending && <Spinner size="sm" color="current" />}
