@@ -173,6 +173,20 @@ serviço: não há `--replicas` nem autoscale. Se a versão nova não subir, a a
 | `templates show ID` | O que instala, o que precisa e o que fazer depois | | `brpanel templates show n8n` |
 | `templates install ID` | Instala como app nova | `--name NOME`, `--domain DOMINIO`, `--version VERSAO`, `--api-domain DOMINIO` (MinIO: domínio da API S3), `--field CHAVE=VALOR` (respostas do template; repita), `--runtime systemd|docker`, `--wait`, `--timeout SEGUNDOS` | `brpanel templates install vaultwarden --domain senhas.example.com --runtime docker --wait` · `brpanel templates install minio --domain minio.example.com --api-domain s3.example.com --wait` · `brpanel templates install grafana --field GF_SECURITY_ADMIN_USER=ana --wait` |
 
+## Servidor de e-mail (modelo Stalwart)
+
+Só para apps instaladas pelo modelo `stalwart` (`brpanel templates install stalwart --domain mail.SEU-DOMINIO --field PUBLISH_CONFIRM=true`, que abre as portas 25, 465, 587 e 993 para a internet). O que só o dono pode fazer (PTR no provedor, liberar a porta 25 de saída ou usar relay) aparece na conferência de `mail status`.
+
+| Comando | Para quê | Opções | Exemplo |
+|---|---|---|---|
+| `mail status NOME` | Registros de DNS para criar e a lista de conferência até a nota 10 (DNS, PTR, porta 25 de saída, certificado, MTA-STS), cada item com o que fazer | `--force` (confere de novo agora; sem isso vale a conferência de 1 minuto atrás), `--records` (só os registros) | `brpanel mail status email --force` |
+| `mail provision NOME` | Configura o servidor (domínio, DKIM, porta 587, relatórios, MTA-STS em teste, backup); pode rodar de novo; a senha de postmaster@ aparece uma vez | | `brpanel mail provision email` |
+| `mail accounts NOME` | Lista as caixas de e-mail | | `brpanel mail accounts email` |
+| `mail account-add NOME CAIXA` | Cria a caixa; a senha aparece **uma vez** (é segredo, não repita na conversa) | `--password-stdin` (lê a senha da entrada padrão; sem ela o painel gera uma) | `brpanel mail account-add email ana` |
+| `mail account-remove NOME CAIXA` | Apaga a caixa e as mensagens (postmaster não se apaga) | `--yes` obrigatório | `brpanel mail account-remove email ana --yes` |
+| `mail dns NOME` | Cria os registros de DNS na Cloudflare (nunca apaga; não cria PTR); exige a integração Cloudflare ligada | | `brpanel mail dns email` |
+| `mail extras NOME` | Adiciona mta-sts.DOMINIO à app para servir a política MTA-STS | `--autoconfig` (também autoconfig e autodiscover) | `brpanel mail extras email --autoconfig` |
+
 ## Acesso remoto e tokens
 
 | Comando | Para quê | Opções | Exemplo |
