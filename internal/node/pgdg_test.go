@@ -68,12 +68,12 @@ func TestInstallPackagesAddsPGDG(t *testing.T) {
 		t.Error("chave embutida não foi gravada")
 	}
 	joined := strings.Join(rec.calls, "\n")
-	for _, w := range []string{"apt-get update", "env DEBIAN_FRONTEND=noninteractive apt-get install -y postgresql-18 postgresql-18-pgvector", "systemctl disable --now postgresql"} {
+	for _, w := range []string{"DPkg::Lock::Timeout=600", "env DEBIAN_FRONTEND=noninteractive apt-get", "install -y postgresql-18 postgresql-18-pgvector", "systemctl disable --now postgresql"} {
 		if !strings.Contains(joined, w) {
 			t.Errorf("faltou %q em:\n%s", w, joined)
 		}
 	}
-	if strings.Count(joined, "apt-get update") != 2 {
+	if strings.Count(joined, " update") != 2 {
 		t.Errorf("update antes e depois da fonte nova:\n%s", joined)
 	}
 }

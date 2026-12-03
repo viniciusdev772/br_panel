@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"regexp"
 
-	"github.com/viniciusdev772/br_panel/internal/execx"
 	"github.com/viniciusdev772/br_panel/internal/nodeenv"
 )
 
@@ -24,10 +23,13 @@ const (
 	RuntimeGo     = "go"
 )
 
-// runtimeApt are the apt packages of the runtimes that come from the distribution.
-var runtimeApt = map[string][]string{
-	RuntimePython: {"python3", "python3-venv", "python3-pip"},
-	RuntimeGo:     {"golang-go"},
+// runtimePkgs are the packages of the runtimes that come from the distribution, by package manager.
+var runtimePkgs = map[string]PkgNames{
+	RuntimePython: {
+		Apt: []string{"python3", "python3-venv", "python3-pip"}, Dnf: []string{"python3", "python3-pip"},
+		Zypper: []string{"python3", "python3-pip"}, Apk: []string{"python3", "py3-pip"}, Pacman: []string{"python", "python-pip"},
+	},
+	RuntimeGo: {Apt: []string{"golang-go"}, Dnf: []string{"golang"}, Zypper: []string{"go"}, Apk: []string{"go"}, Pacman: []string{"go"}},
 }
 
 // RuntimeReq is the body of PathRuntime.
@@ -83,11 +85,7 @@ func (Local) InstallRuntime(ctx context.Context, log io.Writer, q RuntimeReq) er
 		in := nodeenv.New(filepath.Join(q.DataDir, "nvm"), func() string { return user }, func() string { return q.Version })
 		return in.Ensure(ctx, log)
 	}
-	if err := execx.Run(ctx, log, "apt-get", "update"); err != nil {
-		return err
-	}
-	args := append([]string{"DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y"}, runtimeApt[q.Name]...)
-	return execx.Run(ctx, log, "env", args...)
+	return LocalSysPkgs(log).Install(ctx, runtimePkgs[q.Name])
 }
 
 // InstallRuntime implements Runtimer. The output comes back when the install finishes.

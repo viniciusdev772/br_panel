@@ -102,5 +102,5 @@ func ensurePGDG(ctx context.Context, log io.Writer, names []string) error {
 	if err := os.WriteFile(pgdgListPath, []byte(line), 0o644); err != nil {
 		return err
 	}
-	return runCmd(ctx, log, "apt-get", "update")
+	return runCmd(ctx, log, "apt-get", append(append([]string{}, aptOpts...), "update")...)
 }

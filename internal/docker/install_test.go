@@ -125,14 +125,14 @@ func TestInstallArgvSequenceAndFiles(t *testing.T) {
 	got := strings.Join(sh.log(), "\n")
 	order := []string{
 		"dpkg -s docker.io", "dpkg -s containerd.io", "dpkg -s containerd", "dpkg -s podman-docker",
-		"apt-get update", "apt-get install -y ca-certificates curl",
+		"DPkg::Lock::Timeout=600", "--force-confold update", "--force-confold install -y ca-certificates curl gnupg",
 		"install -m 0755 -d " + root + "/etc/apt/keyrings",
 		"curl -fsSL -o " + root + "/etc/apt/keyrings/docker.asc https://download.docker.com/linux/ubuntu/gpg",
 		"gpg --show-keys --with-colons " + root + "/etc/apt/keyrings/docker.asc",
 		"chmod a+r " + root + "/etc/apt/keyrings/docker.asc",
 		"dpkg --print-architecture",
-		"apt-get update",
-		"apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin",
+		"--force-confold update",
+		"--force-confold install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin",
 		"dockerd --validate",
 		"systemctl enable --now docker",
 		"systemctl restart docker",
@@ -203,9 +203,55 @@ func TestInstallRefusesConflictingPackageWithoutRemoving(t *testing.T) {
 	}
 }
 
+// Rocky Linux: Docker's CentOS repository, its key checked before rpm trusts it, nothing removed.
+func TestInstallRPMDistro(t *testing.T) {
+	sh := installShims(t, dockerRPMKeyFingerprint, map[string]string{
+		"rpm":  "[ \"$1\" = -q ] && exit 1; exit 0",
+		"dnf":  "",
+		"curl": "while [ $# -gt 0 ]; do if [ \"$1\" = -o ]; then case \"$2\" in *.repo) printf '[docker-ce-stable]\\nbaseurl=https://download.docker.com/linux/centos/x\\ngpgcheck=1\\n' > \"$2\";; *) echo key > \"$2\";; esac; fi; shift; done",
+	})
+	root := t.TempDir()
+	var buf bytes.Buffer
+	in := fakeInstaller(t, root, "ID=\"rocky\"\nID_LIKE=\"rhel centos fedora\"\nVERSION_ID=\"9.4\"\n", &buf)
+	err := in.Install(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "não respondeu") {
+		t.Fatalf("err = %v\n%s", err, buf.String())
+	}
+	got := strings.Join(sh.log(), "\n")
+	pos := 0
+	for _, want := range []string{
+		"rpm -q podman-docker",
+		"curl -fsSL --proto =https -o " + root + "/etc/pki/rpm-gpg/docker-ce.asc https://download.docker.com/linux/centos/gpg",
+		"gpg --show-keys --with-colons " + root + "/etc/pki/rpm-gpg/docker-ce.asc",
+		"rpm --import " + root + "/etc/pki/rpm-gpg/docker-ce.asc",
+		"https://download.docker.com/linux/centos/docker-ce.repo",
+		"dnf -y install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin",
+		"systemctl enable --now docker",
+	} {
+		i := strings.Index(got[pos:], want)
+		if i < 0 {
+			t.Fatalf("faltou %q (na ordem) em:\n%s", want, got)
+		}
+		pos += i + len(want)
+	}
+	if strings.Contains(got, "remove") || strings.Contains(got, "apt-get") {
+		t.Errorf("nada de apt nem remoção:\n%s", got)
+	}
+
+	// A key with another fingerprint stops everything before rpm trusts it.
+	sh = installShims(t, dockerKeyFingerprint, map[string]string{"rpm": "[ \"$1\" = -q ] && exit 1; exit 0", "dnf": ""})
+	in = fakeInstaller(t, t.TempDir(), "ID=fedora\nVERSION_ID=41\n", &bytes.Buffer{})
+	if err := in.Install(context.Background()); err == nil || !strings.Contains(err.Error(), "impressão digital") {
+		t.Fatalf("chave errada: %v", err)
+	}
+	if got := strings.Join(sh.log(), "\n"); strings.Contains(got, "rpm --import") || strings.Contains(got, "dnf -y install") {
+		t.Errorf("não deveria confiar na chave nem instalar:\n%s", got)
+	}
+}
+
 func TestInstallUnsupportedDistro(t *testing.T) {
 	sh := installShims(t, dockerKeyFingerprint, nil)
-	in := fakeInstaller(t, t.TempDir(), "ID=fedora\n", &bytes.Buffer{})
+	in := fakeInstaller(t, t.TempDir(), "ID=arch\n", &bytes.Buffer{})
 	err := in.Install(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "Ubuntu e Debian") {
 		t.Fatalf("err = %v", err)
