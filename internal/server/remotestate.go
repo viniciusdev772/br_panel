@@ -87,7 +87,7 @@ func (s *Server) appState(a store.App) string {
 	if !a.Remote() {
 		return s.dep.State(a)
 	}
-	if s.hub == nil || !s.hub.Online(a.Node) {
+	if hub := s.currentHub(); hub == nil || !hub.Online(a.Node) {
 		return "unknown"
 	}
 	return s.remote.get(a.Name, remoteStateWait, func() string { return s.dep.State(a) })

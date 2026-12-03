@@ -213,6 +213,25 @@ func TestRemoteAppWithDomainUsesThePrivateNetwork(t *testing.T) {
 	}
 }
 
+// A database of the panel's server listens on its loopback: an app on another server that names it
+// must not start with the literal ${{...}} text (nor with 127.0.0.1, its own machine).
+func TestRemoteAppRefusesDatabaseItCannotReach(t *testing.T) {
+	d, st, _, _ := remoteDeployer(t)
+	if err := st.CreateDatabase(store.Database{Name: "pg", Kind: "postgres", Port: 5432, Username: "u", Password: "senha-de-exemplo", DBName: "app"}); err != nil {
+		t.Fatal(err)
+	}
+	remote := store.App{Name: "api", Port: 3001, Node: "srv2", Env: "DATABASE_URL=${{pg.URL}}"}
+	if _, err := d.buildEnv(remote, false); err == nil || !strings.Contains(err.Error(), "pg.URL") {
+		t.Fatalf("a referência que não alcança o servidor deveria falhar o deploy: %v", err)
+	}
+	local := remote
+	local.Node = ""
+	env, err := d.buildEnv(local, false)
+	if err != nil || !slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "DATABASE_URL=postgres") }) {
+		t.Fatalf("neste servidor a referência continua resolvida: %v %v", err, env)
+	}
+}
+
 func TestRemoteDeployRefusals(t *testing.T) {
 	d, st, _, _ := remoteDeployer(t)
 	base := store.App{Name: "api", Repo: "https://github.com/o/r", Branch: "main", StartCmd: "x", Port: 3001, Node: "srv2"}

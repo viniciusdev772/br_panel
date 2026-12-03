@@ -156,6 +156,9 @@ type Deployer struct {
 	volMu   sync.Mutex // guards the volume backup/restore running on each app
 	volBusy map[string]string
 
+	moveMu sync.Mutex      // guards moves
+	moves  map[string]bool // apps being moved between servers: deleting them waits (see Remove)
+
 	dk      dockerRuntime // container backend state: cached list, test timings
 	jobOnce sync.Once     // scheduled tasks (jobs.go)
 	jobSt   *jobState
@@ -262,8 +265,17 @@ func (d *Deployer) envPairs(a store.App) ([][2]string, error) {
 	}
 	dbs := d.Store.ListDatabases()
 	target := dbengine.TargetForNode(a.Node, d.Store.ListNodes())
+	var unknown []string
 	for i := range kv {
-		kv[i][1], _ = dbengine.ResolveFor(kv[i][1], dbs, target)
+		var u []string
+		kv[i][1], u = dbengine.ResolveFor(kv[i][1], dbs, target)
+		unknown = append(unknown, u...)
+	}
+	if len(unknown) > 0 && a.Remote() {
+		// On another server an unresolved ${{db.VAR}} would reach the app as literal text (a
+		// database of the panel's server listens on its loopback only, and one outside the private
+		// network has no address there): say so instead of starting a misconfigured app.
+		return nil, fmt.Errorf("as referências %s não alcançam o servidor %s: o banco precisa estar no mesmo servidor da aplicação ou num servidor da rede privada", strings.Join(unknown, ", "), a.Node)
 	}
 	return kv, nil
 }
@@ -374,6 +386,12 @@ func (d *Deployer) start(name, reason string, opts startOpts) bool {
 	ctx, cancel := context.WithCancel(context.Background())
 	run := d.beginRun(name, cancel)
 	go func() {
+		// A move always reports its outcome, even when the run ends before the deploy starts (the
+		// log could not be opened, the app was deleted while waiting): a drain waits on it.
+		var moveErr error = errMoveNotStarted
+		if opts.move != nil && opts.move.done != nil {
+			defer func() { opts.move.done(moveErr) }()
+		}
 		// A push that arrived during this deploy triggers one more run afterwards.
 		defer func() {
 			if d.takePending(name) {
@@ -407,20 +425,18 @@ func (d *Deployer) start(name, reason string, opts startOpts) bool {
 		defer stop()
 		var mv moveState
 		moving := opts.move != nil
-		var runErr error
-		if moving && opts.move.done != nil {
-			defer func() { opts.move.done(runErr) }()
-		}
 		if moving {
-			if mv, runErr = d.beginMove(a, opts.move.to, lf); runErr != nil {
-				fmt.Fprintf(lf, "\n== FALHOU: %v ==\n", runErr)
+			var err error
+			if mv, err = d.beginMove(a, opts.move.to, lf); err != nil {
+				moveErr = err
+				fmt.Fprintf(lf, "\n== FALHOU: %v ==\n", err)
 				d.Store.FinishDeploy(name, false)
 				return
 			}
 			a = mv.cur
 		}
 		if err := d.deploy(ctx, a, lf, opts); err != nil {
-			runErr = err
+			moveErr = err
 			if moving {
 				d.abortMove(mv, lf)
 			}
@@ -436,6 +452,7 @@ func (d *Deployer) start(name, reason string, opts startOpts) bool {
 		if moving {
 			d.finishMove(mv, lf)
 		}
+		moveErr = nil
 		fmt.Fprintf(lf, "\n== deploy concluído ==\n")
 		d.Store.FinishDeploy(name, true)
 		d.Store.AddEventT(store.TopicDeployOK, "info", "deploy", name, "Deploy concluído")
@@ -556,7 +573,7 @@ func (d *Deployer) deploy(ctx context.Context, a store.App, log io.Writer, opts 
 
 	rc := &runCtx{app: a, env: env, src: src, proj: proj, useCache: useCache, log: log, clean: opts.clean}
 	rc.mounts = func() (mountSetup, error) { return d.prepareMounts(ctx, rc.app) }
-	rc.publish = func(ctx context.Context) error { return d.publishApp(ctx, rc.app, log) }
+	rc.publish = func(ctx context.Context) error { return d.publishStep(ctx, rc.app, log, opts) }
 
 	be := d.backendFor(a)
 	if a.IsDocker() {
@@ -835,6 +852,11 @@ func writeFile(path, content string, mode os.FileMode) error {
 // Remove stops the service and deletes the app, its files, unit and vhost. The volumes and the
 // stored files go too; the screen asks for confirmation before calling this.
 func (d *Deployer) Remove(name string) error {
+	// A move between servers is not cancelled: undoing it (abortMove) can take minutes on a slow
+	// server and would put the old instances and the vhost back after the app is gone.
+	if d.Moving(name) {
+		return errors.New("a aplicação está mudando de servidor; espere a mudança terminar e exclua de novo")
+	}
 	// Deleting never waits for a deploy: drop the queued re-run, stop the one in progress (and its
 	// build processes) and only then take the files away from under it.
 	d.takePending(name)

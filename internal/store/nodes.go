@@ -140,7 +140,7 @@ func (s *Store) PendingInvites() []string {
 func (s *Store) AddNode(n Node) error {
 	_, err := s.db.Exec(`INSERT INTO nodes(name, cert_fp, public_ip, hostname, os, arch, version, created_at, last_seen)
 		VALUES(?,?,?,?,?,?,?,?,?)
-		ON CONFLICT(name) DO UPDATE SET cert_fp=excluded.cert_fp, public_ip=excluded.public_ip, hostname=excluded.hostname,
+		ON CONFLICT(name) DO UPDATE SET cert_fp=excluded.cert_fp, prev_cert_fp='', public_ip=excluded.public_ip, hostname=excluded.hostname,
 			os=excluded.os, arch=excluded.arch, version=excluded.version, last_seen=excluded.last_seen`,
 		n.Name, n.CertFP, n.PublicIP, n.Hostname, n.OS, n.Arch, n.Version, n.Created.Unix(), n.LastSeen.Unix())
 	return err
@@ -152,10 +152,15 @@ func (s *Store) TouchNode(name, ip, hostname, version string, seen time.Time) {
 		ip, ip, hostname, version, seen.Unix(), name)
 }
 
-// RenewNode replaces the certificate fingerprint of a server in one statement: it only succeeds
-// while oldFP is still the current one, so a removed server or a concurrent renewal cannot win.
+// RenewNode records a new certificate fingerprint for a server in one statement. The certificate the
+// agent proved itself with stays valid (as prev_cert_fp) until the new one is first used
+// (ConfirmCert): if the reply with the new certificate is lost, the agent still holds the old one and
+// must not be locked out. Renewing again from that previous certificate is allowed; from any other
+// fingerprint it fails, so a removed server or a concurrent renewal cannot win.
 func (s *Store) RenewNode(name, oldFP, newFP string) error {
-	res, err := s.db.Exec(`UPDATE nodes SET cert_fp = ? WHERE name = ? AND cert_fp = ?`, newFP, name, oldFP)
+	res, err := s.db.Exec(`UPDATE nodes
+		SET prev_cert_fp = CASE WHEN cert_fp = ? THEN cert_fp ELSE prev_cert_fp END, cert_fp = ?
+		WHERE name = ? AND (cert_fp = ? OR (prev_cert_fp <> '' AND prev_cert_fp = ?))`, oldFP, newFP, name, oldFP, oldFP)
 	if err != nil {
 		return err
 	}
@@ -165,9 +170,22 @@ func (s *Store) RenewNode(name, oldFP, newFP string) error {
 	return nil
 }
 
-// NodeByFP finds the server whose agent holds the certificate with this fingerprint.
+// ConfirmCert retires the previous certificate of a server once the agent connects with the current
+// one (fp): from then on only the new certificate works.
+func (s *Store) ConfirmCert(name, fp string) {
+	_, _ = s.db.Exec(`UPDATE nodes SET prev_cert_fp = '' WHERE name = ? AND cert_fp = ? AND prev_cert_fp <> ''`, name, fp)
+}
+
+// NodeByFP finds the server whose agent holds the certificate with this fingerprint: the current
+// one, or the previous one while a renewal is not yet confirmed.
 func (s *Store) NodeByFP(fp string) (Node, bool) {
-	return s.nodeWhere(`cert_fp = ?`, fp)
+	if fp == "" {
+		return Node{}, false
+	}
+	if n, ok := s.nodeWhere(`cert_fp = ?`, fp); ok {
+		return n, true
+	}
+	return s.nodeWhere(`prev_cert_fp = ?`, fp)
 }
 
 // GetNode returns one server.

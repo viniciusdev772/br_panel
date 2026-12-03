@@ -25,6 +25,9 @@ type moveOp struct {
 	done func(error) // called once, with the outcome of the whole move
 }
 
+// errMoveNotStarted is the outcome of a move whose deploy ended before it could begin.
+var errMoveNotStarted = errors.New("a mudança foi cancelada antes de começar (a aplicação foi excluída ou o log do deploy não abriu)")
+
 // moveState is what a move remembers between its steps.
 type moveState struct {
 	old, cur store.App
@@ -81,7 +84,9 @@ func (d *Deployer) Move(name, to string, done func(error)) error {
 	if err := d.CheckMove(a, to); err != nil {
 		return err
 	}
-	if !d.backendFor(a).published(a) && a.LastDeploy.IsZero() {
+	// A first deploy still running has written nothing yet but would go on on the old server:
+	// it takes the normal path below, which refuses while a deploy runs.
+	if !d.backendFor(a).published(a) && a.LastDeploy.IsZero() && a.Status != store.StatusDeploying {
 		if err := d.Store.SetNode(name, to); err != nil {
 			return err
 		}
@@ -91,10 +96,46 @@ func (d *Deployer) Move(name, to string, done func(error)) error {
 		}
 		return nil
 	}
-	if !d.start(name, "mudança para "+serverLabel(to), startOpts{move: &moveOp{to: to, done: done}}) {
+	if !d.markMoving(name, true) {
+		return errors.New("esta aplicação já está mudando de servidor; espere terminar")
+	}
+	// The start goroutine always calls done (deploy.go), so the mark is always cleared.
+	finish := func(err error) {
+		d.markMoving(name, false)
+		if done != nil {
+			done(err)
+		}
+	}
+	if !d.start(name, "mudança para "+serverLabel(to), startOpts{move: &moveOp{to: to, done: finish}}) {
+		d.markMoving(name, false)
 		return errors.New("há um deploy desta aplicação em andamento; espere terminar e tente de novo")
 	}
 	return nil
+}
+
+// markMoving sets or clears the "being moved" mark of an app; setting fails when it is already set.
+func (d *Deployer) markMoving(name string, on bool) bool {
+	d.moveMu.Lock()
+	defer d.moveMu.Unlock()
+	if d.moves == nil {
+		d.moves = map[string]bool{}
+	}
+	if !on {
+		delete(d.moves, name)
+		return true
+	}
+	if d.moves[name] {
+		return false
+	}
+	d.moves[name] = true
+	return true
+}
+
+// Moving reports whether the app is being moved between servers right now.
+func (d *Deployer) Moving(name string) bool {
+	d.moveMu.Lock()
+	defer d.moveMu.Unlock()
+	return d.moves[name]
 }
 
 func serverLabel(n string) string {
@@ -116,6 +157,34 @@ func (d *Deployer) beginMove(a store.App, to string, log io.Writer) (moveState, 
 	}
 	fmt.Fprintf(log, "movendo de %s para %s: a aplicação antiga continua no ar até a nova responder\n", serverLabel(a.Node), serverLabel(to))
 	return moveState{old: a, cur: cur}, nil
+}
+
+// publishStep is the nginx step of a deploy. In a move it first waits for the new instances: a
+// deploy succeeds even when the app crashes at start, and a move must not point the site at a
+// broken copy and then remove the one that works.
+func (d *Deployer) publishStep(ctx context.Context, a store.App, log io.Writer, opts startOpts) error {
+	if opts.move != nil {
+		if err := d.moveReady(ctx, a); err != nil {
+			return err
+		}
+	}
+	return d.publishApp(ctx, a, log)
+}
+
+// moveReady checks that every instance of an app with a domain answers on its port on the
+// destination. An app without a domain may be a worker that never listens: it is not judged.
+func (d *Deployer) moveReady(ctx context.Context, a store.App) error {
+	if a.Domain == "" || a.Port == 0 {
+		return nil
+	}
+	srv, host := d.serverFor(a), d.instanceHost(a)
+	wait := max(d.watchTimes.site, instanceReadyTimeout)
+	for k := 0; k < max(a.Replicas, 1); k++ {
+		if !srv.Listening(ctx, host, a.InstancePort(k), wait) {
+			return fmt.Errorf("a instância %d não respondeu na porta %d em %s; o site continua no servidor antigo. Confira se o app escuta em $HOST:$PORT", k, a.InstancePort(k), serverLabel(a.Node))
+		}
+	}
+	return nil
 }
 
 // abortMove puts the app back on its old server and removes what the failed deploy started on the

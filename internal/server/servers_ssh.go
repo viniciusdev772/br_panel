@@ -227,9 +227,11 @@ func (s *Server) handleSSHInstall(w http.ResponseWriter, r *http.Request) {
 		bad(code, m)
 		return
 	}
-	cmd := s.hub.InstallCommandRoot(inv.addr, inv.token)
+	cmd := s.currentHub().InstallCommandRoot(inv.addr, inv.token)
 
-	ctx, cancel := context.WithTimeout(r.Context(), sshInstallTimeout)
+	// Detached from the request: a closed tab must not cut the installation halfway (the agent
+	// half-installed, the invitation spent); only the time limit ends it.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), sshInstallTimeout)
 	defer cancel()
 	rc := http.NewResponseController(w)
 	_ = rc.SetWriteDeadline(time.Now().Add(sshInstallTimeout + 10*time.Second))

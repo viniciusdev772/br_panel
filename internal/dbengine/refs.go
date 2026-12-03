@@ -89,6 +89,7 @@ func TargetForNode(node string, nodes []store.Node) Target {
 //	                           which listens on the private address only) and <wg ip> : d.Port
 //	                           for everyone else, through the private network (via the panel's
 //	                           server when both ends are other servers)
+//	DB of the panel's server   unknown for a process on another server (it listens on loopback)
 func (t Target) hostPort(d store.Database) (host string, port int, ok bool) {
 	switch {
 	case d.Node != "":
@@ -97,6 +98,10 @@ func (t Target) hostPort(d store.Database) (host string, port int, ok bool) {
 		}
 		ip := t.NodeIPs[d.Node]
 		return ip, d.Port, ip != ""
+	case t.Node != "":
+		// A database of the panel's own server listens on its loopback only: 127.0.0.1 on another
+		// server is that server itself, so the reference is reported instead of pointing there.
+		return "", 0, false
 	case !t.Docker:
 		return PrivateHost, d.Port, true
 	case d.Runtime == store.RuntimeDocker:

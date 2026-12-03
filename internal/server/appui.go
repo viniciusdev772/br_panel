@@ -191,7 +191,9 @@ func handleEditRedirect(w http.ResponseWriter, r *http.Request) {
 // legacyRedirect sends the old /app/... addresses to the same page at the root.
 func legacyRedirect(w http.ResponseWriter, r *http.Request) {
 	target := strings.TrimPrefix(r.URL.Path, "/app")
-	if target == "" {
+	// Browsers read "/\host" (and "//host") as another site: a decoded %5C must not turn this
+	// redirect into an open one.
+	if target == "" || strings.ContainsRune(target, '\\') || strings.HasPrefix(target, "//") {
 		target = "/"
 	}
 	if r.URL.RawQuery != "" {

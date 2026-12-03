@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/viniciusdev772/br_panel/internal/cluster"
 	"github.com/viniciusdev772/br_panel/internal/node"
 	"github.com/viniciusdev772/br_panel/internal/store"
 )
@@ -23,12 +24,18 @@ import (
 // wgSyncTimeout bounds one setup: installing wireguard-tools on a fresh server takes a while.
 const wgSyncTimeout = 10 * time.Minute
 
+// currentHub is the agents' hub, or nil before the first invitation. startHub sets it from a request
+// while overview loops and other requests read it, so it is always read under hubMu.
+func (s *Server) currentHub() *cluster.Hub {
+	s.hubMu.Lock()
+	defer s.hubMu.Unlock()
+	return s.hub
+}
+
 // serverNode is the other server called name, for the deployer: nil while no agent was ever
 // invited (no hub), which deploy reports as "sem contato".
 func (s *Server) serverNode(name string) node.Node {
-	s.hubMu.Lock()
-	h := s.hub
-	s.hubMu.Unlock()
+	h := s.currentHub()
 	if h == nil {
 		return nil
 	}

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -99,9 +100,13 @@ func (s *Server) overviewJSON() []byte {
 type logTail struct {
 	path string
 	off  int64
+	head string // the first bytes of the log ("== deploy de X iniciado em <time> …"): a new deploy changes them
 }
 
-const maxLogChunk = 64 << 10
+const (
+	maxLogChunk = 64 << 10
+	logHeadLen  = 128
+)
 
 func (t *logTail) read() (text string, reset bool) {
 	f, err := os.Open(t.path)
@@ -113,8 +118,16 @@ func (t *logTail) read() (text string, reset bool) {
 	if err != nil {
 		return "", false
 	}
-	if st.Size() < t.off { // a new deploy started a fresh log
+	// A new deploy truncates the file and starts over; within one tick it may already have written
+	// past the old offset, so the size alone does not tell. The first line carries the start time.
+	hb := make([]byte, logHeadLen)
+	n, _ := io.ReadFull(f, hb)
+	head := string(hb[:n])
+	if st.Size() < t.off || (t.head != "" && !strings.HasPrefix(head, t.head) && !strings.HasPrefix(t.head, head)) {
 		t.off, reset = 0, true
+	}
+	if reset || len(head) >= len(t.head) {
+		t.head = head
 	}
 	if st.Size()-t.off > maxLogChunk { // joining late: the tail is what matters
 		t.off = st.Size() - maxLogChunk
@@ -171,6 +184,9 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		tail = &logTail{path: s.dep.Paths.LogFile(a.Name)}
 		if st, err := os.Stat(tail.path); err == nil && !a.Deploying() {
 			tail.off = st.Size() // nothing running: only what comes next is news
+			// Record the first line too, so a deploy that starts and outgrows this size before the
+			// first tick is still seen as a new log.
+			_, _ = tail.read()
 		}
 	}
 	lastStatus := ""

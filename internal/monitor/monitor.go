@@ -133,7 +133,13 @@ func (sm *sampler) sample(now time.Time) {
 			}
 		}
 	}
-	remoteReadings := sm.fetchRemote(apps)
+	remoteReadings := sm.fetchRemote(apps, dbs)
+	remoteReader := func(nodeName, unit string) reader {
+		return func() (uint64, uint64, bool) {
+			s, ok := remoteReadings[nodeName][unit]
+			return s.CPUUsec, s.MemBytes, ok && s.OK
+		}
+	}
 	for _, a := range apps {
 		if a.IsDocker() {
 			record(a.Name, groups[a.Name]...)
@@ -143,10 +149,7 @@ func (sm *sampler) sample(now time.Time) {
 			// A server with no contact has no readings: a gap in the chart, never a zero.
 			var rds []reader
 			for _, unit := range systemd.ReplicaUnits(a.Name, a.Replicas) {
-				rds = append(rds, func() (uint64, uint64, bool) {
-					s, ok := remoteReadings[a.Node][unit]
-					return s.CPUUsec, s.MemBytes, ok && s.OK
-				})
+				rds = append(rds, remoteReader(a.Node, unit))
 			}
 			record(a.Name, rds...)
 			continue
@@ -156,6 +159,10 @@ func (sm *sampler) sample(now time.Time) {
 	for _, d := range dbs { // databases are stored under "db:<name>"
 		if d.Runtime == store.RuntimeDocker {
 			record(DBKey(d.Name), groups[DBKey(d.Name)]...)
+			continue
+		}
+		if d.Node != "" { // its unit runs on that server: read through the agent, like remote apps
+			record(DBKey(d.Name), remoteReader(d.Node, systemd.DBUnitName(d.Name)))
 			continue
 		}
 		record(DBKey(d.Name), unitReaders(systemd.DBUnitName(d.Name))...)
@@ -172,21 +179,28 @@ const remoteDeadline = 8 * time.Second
 
 // fetchRemote reads, in parallel and one request per server, the units of the systemd apps that
 // run on other servers. A server that fails is simply absent from the result.
-func (sm *sampler) fetchRemote(apps []store.App) map[string]map[string]node.CgroupSample {
+func (sm *sampler) fetchRemote(apps []store.App, dbs []store.Database) map[string]map[string]node.CgroupSample {
 	units := map[string][]string{}
 	nodes := map[string]node.Sampler{}
 	if sm.remote == nil {
 		return nil
 	}
-	for _, a := range apps {
-		if !a.Remote() || a.IsDocker() {
-			continue
-		}
+	add := func(a store.App, list ...string) {
 		if _, seen := nodes[a.Node]; !seen {
 			sampler, _ := sm.remote(a).(node.Sampler)
 			nodes[a.Node] = sampler
 		}
-		units[a.Node] = append(units[a.Node], systemd.ReplicaUnits(a.Name, a.Replicas)...)
+		units[a.Node] = append(units[a.Node], list...)
+	}
+	for _, a := range apps {
+		if a.Remote() && !a.IsDocker() {
+			add(a, systemd.ReplicaUnits(a.Name, a.Replicas)...)
+		}
+	}
+	for _, d := range dbs { // systemd databases on another server (docker ones stay on this server)
+		if d.Node != "" && d.Runtime != store.RuntimeDocker {
+			add(store.App{Name: d.Name, Node: d.Node}, systemd.DBUnitName(d.Name))
+		}
 	}
 	out := map[string]map[string]node.CgroupSample{}
 	var mu sync.Mutex

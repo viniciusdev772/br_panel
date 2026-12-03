@@ -92,7 +92,26 @@ func (p Policy) pathOK(path string) bool {
 		return false
 	}
 	for _, r := range p.Roots {
-		if r != "" && r != "/" && strings.HasPrefix(path, filepath.Clean(r)+string(filepath.Separator)) {
+		root := filepath.Clean(r)
+		if r == "" || root == "/" || !strings.HasPrefix(path, root+string(filepath.Separator)) {
+			continue
+		}
+		if unitRoot(root) {
+			// The systemd folder is shared with the whole machine: only the panel's own unit files,
+			// directly in it (no drop-in folder of another service, no other unit).
+			base := filepath.Base(path)
+			return filepath.Dir(path) == root && strings.HasSuffix(base, ".service") && unitRe.MatchString(base)
+		}
+		return true
+	}
+	return false
+}
+
+// unitRoot reports whether a root is a systemd unit folder (the panel sends its data folder and its
+// unit folder, /etc/systemd/system by default).
+func unitRoot(root string) bool {
+	for _, part := range strings.Split(root, string(filepath.Separator)) {
+		if part == "systemd" {
 			return true
 		}
 	}

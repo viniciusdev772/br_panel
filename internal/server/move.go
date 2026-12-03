@@ -40,6 +40,24 @@ func (d *drainState) end(name string) {
 	d.mu.Unlock()
 }
 
+// running reports whether the server called name is being emptied right now.
+func (d *drainState) running(name string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.busy[name]
+}
+
+// movingApps lists the apps that are changing server right now.
+func (s *Server) movingApps() []string {
+	var out []string
+	for _, a := range s.store.List() {
+		if s.dep.Moving(a.Name) {
+			out = append(out, a.Name)
+		}
+	}
+	return out
+}
+
 // handleAppMove moves one app to the server in the field "node" ("local" = this server).
 func (s *Server) handleAppMove(w http.ResponseWriter, r *http.Request) {
 	a, ok := s.appFor(w, r)
@@ -73,18 +91,24 @@ func (s *Server) freeMem(name string) int64 {
 		h := node.Local{}.Host(s.cfg.DataDir)
 		return h.MemTotal - h.MemUsed
 	}
-	if s.hub == nil || !s.hub.Online(name) {
+	hub := s.currentHub()
+	if hub == nil || !hub.Online(name) {
 		return -1
 	}
-	h := s.hub.Node(name).Host(s.cfg.DataDir)
+	h := hub.Node(name).Host(s.cfg.DataDir)
 	return h.MemTotal - h.MemUsed
 }
 
-// pickDestination is the reachable server (other than from) with the most free memory.
-func (s *Server) pickDestination(from string) (string, bool) {
+// pickDestination is the reachable server (other than from) with the most free memory. With needWG
+// (the app has a domain) a server outside the private network is skipped: nginx here could not
+// reach the app there, and its deploy would fail.
+func (s *Server) pickDestination(from string, needWG bool) (string, bool) {
 	best, bestFree := "", int64(-1)
 	cands := []string{node.LocalName}
 	for _, n := range s.store.ListNodes() {
+		if needWG && (n.WGIP == "" || n.WGPubKey == "") { // the address is reserved at join, the key only once WireGuard is up
+			continue
+		}
 		cands = append(cands, n.Name)
 	}
 	for _, c := range cands {
@@ -151,7 +175,7 @@ func (s *Server) handleServerDrain(w http.ResponseWriter, r *http.Request) {
 		staying = append(staying, d+" (banco de dados: ainda roda só no servidor onde foi criado)")
 	}
 	if len(queue) > 0 {
-		if _, ok := s.pickDestinationOr(name, to); !ok {
+		if _, ok := s.pickDestinationOr(name, to, false); !ok {
 			fail("não há outro servidor com contato para receber as aplicações.")
 			return
 		}
@@ -178,11 +202,11 @@ func (s *Server) handleServerDrain(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, back+url.QueryEscape(msg), http.StatusSeeOther)
 }
 
-func (s *Server) pickDestinationOr(from, to string) (string, bool) {
+func (s *Server) pickDestinationOr(from, to string, needWG bool) (string, bool) {
 	if to != "" {
 		return to, true
 	}
-	return s.pickDestination(from)
+	return s.pickDestination(from, needWG)
 }
 
 // runDrain moves the apps in order. The destination is chosen again for each one, since the
@@ -191,7 +215,8 @@ func (s *Server) runDrain(from, to string, apps []string) {
 	defer s.drain.end(from)
 	var ok, bad []string
 	for _, app := range apps {
-		dest, found := s.pickDestinationOr(from, to)
+		a, _ := s.store.Get(app)
+		dest, found := s.pickDestinationOr(from, to, a.Domain != "")
 		if !found {
 			bad = append(bad, app+" (nenhum servidor com contato)")
 			continue

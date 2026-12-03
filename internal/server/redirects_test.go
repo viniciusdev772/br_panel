@@ -28,6 +28,9 @@ func TestOldAddressesRedirectToTheInterface(t *testing.T) {
 		"/apps/web":                    "/apps/web/",
 		"/databases/new?kind=postgres": "/databases/new/?kind=postgres",
 		"/templates/n8n":               "/templates/n8n/",
+		// a decoded backslash would make "/\evil.example" (another site, for a browser)
+		"/app/%5Cevil.example":      "/",
+		"/app/%5C%5Cevil.example/x": "/",
 	}
 	for from, to := range cases {
 		w := do(h, "GET", from, nil, c)

@@ -189,7 +189,8 @@ func (s *Server) autoPlace(r *http.Request) string {
 	remotes := err == nil && rt != store.RuntimeDocker && s.settings().AppUser != ""
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	p := s.dep.PickServer(ctx, remotes)
+	needWG := strings.TrimSpace(r.PostForm.Get("domain")) != ""
+	p := s.dep.PickServer(ctx, remotes, needWG)
 	if p.Node == "" {
 		r.PostForm.Set("node", node.LocalName)
 	} else {

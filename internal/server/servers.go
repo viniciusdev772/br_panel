@@ -54,6 +54,9 @@ func (c clusterReg) Joined(name, fp, ip string, h node.Hello) error {
 
 func (c clusterReg) Known(fp string) (string, bool) {
 	n, ok := c.st.NodeByFP(fp)
+	if ok && fp == n.CertFP {
+		c.st.ConfirmCert(n.Name, fp) // the renewed certificate is in use: the previous one retires
+	}
 	return n.Name, ok
 }
 
@@ -179,9 +182,9 @@ func (s *Server) handleAPIServers(w http.ResponseWriter, r *http.Request) {
 			v.WGIP = n.WGIP
 		}
 		v.UpdateAvailable = n.Version != "" && n.Version != cli.Version
-		if s.hub != nil && s.hub.Online(n.Name) {
+		if hub := s.currentHub(); hub != nil && hub.Online(n.Name) {
 			v.Online = true
-			h := hostWithin(s.hub.Node(n.Name), s.cfg.DataDir, 3*time.Second)
+			h := hostWithin(hub.Node(n.Name), s.cfg.DataDir, 3*time.Second)
 			v.Host = &h
 		}
 		out.Servers = append(out.Servers, v)
@@ -207,7 +210,7 @@ func (s *Server) handleServerInvite(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, inviteResult{Error: msg})
 		return
 	}
-	writeJSON(w, inviteResult{OK: true, Name: name, Command: s.hub.InstallCommand(inv.addr, inv.token), Expires: inv.exp.Format(time.RFC3339)})
+	writeJSON(w, inviteResult{OK: true, Name: name, Command: s.currentHub().InstallCommand(inv.addr, inv.token), Expires: inv.exp.Format(time.RFC3339)})
 }
 
 // invite is a freshly created single-use invitation.
@@ -250,19 +253,26 @@ func (s *Server) handleServerDelete(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	msg := "Servidor removido. O agente dele parou de ter acesso."
 	old, _ := s.store.GetNode(name)
-	if apps, dbs := s.store.NodeApps(name); len(apps)+len(dbs) > 0 {
+	if moving := s.movingApps(); s.drain.running(name) || len(moving) > 0 {
+		// A moving app already points at its destination while its old copy still runs here (and
+		// a failed move puts it back): forgetting the server now would strand one or the other.
+		msg = "Falha: este servidor está sendo esvaziado. Espere terminar e remova de novo."
+		if len(moving) > 0 {
+			msg = "Falha: há aplicações mudando de servidor (" + strings.Join(moving, ", ") + "). Espere as mudanças terminarem e remova de novo."
+		}
+	} else if apps, dbs := s.store.NodeApps(name); len(apps)+len(dbs) > 0 {
 		// Their units keep running there; forgetting the server would leave them out of reach.
 		msg = "Falha: o servidor ainda tem aplicações ou bancos (" + strings.Join(append(apps, dbs...), ", ") + "). Use \"Esvaziar\" para movê-las para outro servidor ou exclua-as antes de remover este."
 	} else if err := s.store.DeleteNode(name); err != nil {
 		msg = "Falha: servidor não encontrado."
 	} else {
-		if s.hub != nil {
-			s.hub.Disconnect(name)
+		if hub := s.currentHub(); hub != nil {
+			hub.Disconnect(name)
 		}
 		s.forgetWireGuard(old)
 		s.store.AddEvent("app", name, "Servidor removido do painel")
 	}
-	http.Redirect(w, r, "/app/servers/?msg="+url.QueryEscape(msg), http.StatusSeeOther)
+	http.Redirect(w, r, "/servers/?msg="+url.QueryEscape(msg), http.StatusSeeOther)
 }
 
 // handleServerUpdate makes the agent of a server run the same program as the panel: the agent
@@ -270,7 +280,7 @@ func (s *Server) handleServerDelete(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleServerUpdate(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	msg := s.updateAgent(r.Context(), name)
-	http.Redirect(w, r, "/app/servers/?msg="+url.QueryEscape(msg), http.StatusSeeOther)
+	http.Redirect(w, r, "/servers/?msg="+url.QueryEscape(msg), http.StatusSeeOther)
 }
 
 func (s *Server) updateAgent(ctx context.Context, name string) string {
