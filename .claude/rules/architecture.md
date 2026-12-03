@@ -11,7 +11,7 @@ deploy      → templates, buildcache, cloudflare, nodeenv, dbengine, detect, ex
 node        → execx, systemd, sysinfo, detect   (nunca store, settings, deploy nem server)
 cluster     → node (+ yamux)           agent → cluster, node, validate (+ yamux)   cmd/brpanel → agent (modo `brpanel agent`)
 server      → cluster, node            (o resto da linha de server acima continua valendo)
-dbengine    → execx, settings, store, systemd, validate, docker
+dbengine    → execx, settings, store, systemd, validate, docker, node   (node: bancos em outro servidor, ADR 0010; nunca agent, cluster nem server — só os testes importam agent)
 monitor     → store, sysinfo, systemd, docker
 autoscale   → store
 nginx       → execx, settings, validate store → settings, secretbox     settings → ai, cloudflare, githubapp, nodeenv, validate

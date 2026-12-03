@@ -51,11 +51,3 @@ func (s *Server) checkAppNode(a store.App, old *store.App) error {
 	}
 	return nil
 }
-
-// checkDatabaseNode refuses a database on another server: they run only here for now.
-func checkDatabaseNode(r *http.Request) error {
-	if v := strings.TrimSpace(r.PostFormValue("node")); v != "" && v != node.LocalName {
-		return errors.New("bancos de dados ainda rodam só neste servidor; escolha \"Este servidor\"")
-	}
-	return nil
-}

@@ -72,5 +72,9 @@ func (m *Manager) opsFor(name string) (Instance, dbOps, error) {
 	if err != nil {
 		return Instance{}, nil, err
 	}
-	return inst, hostOps{e: e, bins: bins, r: m.runnerFor(inst)}, nil
+	ops := hostOps{e: e, bins: bins, r: m.runnerFor(inst)}
+	if inst.Remote() {
+		return inst, remoteOps{ops}, nil
+	}
+	return inst, ops, nil
 }
