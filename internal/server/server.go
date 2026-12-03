@@ -118,6 +118,7 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 	s.dep.Node = s.node
 	s.dbm = dbengine.New(st, cfg.DataDir, s.settings)
 	s.dbm.Docker = s.dep.Docker
+	s.dbm.Servers = s.serverNode // bancos em outro servidor (docs/adr/0010)
 	s.dbm.SaveHostSubnet = s.saveHostSubnet
 	s.dep.DBs = s.dbm
 	s.initDockerOps()

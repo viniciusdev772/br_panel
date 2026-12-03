@@ -26,6 +26,7 @@ type kindView struct {
 	CanInstall    bool     `json:"can_install"`
 	Installing    bool     `json:"installing"`
 	InstallNote   string   `json:"install_note,omitempty"`
+	Remote        bool     `json:"remote"`                 // can run on another server (not MongoDB, not Docker)
 	Docker        bool     `json:"docker"`                 // can run as a container
 	DockerImage   string   `json:"docker_image,omitempty"` // default image, for the "Avançado" hint
 	Version       string   `json:"version,omitempty"`      // installed on the host, when it is
@@ -47,7 +48,7 @@ func (s *Server) handleAPIDatabaseKinds(w http.ResponseWriter, r *http.Request) 
 			Kind: string(k.Kind), Label: k.Label, Badge: k.Badge, Description: k.Description,
 			Recommended: k.Kind == dbengine.Postgres, Installed: k.Installed, Missing: k.Missing,
 			CanInstall: k.CanInstall, Installing: k.Installing, InstallNote: k.InstallNote,
-			Docker: derr == nil, SuggestedName: s.freeName(string(k.Kind)), Packages: k.Packages,
+			Remote: k.Kind != dbengine.MongoDB, Docker: derr == nil, SuggestedName: s.freeName(string(k.Kind)), Packages: k.Packages,
 		}
 		if derr == nil {
 			v.DockerImage = img
@@ -92,6 +93,7 @@ type dbDetail struct {
 	Version       string        `json:"version,omitempty"`
 	Runtime       string        `json:"runtime"`
 	Image         string        `json:"image,omitempty"`
+	Node          string        `json:"node"` // server it runs on: "" = the panel's own (docs/adr/0010)
 	Port          int           `json:"port"`
 	Status        string        `json:"status"`
 	State         string        `json:"state"`
@@ -129,6 +131,10 @@ func (s *Server) handleAPIDatabase(w http.ResponseWriter, r *http.Request) {
 	}
 	if out.UsedBy == nil {
 		out.UsedBy = []string{}
+	}
+	out.Node = d.Node
+	if d.Node != "" { // the address other servers (and this panel) reach it at
+		out.Host = s.dbm.NodeIP(d.Node)
 	}
 	for _, n := range dbengine.VarNames(d) {
 		out.Refs = append(out.Refs, "${{"+d.Name+"."+n+"}}")

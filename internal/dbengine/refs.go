@@ -62,6 +62,22 @@ type Target struct {
 	// Gateways maps a systemd database name to the gateway of its brpanel-hostdb-<db> network:
 	// the address a container reaches that database at (see hostfwd.go).
 	Gateways map[string]string
+	// Node is the server the reader runs on ("" = the panel's own) and NodeIPs the address of
+	// every server in the private network: a database on another server is reached there (see
+	// hostPort). TargetForNode fills both.
+	Node    string
+	NodeIPs map[string]string
+}
+
+// TargetForNode is the Target of a process on the server called node ("" = the panel's own).
+func TargetForNode(node string, nodes []store.Node) Target {
+	t := Target{Node: node, NodeIPs: map[string]string{}}
+	for _, n := range nodes {
+		if n.WGIP != "" && n.WGPubKey != "" {
+			t.NodeIPs[n.Name] = n.WGIP
+		}
+	}
+	return t
 }
 
 // hostPort is where a client of kind t reaches database d.
@@ -69,8 +85,18 @@ type Target struct {
 //	systemd app, any DB        127.0.0.1 : d.Port   (a docker DB publishes on 127.0.0.1:d.Port too)
 //	docker app,  docker DB     <name>    : engine port, over the shared brpanel-db-<name> network
 //	docker app,  systemd DB    <gateway> : d.Port, through the forwarder on the host network
+//	DB on another server       127.0.0.1 : d.Port   for a process on that same server (not MariaDB,
+//	                           which listens on the private address only) and <wg ip> : d.Port
+//	                           for everyone else, through the private network (via the panel's
+//	                           server when both ends are other servers)
 func (t Target) hostPort(d store.Database) (host string, port int, ok bool) {
 	switch {
+	case d.Node != "":
+		if !t.Docker && t.Node == d.Node && Kind(d.Kind) != MySQL {
+			return PrivateHost, d.Port, true
+		}
+		ip := t.NodeIPs[d.Node]
+		return ip, d.Port, ip != ""
 	case !t.Docker:
 		return PrivateHost, d.Port, true
 	case d.Runtime == store.RuntimeDocker:
@@ -126,7 +152,17 @@ func References(text string) []string {
 
 // CheckRefs returns an error naming references that do not exist.
 func CheckRefs(text string, dbs []store.Database) error {
-	_, unknown := Resolve(text, dbs)
+	byName := map[string]store.Database{}
+	for _, d := range dbs {
+		byName[d.Name] = d
+	}
+	var unknown []string
+	for _, m := range refRe.FindAllStringSubmatch(text, -1) { // existence only: where it points depends on the reader
+		d, ok := byName[m[1]]
+		if _, has := VarsAt(d, PrivateHost, d.Port)[m[2]]; !ok || !has {
+			unknown = append(unknown, m[1]+"."+m[2])
+		}
+	}
 	if len(unknown) > 0 {
 		return fmt.Errorf("referência de variável inexistente: %s", strings.Join(unknown, ", "))
 	}

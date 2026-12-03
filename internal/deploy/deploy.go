@@ -261,8 +261,9 @@ func (d *Deployer) envPairs(a store.App) ([][2]string, error) {
 		return nil, err
 	}
 	dbs := d.Store.ListDatabases()
+	target := dbengine.TargetForNode(a.Node, d.Store.ListNodes())
 	for i := range kv {
-		kv[i][1], _ = dbengine.Resolve(kv[i][1], dbs)
+		kv[i][1], _ = dbengine.ResolveFor(kv[i][1], dbs, target)
 	}
 	return kv, nil
 }

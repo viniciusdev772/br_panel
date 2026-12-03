@@ -281,6 +281,9 @@ func (m *Manager) dockerDelete(ctx context.Context, d store.Database, force bool
 // unknown), whichever runtime the database has. A stopped Docker daemon is "unknown", never
 // "inactive".
 func (m *Manager) State(d store.Database) string {
+	if d.Node != "" {
+		return m.serverFor(d).UnitsState([]string{systemd.DBUnitName(d.Name)})
+	}
 	if !isDockerDB(d) {
 		return systemd.StateUnit(systemd.DBUnitName(d.Name))
 	}
@@ -290,6 +293,11 @@ func (m *Manager) State(d store.Database) string {
 
 // Status is State plus uptime, restarts and PID.
 func (m *Manager) Status(d store.Database) (string, systemd.ServiceInfo) {
+	if d.Node != "" {
+		units := []string{systemd.DBUnitName(d.Name)}
+		srv := m.serverFor(d)
+		return srv.UnitsState(units), srv.UnitsInfo(units)
+	}
 	if !isDockerDB(d) {
 		return systemd.StateUnit(systemd.DBUnitName(d.Name)), systemd.InfoUnit(systemd.DBUnitName(d.Name))
 	}
@@ -331,6 +339,9 @@ func (m *Manager) dockerStatus(d store.Database) (string, systemd.ServiceInfo) {
 
 // Logs returns the last lines of the database's service log (journal or container logs).
 func (m *Manager) Logs(d store.Database, lines int) string {
+	if d.Node != "" {
+		return m.serverFor(d).Journal([]string{systemd.DBUnitName(d.Name)}, lines)
+	}
 	if !isDockerDB(d) {
 		return systemd.JournalUnit(systemd.DBUnitName(d.Name), lines)
 	}
@@ -577,7 +588,7 @@ func (m *Manager) stopDB(d store.Database) {
 		_ = m.dockerControl(ctx, d, "stop")
 		return
 	}
-	_, _ = systemd.Ctl("stop", systemd.DBUnitName(d.Name))
+	_, _ = m.ctl(d, "stop", systemd.DBUnitName(d.Name))
 }
 
 func (m *Manager) startDB(d store.Database) {
@@ -587,7 +598,7 @@ func (m *Manager) startDB(d store.Database) {
 		_ = m.dockerControl(ctx, d, "start")
 		return
 	}
-	_, _ = systemd.Ctl("start", systemd.DBUnitName(d.Name))
+	_, _ = m.ctl(d, "start", systemd.DBUnitName(d.Name))
 }
 
 // DockerReady pings the Docker daemon (the new-database form offers containers only when it

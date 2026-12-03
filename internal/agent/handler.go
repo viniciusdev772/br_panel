@@ -343,6 +343,26 @@ func Handler(n node.Node, p Policy) http.Handler {
 		}
 		return node.WGReply{PublicKey: pub}, nil
 	})
+	route(node.PathPackages, func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		var in node.PackagesReq
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		if err := node.PackagesOK(in.Names); err != nil {
+			return nil, err
+		}
+		pk, ok := n.(node.Packager)
+		if !ok {
+			return nil, errors.New("este servidor não instala pacotes")
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 25*time.Minute)
+		defer cancel()
+		var out strings.Builder
+		err := pk.InstallPackages(ctx, &out, in.Names)
+		rep := fail(err)
+		rep.Out = out.String()
+		return rep, nil
+	})
 	mux.HandleFunc("POST "+node.PathExec, func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 		var in node.Cmd

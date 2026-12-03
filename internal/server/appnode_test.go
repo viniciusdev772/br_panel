@@ -96,8 +96,8 @@ func TestAppServerField(t *testing.T) {
 		t.Fatal("o servidor não deveria ter sido removido")
 	}
 
-	// Databases stay on this server for now.
-	if w := do(h, "POST", "/databases", url.Values{"csrf": {csrf}, "kind": {"redis"}, "name": {"cache"}, "node": {"srv2"}}, c); w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "só neste servidor") {
+	// A database needs the server to be in the private network (it only listens there).
+	if w := do(h, "POST", "/databases", url.Values{"csrf": {csrf}, "kind": {"redis"}, "name": {"cache"}, "node": {"srv2"}}, c); w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), "rede privada") {
 		t.Fatalf("banco em outro servidor: %d", w.Code)
 	}
 }

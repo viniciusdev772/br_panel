@@ -17,8 +17,8 @@ import (
 // 10.77.0.1 and listens on the wg_port UDP port; every other server is a spoke at 10.77.0.N that
 // knows only the hub, dials it and keeps the tunnel open with a keepalive (it may be behind NAT,
 // like its agent). Nginx here reaches the apps of a spoke at 10.77.0.N:port. A spoke routes the
-// whole 10.77.0.0/24 through the hub, ready for traffic between spokes (remote databases, a later
-// package), which the hub does not forward yet.
+// whole 10.77.0.0/24 through the hub, so traffic between spokes (an app reaching a database on another
+// server) goes up to the hub and down again; the hub forwards it between the peers of its interface only.
 
 // wgSyncTimeout bounds one setup: installing wireguard-tools on a fresh server takes a while.
 const wgSyncTimeout = 10 * time.Minute
@@ -103,7 +103,9 @@ func (s *Server) applyHubWG(ctx context.Context, self node.Node) error {
 		}
 		peers = append(peers, node.WGPeer{PublicKey: n.WGPubKey, AllowedIPs: []string{n.WGIP + "/32"}})
 	}
-	_, err := self.WireGuard(ctx, node.WGConfig{Address: store.WGHub + "/24", ListenPort: s.settings().WGPortN(), Peers: peers})
+	// With two or more servers the hub also passes traffic between them (an app on one reaching a
+	// database on another), only between peers of this interface (docs/adr/0010).
+	_, err := self.WireGuard(ctx, node.WGConfig{Address: store.WGHub + "/24", ListenPort: s.settings().WGPortN(), Peers: peers, Forward: len(peers) >= 2})
 	return err
 }
 

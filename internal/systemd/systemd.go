@@ -76,13 +76,14 @@ func EnvFileLine(k, v string) string {
 
 // Unit describes the service to render.
 type Unit struct {
-	App      string
-	Desc     string // overrides the default description
-	WorkDir  string
-	EnvFile  string // optional
-	StartCmd string
-	User     string   // empty = root
-	Extra    []string // additional [Service] lines, e.g. "TimeoutStopSec=120"
+	App       string
+	Desc      string // overrides the default description
+	WorkDir   string
+	EnvFile   string // optional
+	StartCmd  string
+	User      string   // empty = root
+	Extra     []string // additional [Service] lines, e.g. "TimeoutStopSec=120"
+	UnitExtra []string // additional [Unit] lines, e.g. "After=wg-quick@brpanel.service"
 
 	// Resource limits of this instance (apps only); zero leaves them unset.
 	MemoryMB   int // MemoryMax; MemoryHigh is set to 90% of it so the kernel throttles before it kills
@@ -102,7 +103,11 @@ func (u Unit) Render() string {
 	if desc == "" {
 		desc = "BR Panel app " + u.App
 	}
-	fmt.Fprintf(&b, "[Unit]\nDescription=%s\nAfter=network.target\n\n", desc)
+	fmt.Fprintf(&b, "[Unit]\nDescription=%s\nAfter=network.target\n", desc)
+	for _, l := range u.UnitExtra {
+		b.WriteString(l + "\n")
+	}
+	b.WriteString("\n")
 	b.WriteString("[Service]\n")
 	fmt.Fprintf(&b, "WorkingDirectory=%s\n", u.WorkDir)
 	if u.EnvFile != "" {

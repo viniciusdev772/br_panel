@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/viniciusdev772/br_panel/internal/node"
 	"github.com/viniciusdev772/br_panel/internal/store"
 )
 
@@ -77,19 +78,45 @@ type Instance struct {
 	store.Database
 	Dir     string // <data>/databases/<name>
 	RunUser string // unprivileged system user that owns the files and runs the service
+	BindIP  string // address in the private network of the server a remote database runs on
 }
 
 func (i Instance) DataDir() string   { return filepath.Join(i.Dir, "data") }
 func (i Instance) RunDir() string    { return filepath.Join(i.Dir, "run") }
 func (i Instance) BackupDir() string { return filepath.Join(i.Dir, "backups") }
 
-// BindAddr is the interface the server listens on.
+// BindAddr is the interface the server listens on. A database on another server listens on that
+// server's private-network address (BindIP) and never on 0.0.0.0 unless "acesso externo" is on.
 func (i Instance) BindAddr() string {
-	if i.Public {
+	switch {
+	case i.Public:
 		return "0.0.0.0"
+	case i.BindIP != "":
+		return i.BindIP
 	}
 	return "127.0.0.1"
 }
+
+// BindAddrs lists every address for engines that accept several (PostgreSQL, Redis): a database
+// on another server keeps loopback for the apps on the same server next to the private address.
+func (i Instance) BindAddrs() []string {
+	if !i.Public && i.BindIP != "" {
+		return []string{"127.0.0.1", i.BindIP}
+	}
+	return []string{i.BindAddr()}
+}
+
+// ConnHost is where the engine's own client programs reach it, on the server it runs on.
+// MariaDB listens on a single address, so on another server it is the private one.
+func (i Instance) ConnHost() string {
+	if i.BindIP != "" && !i.Public && Kind(i.Kind) == MySQL {
+		return i.BindIP
+	}
+	return "127.0.0.1"
+}
+
+// Remote reports whether the database runs on another server.
+func (i Instance) Remote() bool { return i.Node != "" }
 
 // Preview is a read-only slice of a table, collection or key.
 type Preview struct {
@@ -102,10 +129,12 @@ type Preview struct {
 type engine interface {
 	// locate finds the server and client programs; the error lists what is missing.
 	locate() (any, error)
+	// locateOn is locate on a server reached through f (the panel's own or another one).
+	locateOn(f finder) (any, error)
 	version(b any) string
 	// configure writes config files derived from the instance (idempotent): called on
 	// provisioning, when the password changes and when public access is toggled.
-	configure(inst Instance, b any) error
+	configure(r runner, inst Instance, b any) error
 	// init prepares an empty data directory (before the first start).
 	init(ctx context.Context, r runner, inst Instance, b any, log io.Writer) error
 	// execStart is the service command line (run through /bin/sh -c "exec …").
@@ -149,9 +178,14 @@ func engineOf(k Kind) (engine, error) {
 // For a database in a container the same client logic runs inside it: ct routes run, out and
 // outStdin through docker exec, where the client programs are on PATH and the engine listens on
 // its own port (see dockerOps).
+//
+// For a database on another server (rn) every program runs there through the agent, always as the
+// database user and in the database's folder (rdir): see remote.go.
 type runner struct {
 	runUser string
 	ct      *containerRunner
+	rn      node.Node
+	rdir    string
 }
 
 func (r runner) command(ctx context.Context, asUser bool, env []string, name string, args ...string) *exec.Cmd {
@@ -167,6 +201,9 @@ func (r runner) command(ctx context.Context, asUser bool, env []string, name str
 
 func (r runner) run(ctx context.Context, log io.Writer, asUser bool, env []string, name string, args ...string) error {
 	fmt.Fprintf(log, "$ %s %s\n", filepath.Base(name), strings.Join(args, " "))
+	if r.rn != nil {
+		return r.rn.Exec(ctx, r.remoteCmd(env, nil, name, args...), log)
+	}
 	if r.ct != nil {
 		return r.ct.run(ctx, log, env, name, args...)
 	}
@@ -185,6 +222,9 @@ func (r runner) out(ctx context.Context, env []string, name string, args ...stri
 
 // outStdin is out with input on stdin: values that must not appear in argv travel here.
 func (r runner) outStdin(ctx context.Context, env []string, stdin io.Reader, name string, args ...string) (string, error) {
+	if r.rn != nil {
+		return r.remoteOut(ctx, env, stdin, name, args...)
+	}
 	if r.ct != nil {
 		return r.ct.out(ctx, env, stdin, name, args...)
 	}

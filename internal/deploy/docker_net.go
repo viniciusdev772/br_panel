@@ -37,10 +37,14 @@ func (d *Deployer) dockerDBContext(ctx context.Context, a store.App, log io.Writ
 	for _, db := range dbs {
 		byName[db.Name] = db
 	}
-	out := dbContext{DBs: dbs, Target: dbengine.Target{Docker: true, Gateways: map[string]string{}}}
+	out := dbContext{DBs: dbs, Target: dbengine.TargetForNode(a.Node, d.Store.ListNodes())}
+	out.Target.Docker, out.Target.Gateways = true, map[string]string{}
 	for _, name := range dbengine.References(a.Env) {
 		db, ok := byName[name]
 		if !ok {
+			continue
+		}
+		if db.Node != "" { // a database on another server is reached at its private address
 			continue
 		}
 		if db.Runtime == store.RuntimeDocker {

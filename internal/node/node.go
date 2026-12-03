@@ -74,6 +74,13 @@ type Node interface {
 	WireGuard(ctx context.Context, cfg WGConfig) (string, error)
 }
 
+// Packager is a Node that can install database engine packages with apt (only the names
+// PackagesOK accepts) and turn off the services the distribution starts for them. It is a
+// separate interface so servers that never host databases (and test doubles) need not have it.
+type Packager interface {
+	InstallPackages(ctx context.Context, log io.Writer, names []string) error
+}
+
 // Cmd is a program to run with Exec. Args are separate words: nothing goes through a shell unless
 // Name is one ("/bin/sh", "-c", the admin's build command).
 type Cmd struct {
@@ -86,6 +93,9 @@ type Cmd struct {
 	// User runs the program as this account (runuser -u User -m); "" runs it as root, which only
 	// the panel's own server allows.
 	User string `json:"user,omitempty"`
+	// Stdin is what the program reads (at most MaxStdin bytes). Secrets and file contents travel
+	// here instead of argv, which any process on the server can read.
+	Stdin []byte `json:"stdin,omitempty"`
 }
 
 // ProjectInfo is what Project finds: the detected project (nil when unknown) and the programs its

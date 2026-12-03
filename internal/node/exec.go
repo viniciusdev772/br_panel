@@ -1,6 +1,7 @@
 package node
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -27,6 +28,9 @@ func (Local) Exec(ctx context.Context, c Cmd, out io.Writer) error {
 	}
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = c.Dir
+	if len(c.Stdin) > 0 {
+		cmd.Stdin = bytes.NewReader(c.Stdin)
+	}
 	cmd.Env = c.Env
 	if cmd.Env == nil {
 		cmd.Env = []string{} // never the agent's own environment

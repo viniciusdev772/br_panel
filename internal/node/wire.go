@@ -149,3 +149,11 @@ type Hello struct {
 	Arch     string `json:"arch"`
 	Hostname string `json:"hostname"`
 }
+
+// PathPackages installs database engine packages (see PackagesOK).
+const PathPackages = "/v1/packages"
+
+// PackagesReq is the body of PathPackages.
+type PackagesReq struct {
+	Names []string `json:"names"`
+}

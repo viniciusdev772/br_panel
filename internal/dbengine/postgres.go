@@ -3,13 +3,16 @@ package dbengine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
-	"os"
+	"io/fs"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/viniciusdev772/br_panel/internal/node"
 )
 
 type pgEngine struct{}
@@ -18,26 +21,28 @@ type pgBins struct{ dir string }
 
 func (b pgBins) tool(n string) string { return filepath.Join(b.dir, n) }
 
-func (pgEngine) locate() (any, error) {
+func (e pgEngine) locate() (any, error) { return e.locateOn(localFinder{}) }
+
+func (pgEngine) locateOn(f finder) (any, error) {
 	var dirs []string
-	if m, _ := filepath.Glob("/usr/lib/postgresql/*/bin"); len(m) > 0 {
+	if m := f.glob("/usr/lib/postgresql/*/bin"); len(m) > 0 {
 		sort.Slice(m, func(i, j int) bool { return versionKey(m[i]) > versionKey(m[j]) })
 		dirs = m
 	}
 	for _, d := range dirs {
 		b := pgBins{dir: d}
-		if _, err := os.Stat(b.tool("initdb")); err == nil {
+		if f.which(nil, b.tool("initdb")) != "" {
 			return b, missingList(map[string]string{
-				"postgres": which(nil, b.tool("postgres")), "initdb": which(nil, b.tool("initdb")),
-				"psql": which(nil, b.tool("psql")), "pg_dump": which(nil, b.tool("pg_dump")), "pg_restore": which(nil, b.tool("pg_restore")),
+				"postgres": f.which(nil, b.tool("postgres")), "initdb": f.which(nil, b.tool("initdb")),
+				"psql": f.which(nil, b.tool("psql")), "pg_dump": f.which(nil, b.tool("pg_dump")), "pg_restore": f.which(nil, b.tool("pg_restore")),
 			})
 		}
 	}
 	// distributions that put the binaries in PATH (Fedora/Arch/Alpine)
-	if p := which(nil, "initdb"); p != "" {
+	if p := f.which(nil, "initdb"); p != "" {
 		b := pgBins{dir: filepath.Dir(p)}
-		return b, missingList(map[string]string{"postgres": which([]string{b.dir}, "postgres"), "psql": which([]string{b.dir}, "psql"),
-			"pg_dump": which([]string{b.dir}, "pg_dump"), "pg_restore": which([]string{b.dir}, "pg_restore")})
+		return b, missingList(map[string]string{"postgres": f.which([]string{b.dir}, "postgres"), "psql": f.which([]string{b.dir}, "psql"),
+			"pg_dump": f.which([]string{b.dir}, "pg_dump"), "pg_restore": f.which([]string{b.dir}, "pg_restore")})
 	}
 	return pgBins{}, fmt.Errorf("faltam programas: initdb, postgres, psql, pg_dump, pg_restore")
 }
@@ -70,44 +75,51 @@ func (pgEngine) extraUnit() []string {
 
 func (pgEngine) init(ctx context.Context, r runner, inst Instance, b any, log io.Writer) error {
 	pw := filepath.Join(inst.Dir, ".pwfile")
-	if err := writeOwned(pw, []byte(inst.Password+"\n"), 0o600, inst.RunUser); err != nil {
+	if err := r.writeFile(pw, []byte(inst.Password+"\n"), 0o600); err != nil {
 		return err
 	}
-	defer os.Remove(pw)
+	defer func() { _ = r.remove(pw) }()
 	return r.run(ctx, log, true, []string{"LC_ALL=C.UTF-8"}, b.(pgBins).tool("initdb"),
 		"-D", inst.DataDir(), "-U", inst.Username, "--pwfile="+pw, "-E", "UTF8",
 		"--auth-local=scram-sha-256", "--auth-host=scram-sha-256", "--no-instructions")
 }
 
-const pgHBAMarker = "# brpanel: public access"
+const (
+	pgHBAMarker  = "# brpanel: public access"
+	pgHBAPrivate = "# brpanel: private network"
+)
 
-// configure keeps pg_hba.conf in sync with the public flag.
-func (pgEngine) configure(inst Instance, _ any) error {
+// configure keeps pg_hba.conf in sync with the public flag and, on another server, lets the
+// private network (WireGuard) in.
+func (pgEngine) configure(r runner, inst Instance, _ any) error {
 	path := filepath.Join(inst.DataDir(), "pg_hba.conf")
-	raw, err := os.ReadFile(path)
+	raw, err := r.readFile(path)
 	if err != nil {
-		if os.IsNotExist(err) { // before initdb
+		if errors.Is(err, fs.ErrNotExist) { // before initdb
 			return nil
 		}
 		return err
 	}
 	var kept []string
 	for _, l := range strings.Split(string(raw), "\n") {
-		if strings.Contains(l, pgHBAMarker) {
+		if strings.Contains(l, pgHBAMarker) || strings.Contains(l, pgHBAPrivate) {
 			continue
 		}
 		kept = append(kept, l)
 	}
 	out := strings.TrimRight(strings.Join(kept, "\n"), "\n") + "\n"
+	if inst.BindIP != "" {
+		out += "host all all " + node.WGNetwork.String() + " scram-sha-256 " + pgHBAPrivate + "\n"
+	}
 	if inst.Public {
 		out += "host all all 0.0.0.0/0 scram-sha-256 " + pgHBAMarker + "\n"
 	}
-	return os.WriteFile(path, []byte(out), 0o600)
+	return r.writeFile(path, []byte(out), 0o600)
 }
 
 func (pgEngine) execStart(inst Instance, b any) string {
 	return fmt.Sprintf("%s -D %s -c listen_addresses=%s -c port=%d -c unix_socket_directories=%s -c max_connections=100",
-		b.(pgBins).tool("postgres"), inst.DataDir(), inst.BindAddr(), inst.Port, inst.RunDir())
+		b.(pgBins).tool("postgres"), inst.DataDir(), strings.Join(inst.BindAddrs(), ","), inst.Port, inst.RunDir())
 }
 
 func (pgEngine) env(inst Instance) []string {
@@ -115,7 +127,7 @@ func (pgEngine) env(inst Instance) []string {
 }
 
 func (e pgEngine) psql(ctx context.Context, r runner, inst Instance, b any, db string, args ...string) (string, error) {
-	base := []string{"-h", "127.0.0.1", "-p", strconv.Itoa(inst.Port), "-U", inst.Username, "-d", db, "-X", "-At", "-v", "ON_ERROR_STOP=1"}
+	base := []string{"-h", inst.ConnHost(), "-p", strconv.Itoa(inst.Port), "-U", inst.Username, "-d", db, "-X", "-At", "-v", "ON_ERROR_STOP=1"}
 	return r.out(ctx, e.env(inst), b.(pgBins).tool("psql"), append(base, args...)...)
 }
 
@@ -138,19 +150,25 @@ func (pgEngine) url(inst Instance, host string) string {
 
 func (e pgEngine) backup(ctx context.Context, r runner, inst Instance, b any, dst string, log io.Writer) error {
 	return r.run(ctx, log, false, e.env(inst), b.(pgBins).tool("pg_dump"),
-		"-h", "127.0.0.1", "-p", strconv.Itoa(inst.Port), "-U", inst.Username, "-Fc", "-f", dst, inst.DBName)
+		"-h", inst.ConnHost(), "-p", strconv.Itoa(inst.Port), "-U", inst.Username, "-Fc", "-f", dst, inst.DBName)
 }
 
 func (e pgEngine) restore(ctx context.Context, r runner, inst Instance, b any, src string, log io.Writer) error {
 	// --clean/--if-exists replaces existing objects; errors on a few harmless objects are tolerated by pg_restore's exit code 1
 	err := r.run(ctx, log, false, e.env(inst), b.(pgBins).tool("pg_restore"),
-		"-h", "127.0.0.1", "-p", strconv.Itoa(inst.Port), "-U", inst.Username, "-d", inst.DBName,
+		"-h", inst.ConnHost(), "-p", strconv.Itoa(inst.Port), "-U", inst.Username, "-d", inst.DBName,
 		"--clean", "--if-exists", "--no-owner", "--exit-on-error", src)
 	return err
 }
 
 func (e pgEngine) setPassword(ctx context.Context, r runner, inst Instance, b any, newPassword string) error {
-	_, err := e.psql(ctx, r, inst, b, "postgres", "-c", fmt.Sprintf(`ALTER USER "%s" PASSWORD '%s'`, inst.Username, newPassword))
+	sql := fmt.Sprintf(`ALTER USER "%s" PASSWORD '%s'`, inst.Username, newPassword)
+	if r.rn != nil { // on another server the new password goes on stdin, not in argv
+		_, err := r.outStdin(ctx, e.env(inst), strings.NewReader(sql+";\n"), b.(pgBins).tool("psql"),
+			"-h", inst.ConnHost(), "-p", strconv.Itoa(inst.Port), "-U", inst.Username, "-d", "postgres", "-X", "-At", "-v", "ON_ERROR_STOP=1", "-f", "-")
+		return err
+	}
+	_, err := e.psql(ctx, r, inst, b, "postgres", "-c", sql)
 	return err
 }
 

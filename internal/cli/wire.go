@@ -88,6 +88,7 @@ type DBInfo struct {
 	State    string   `json:"state"`
 	Runtime  string   `json:"runtime"` // systemd | docker
 	Image    string   `json:"image,omitempty"`
+	Node     string   `json:"node"` // server it runs on: "" = the panel's own (docs/adr/0010)
 	Public   bool     `json:"public"`
 	Schedule string   `json:"backup_schedule"`
 	Created  string   `json:"created_at"`
