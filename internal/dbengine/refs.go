@@ -12,7 +12,7 @@ import (
 // PrivateHost is how apps on the same server reach a database.
 const PrivateHost = "127.0.0.1"
 
-var refRe = regexp.MustCompile(`\$\{\{\s*([a-z][a-z0-9-]{1,31})\.([A-Z][A-Z0-9_]*)\s*\}\}`)
+var refRe = regexp.MustCompile(`\$\{\{\s*([a-z][a-z0-9-]{1,31})\.(?:users\.([a-z][a-z0-9_]{0,30})\.)?([A-Z][A-Z0-9_]*)\s*\}\}`)
 
 // Vars returns the variables a database offers to other services, in the spirit of
 // "reference variables": ${{<name>.<VAR>}}. host is the address apps should use.
@@ -37,6 +37,34 @@ func VarsAt(d store.Database, host string, port int) map[string]string {
 		}
 	}
 	return vars
+}
+
+// varsOf is VarsAt for the main account (user == "") or for an extra account of d, referenced as
+// ${{db.users.<user>.VAR}}. An account that does not exist yields no variables.
+func varsOf(d store.Database, user, host string, port int) map[string]string {
+	if user == "" {
+		return VarsAt(d, host, port)
+	}
+	for _, u := range d.Users {
+		if u.Name == user {
+			d.Username, d.Password, d.DBName = u.Name, u.Password, u.DBName
+			return VarsAt(d, host, port)
+		}
+	}
+	return nil
+}
+
+// refLabel names a reference for error messages: "db.VAR" or "db.users.<user>.VAR".
+func refLabel(sub []string) string {
+	if sub[2] != "" {
+		return sub[1] + ".users." + sub[2] + "." + sub[3]
+	}
+	return sub[1] + "." + sub[3]
+}
+
+// UserRef is the reference an app uses for an extra account of database db.
+func UserRef(db, user, variable string) string {
+	return "${{" + db + ".users." + user + "." + variable + "}}"
 }
 
 // VarNames lists a database's variable names, sorted (URL first).
@@ -131,12 +159,12 @@ func ResolveFor(value string, dbs []store.Database, t Target) (string, []string)
 		d, ok := byName[sub[1]]
 		if ok {
 			if host, port, ok := t.hostPort(d); ok {
-				if v, ok := VarsAt(d, host, port)[sub[2]]; ok {
+				if v, ok := varsOf(d, sub[2], host, port)[sub[3]]; ok {
 					return v
 				}
 			}
 		}
-		unknown = append(unknown, sub[1]+"."+sub[2])
+		unknown = append(unknown, refLabel(sub))
 		return m
 	})
 	return out, unknown
@@ -164,8 +192,8 @@ func CheckRefs(text string, dbs []store.Database) error {
 	var unknown []string
 	for _, m := range refRe.FindAllStringSubmatch(text, -1) { // existence only: where it points depends on the reader
 		d, ok := byName[m[1]]
-		if _, has := VarsAt(d, PrivateHost, d.Port)[m[2]]; !ok || !has {
-			unknown = append(unknown, m[1]+"."+m[2])
+		if _, has := varsOf(d, m[2], PrivateHost, d.Port)[m[3]]; !ok || !has {
+			unknown = append(unknown, refLabel(m))
 		}
 	}
 	if len(unknown) > 0 {

@@ -65,14 +65,17 @@ func (mysqlEngine) configure(r runner, inst Instance, _ any) error {
 		"ALTER USER '%s'@'%%' IDENTIFIED BY '%s';\n"+
 		"GRANT ALL PRIVILEGES ON *.* TO '%s'@'%%' WITH GRANT OPTION;\n",
 		inst.DBName, inst.Username, inst.Password, inst.Username, inst.Password, inst.Username)
+	if err := ensureTLS(r, inst); err != nil {
+		return err
+	}
 	return r.writeFile(filepath.Join(inst.Dir, "init.sql"), []byte(sql), 0o600)
 }
 
 func (mysqlEngine) execStart(inst Instance, b any) string {
 	return fmt.Sprintf("%s --no-defaults --datadir=%s --port=%d --bind-address=%s --socket=%s --pid-file=%s --skip-name-resolve "+
-		"--character-set-server=utf8mb4 --max-connections=100 --init-file=%s",
+		"--character-set-server=utf8mb4 --max-connections=100 --init-file=%s%s",
 		b.(mysqlBins).server, inst.DataDir(), inst.Port, inst.BindAddr(),
-		filepath.Join(inst.RunDir(), "mysqld.sock"), filepath.Join(inst.RunDir(), "mysqld.pid"), filepath.Join(inst.Dir, "init.sql"))
+		filepath.Join(inst.RunDir(), "mysqld.sock"), filepath.Join(inst.RunDir(), "mysqld.pid"), filepath.Join(inst.Dir, "init.sql"), mysqlSSLArgs(inst))
 }
 
 func (mysqlEngine) postStart(context.Context, runner, Instance, any, io.Writer) error { return nil }

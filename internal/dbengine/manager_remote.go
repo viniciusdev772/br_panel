@@ -241,7 +241,7 @@ func (m *Manager) remoteConnections(d store.Database, e engine) []Connection {
 		out = append(out, Connection{Label: "URL privada (apps no servidor " + d.Node + ")", Value: e.url(inst, PrivateHost), Secret: true})
 	}
 	if d.Public {
-		out = append(out, Connection{Label: "URL pública", Value: e.url(inst, m.nodePublicHost(d.Node)), Secret: true})
+		out = append(out, Connection{Label: "URL pública", Value: m.externalURL(d, e, inst, m.nodePublicHost(d.Node)), Secret: true})
 	}
 	out = append(out,
 		Connection{Label: "Servidor", Value: d.Node},

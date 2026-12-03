@@ -149,6 +149,12 @@ serviço: não há `--replicas` nem autoscale. Se a versão nova não subir, a a
 | `dbs backup NOME` | Backup agora (segundo plano) | | `brpanel dbs backup pg` |
 | `dbs regenerate NOME` | Troca a senha do banco; as apps que o usam precisam de novo deploy | `--yes` obrigatório | `brpanel dbs regenerate pg --yes` |
 | `dbs delete NOME` | Exclui o banco **e todos os dados** | `--yes` obrigatório | `brpanel dbs delete pg --yes` |
+| `dbs clone NOME` | Cria um banco novo (mesmo tipo e servidor) com os dados de NOME, de um backup existente (local ou S3) ou de uma cópia feita agora; a origem não muda | `--name NOVO` obrigatório; `--backup ARQUIVO` (ex. `20261030-153045.dump`) | `brpanel dbs clone pg --name pg-teste` |
+| `dbs users NOME` | Lista os usuários extras (PostgreSQL e MySQL/MariaDB) e a referência `${{NOME.users.USUARIO.URL}}` de cada um | | `brpanel dbs users pg` |
+| `dbs user-add NOME` | Cria um usuário extra com senha gerada (mostrada uma vez, nunca vai em argv) | `--user USUARIO` e `--access leitura` ou `escrita` (obrigatórios); `--database BANCO` (um nome novo cria o banco) | `brpanel dbs user-add pg --user relatorios --access leitura` |
+| `dbs user-delete NOME USUARIO` | Remove o usuário extra (os dados ficam) | `--yes` obrigatório | `brpanel dbs user-delete pg relatorios --yes` |
+| `dbs user-password NOME USUARIO` | Gera senha nova para o usuário extra (mostrada uma vez) | | `brpanel dbs user-password pg relatorios` |
+| `dbs access NOME` | Liga ou desliga o acesso externo; ligar exige `--allow` ou `--any-ip` | `--allow IPS` (IPs/CIDR separados por vírgula); `--any-ip` confirma qualquer IP; `--off` desliga; `--tls on\|off`; `--tls-required` (MySQL/MariaDB) | `brpanel dbs access pg --allow 203.0.113.7` |
 
 ## Templates (apps prontos, systemd ou Docker)
 
