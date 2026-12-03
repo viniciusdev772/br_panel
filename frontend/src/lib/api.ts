@@ -84,6 +84,48 @@ export async function act(path: string, data: Record<string, FormValue> = {}): P
   return (await r.json()) as Result;
 }
 
+/**
+ * actStream posts a form to a route that answers with a plain-text stream (the SSH install) and
+ * calls onText with everything received so far on every chunk. A refusal before the stream starts
+ * is JSON and throws ApiError, like act. It resolves with the whole text.
+ */
+export async function actStream(path: string, data: Record<string, FormValue>, onText: (all: string) => void, signal?: AbortSignal): Promise<string> {
+  const body = new URLSearchParams();
+  for (const [k, v] of Object.entries(data)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (Array.isArray(v)) v.forEach((x) => body.append(k, x));
+    else body.append(k, v === true ? "on" : String(v));
+  }
+  const r = await send(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", "X-CSRF-Token": csrfToken },
+    body,
+    signal,
+  });
+  if (!r.ok) throw await failure(r);
+  if (!r.body) {
+    const t = await r.text();
+    onText(t);
+    return t;
+  }
+  const reader = r.body.getReader();
+  const dec = new TextDecoder();
+  let all = "";
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      all += dec.decode(value, { stream: true });
+      onText(all);
+    }
+  } catch {
+    throw new ApiError("A conexão com o painel caiu durante a instalação. Veja em Servidores se o servidor apareceu.", 0);
+  }
+  all += dec.decode();
+  onText(all);
+  return all;
+}
+
 /** errorText turns anything thrown into a sentence for the screen. */
 export function errorText(e: unknown): string {
   if (e instanceof ApiError) return e.message;
