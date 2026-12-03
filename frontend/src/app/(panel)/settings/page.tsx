@@ -9,6 +9,7 @@ import { act, getJSON } from "@/lib/api";
 import { bytes } from "@/lib/format";
 import { saveSettings, useSettings, type SettingsView } from "./data";
 import { Field, Outcome, Section, useAction } from "./parts";
+import { PrivateNetwork } from "./network";
 
 export default function SettingsPage() {
   const { data: v } = useSettings();
@@ -29,6 +30,7 @@ export default function SettingsPage() {
       <Cloudflare v={v} />
       <BuildCache />
       <System v={v} />
+      <PrivateNetwork v={v} />
     </div>
   );
 }
@@ -306,7 +308,13 @@ function Cloudflare({ v }: { v: SettingsView }) {
   );
 }
 
-type CacheInfo = { dir: string; total: number; items: { name: string; label: string; bytes: number }[] };
+type CacheInfo = {
+  dir: string;
+  total: number;
+  items: { name: string; label: string; bytes: number }[];
+  // Each other server keeps its own cache; one that did not answer carries `error`.
+  servers?: { node: string; total: number; error?: string }[];
+};
 
 function BuildCache() {
   const { data, mutate } = useSWR("/api/cache", getJSON<CacheInfo>);
@@ -335,9 +343,20 @@ function BuildCache() {
       }
     >
       <p>
-        Ocupa <b>{data ? bytes(data.total) : "…"}</b>
+        {data?.servers && data.servers.length > 0 ? "Neste servidor ocupa " : "Ocupa "}
+        <b>{data ? bytes(data.total) : "…"}</b>
         {items.length > 0 && <span className="text-muted"> · {items.map((i) => `${i.label} ${bytes(i.bytes)}`).join(" · ")}</span>}
       </p>
+      {data?.servers && data.servers.length > 0 && (
+        <ul className="flex flex-col gap-1" aria-label="Cache em cada servidor">
+          {data.servers.map((s) => (
+            <li key={s.node} className="flex flex-wrap gap-x-2">
+              <span className="font-medium">{s.node}</span>
+              {s.error ? <span className="text-warning">sem resposta: {s.error}</span> : <span className="text-muted">{bytes(s.total)}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
       <p className="text-muted">“Os antigos” são os pacotes que nenhum build usa há 30 dias. Limpar tudo faz o próximo build de cada projeto baixar tudo de novo.</p>
       <Outcome error={a.error} done={a.done} />
     </Section>

@@ -9,7 +9,9 @@ import { FormError } from "@/components/form-error";
 import { Meter } from "@/components/meter";
 import { act, errorText, getJSON } from "@/lib/api";
 import { ago, bytes } from "@/lib/format";
-import type { ServersResponse, ServerView } from "@/lib/types";
+import { DockerOnServer } from "./docker";
+import { FirewallBadge, Network } from "./network";
+import type { NetServer as ServerView, NetServersResponse as ServersResponse } from "./types";
 import { DrainServer } from "./drain";
 
 export default function ServersPage() {
@@ -50,11 +52,12 @@ export default function ServersPage() {
               </h2>
               <ul className="flex flex-col gap-2">
                 {data.pending.map((n) => (
-                  <li key={n} className="flex items-center gap-3 rounded-[14px] border border-dashed border-border px-4 py-3 text-muted">
-                    <CircleDashed className="size-4" aria-hidden="true" />
-                    <span>
+                  <li key={n} className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[14px] border border-dashed border-border px-4 py-3 text-muted">
+                    <CircleDashed className="size-4 shrink-0" aria-hidden="true" />
+                    <span className="min-w-0 flex-1">
                       <span className="font-medium text-foreground">{n}</span> foi convidado e ainda não se ligou. O convite vale por 1 hora.
                     </span>
+                    <CancelInvite name={n} onDone={() => mutate()} />
                   </li>
                 ))}
               </ul>
@@ -112,6 +115,9 @@ function ServerCard({ s, servers, onRemoved }: { s: ServerView; servers: ServerV
           </p>
         )}
         {!s.local && s.update_available && <UpdateAgent s={s} onDone={onRemoved} />}
+        {!s.local && <DockerOnServer name={s.name} online={s.online} />}
+        <Network s={s} />
+        <FirewallBadge f={s.firewall} />
         {s.wg_ip && (
           <p className="text-[12px] text-muted">
             Endereço privado: <code>{s.wg_ip}</code>
@@ -125,6 +131,32 @@ function ServerCard({ s, servers, onRemoved }: { s: ServerView; servers: ServerV
         </Card.Footer>
       )}
     </Card>
+  );
+}
+
+/** CancelInvite revokes an invitation nobody used yet: the command stops working. */
+function CancelInvite({ name, onDone }: { name: string; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const cancel = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await act(`/servers/invites/${encodeURIComponent(name)}/revoke`);
+      onDone();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex flex-col items-end gap-1">
+      <Button size="sm" variant="ghost" onPress={cancel} isPending={busy} aria-label={`Cancelar o convite de ${name}`}>
+        Cancelar convite
+      </Button>
+      {error && <p className="text-[13px] text-danger">{error}</p>}
+    </div>
   );
 }
 
