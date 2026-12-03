@@ -161,7 +161,7 @@ Receitas Docker: `Template.Docker` (`DockerPreset`: imagem com `{{version}}` ou 
 | `GET/POST /setup` | token de instalação (só antes de configurar) | Primeiro início |
 | `GET/POST /login`, `POST /logout` | — / sessão+CSRF | Sessão |
 | `GET /` | sessão | Dashboard |
-| `GET /apps/new`, `POST /apps` | sessão (+CSRF no POST) | Criar aplicação (`node`: servidor da app; "" ou `local` = este, outro precisa existir em Servidores, nunca para app Docker) |
+| `GET /apps/new`, `POST /apps` | sessão (+CSRF no POST) | Criar aplicação (`node`: servidor da app; "" ou `local` = este, `auto` = o com mais memória livre; outro precisa existir em Servidores. App Docker em outro servidor só com origem imagem) |
 | `POST /apps/detect` | sessão+CSRF | Detecção automática (clone temporário) |
 | `GET /apps/{name}` | sessão | Detalhe, monitoramento |
 | `GET/POST /apps/{name}/edit` | sessão (+CSRF) | Editar (um app Docker mantém o runtime e o `DockerSpec` guardado; só o que o formulário envia muda). Sem o campo `node` mantém o servidor; mudar o servidor de uma app já publicada é recusado. |
@@ -180,6 +180,10 @@ Receitas Docker: `Template.Docker` (`DockerPreset`: imagem com `{{version}}` ou 
 | `GET /api/v1/databases/{name}` | sessão | Interface nova: detalhe do banco sem segredos (conexão, backups, repasse, destinos) |
 | `GET /api/v1/databases/{name}/secrets` | sessão | Senha, URLs de conexão e console; `Cache-Control: no-store`, chamado só ao mostrar ou copiar |
 | `GET /api/v1/settings` | sessão | Interface nova: valores não secretos das Configurações, flags `has_*`, `CheckSystem`, estado do GitHub e assuntos de aviso. Nenhum segredo |
+| `GET /api/v1/docker/settings` | sessão | Interface nova: ajustes `docker_*` guardados e os valores efetivos |
+| `GET /api/v1/docker/daemon?mirror=1&pool=1` | sessão | Prévia do que seria acrescentado ao `daemon.json` (só leitura) |
+| `GET /api/v1/github` | sessão | Estado do domínio, SSL e GitHub App, sem chave nem segredo |
+| `GET /api/v1/cli-catalog` | sessão | Comandos da CLI (de `cli.Catalog`) e o prompt para agentes de IA |
 | `GET /api/v1/templates` | sessão | Interface nova: catálogo completo dos modelos (perguntas, endereços extras, versões, bancos existentes) |
 | `GET /api/v1/new-project` | sessão | Interface nova, assistente "Novo projeto" (`/app/new/`): GitHub App configurado?, base do endereço automático (`<ip>.sslip.io`, vazia sem IP público) e nomes já usados por apps e bancos. A criação continua em `POST /apps` |
 | `GET /api/v1/servers` | sessão | Este servidor e os outros, com estado (ligado/sem contato) e uso de CPU, memória e disco; convites pendentes |
