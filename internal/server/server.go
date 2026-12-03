@@ -365,6 +365,10 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/session", s.handleSession)
 	mux.HandleFunc("GET /api/v1/events", s.protected(s.handleEvents))
 	mux.HandleFunc("GET /api/v1/servers", s.protected(s.handleAPIServers))
+	// Bancos de dados (interface nova): leitura sem segredos; a senha só sai em /secrets.
+	mux.HandleFunc("GET /api/v1/database-kinds", s.protected(s.handleAPIDatabaseKinds))
+	mux.HandleFunc("GET /api/v1/databases/{name}", s.protected(s.handleAPIDatabase))
+	mux.HandleFunc("GET /api/v1/databases/{name}/secrets", s.protected(s.handleAPIDatabaseSecrets))
 	mux.HandleFunc("POST /servers/invite", s.protected(s.handleServerInvite))
 	mux.HandleFunc("POST /servers/{name}/delete", s.protected(s.handleServerDelete))
 	return securityHeaders(jsonAPI(s.gate(s.cliAuth(mux))))
