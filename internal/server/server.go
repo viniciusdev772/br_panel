@@ -85,6 +85,7 @@ type Server struct {
 	hubMu    sync.Mutex             // guards hub and hubOn
 	hub      *cluster.Hub           // the other servers; nil until the first invitation (docs/adr/0010)
 	hubOn    bool                   // the agents' listener is open
+	remote   remoteCache            // last state of the apps on other servers (overview)
 	runCtx   context.Context        // lives as long as Run: background work started by a request uses it
 	detectIP func() (string, error) // the interface IPv4 when public; tests replace it
 
@@ -134,7 +135,7 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 
 // Run starts the background workers and serves HTTP until ctx is cancelled.
 func (s *Server) Run(ctx context.Context) error {
-	go monitor.Run(ctx, s.store, s.dep.Docker)
+	go monitor.Run(ctx, s.store, s.dep.Docker, s.remoteNodeOf)
 	go autoscale.Run(ctx, s.store, s.dep)
 	go s.dbm.RunScheduler(ctx)
 	go s.dep.RunVolumeScheduler(ctx)

@@ -165,7 +165,7 @@ func (s *Server) handleAPIServers(w http.ResponseWriter, r *http.Request) {
 		}
 		if s.hub != nil && s.hub.Online(n.Name) {
 			v.Online = true
-			h := s.hub.Node(n.Name).Host(s.cfg.DataDir)
+			h := hostWithin(s.hub.Node(n.Name), s.cfg.DataDir, 3*time.Second)
 			v.Host = &h
 		}
 		out.Servers = append(out.Servers, v)
