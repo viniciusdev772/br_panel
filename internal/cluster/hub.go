@@ -126,6 +126,7 @@ func (h *Hub) Handler() http.Handler {
 	mux.HandleFunc("GET /agent/brpanel-agent", h.handleBinary)
 	mux.HandleFunc("POST /join", h.handleJoin)
 	mux.HandleFunc("POST "+PathRenew, h.handleRenew)
+	mux.HandleFunc("POST /adopt", h.handleAdopt) // adopt.go
 	mux.HandleFunc("GET /tunnel", h.handleTunnel)
 	return mux
 }

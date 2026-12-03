@@ -32,7 +32,7 @@ func formNode(r *http.Request, old *store.App) string {
 // an app that was already published (moving is not supported yet).
 func (s *Server) checkAppNode(a store.App, old *store.App) error {
 	if old != nil && old.Node != a.Node && (old.Status != store.StatusIdle || !old.LastDeploy.IsZero()) {
-		return errors.New("ainda não dá para mudar o servidor de uma aplicação já publicada; crie outra aplicação no servidor novo e exclua esta depois")
+		return errors.New("para mudar o servidor de uma aplicação já publicada use \"Mover\" (POST /apps/NOME/move): ela sobe no servidor novo antes de sair do antigo")
 	}
 	if a.Node == "" {
 		return nil

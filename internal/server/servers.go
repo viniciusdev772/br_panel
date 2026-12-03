@@ -32,7 +32,10 @@ import (
 const inviteLife = time.Hour
 
 // clusterReg adapts the store to what cluster.Hub needs.
-type clusterReg struct{ st *store.Store }
+type clusterReg struct {
+	st          *store.Store
+	panelDomain func() string // the panel's own domain, which no app may take (adoption)
+}
 
 func (c clusterReg) RedeemInvite(hash string) (string, error) { return c.st.RedeemInvite(hash) }
 
@@ -80,7 +83,7 @@ func (s *Server) startHub(ctx context.Context) error {
 		}
 		set := s.settings()
 		s.hub = &cluster.Hub{
-			ID: id, Reg: clusterReg{s.store}, Version: cli.Version,
+			ID: id, Reg: clusterReg{st: s.store, panelDomain: func() string { return s.settings().PanelDomain }}, Version: cli.Version,
 			Roots:  []string{s.cfg.DataDir, set.UnitDir},
 			Binary: agentBinary,
 			Locked: s.auth.Locked, Fail: s.auth.Fail,
@@ -249,7 +252,7 @@ func (s *Server) handleServerDelete(w http.ResponseWriter, r *http.Request) {
 	old, _ := s.store.GetNode(name)
 	if apps, dbs := s.store.NodeApps(name); len(apps)+len(dbs) > 0 {
 		// Their units keep running there; forgetting the server would leave them out of reach.
-		msg = "Falha: o servidor ainda tem aplicações ou bancos (" + strings.Join(append(apps, dbs...), ", ") + "). Exclua-os antes de remover o servidor."
+		msg = "Falha: o servidor ainda tem aplicações ou bancos (" + strings.Join(append(apps, dbs...), ", ") + "). Use \"Esvaziar\" para movê-las para outro servidor ou exclua-as antes de remover este."
 	} else if err := s.store.DeleteNode(name); err != nil {
 		msg = "Falha: servidor não encontrado."
 	} else {

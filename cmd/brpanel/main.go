@@ -23,6 +23,10 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "agent" {
 		os.Exit(agentMain(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
+	// `brpanel cluster join` adopts this server into another panel (cluster.go).
+	if len(os.Args) > 1 && os.Args[1] == "cluster" {
+		os.Exit(clusterMain(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
 	// `brpanel apps list` is the CLI; the server only ever takes flags.
 	if cli.IsCommand(os.Args[1:]) {
 		cli.Server = true

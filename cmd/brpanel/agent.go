@@ -97,18 +97,25 @@ func agentJoin(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "ERRO:", err)
 		return 1
 	}
-	if err := os.WriteFile(agentUnit, []byte(agentUnitText), 0o644); err != nil {
-		fmt.Fprintln(stderr, "ERRO: gravando o serviço do agente:", err)
+	if err := installAgentService(); err != nil {
+		fmt.Fprintln(stderr, "ERRO:", err)
 		return 1
-	}
-	for _, a := range [][]string{{"daemon-reload"}, {"enable", "--now", "brpanel-agent.service"}, {"restart", "brpanel-agent.service"}} {
-		if out, err := exec.Command("systemctl", a...).CombinedOutput(); err != nil {
-			fmt.Fprintf(stderr, "ERRO: systemctl %s: %v %s\n", a[0], err, out)
-			return 1
-		}
 	}
 	fmt.Fprintf(stdout, "OK: este servidor entrou no painel como %q. Ele já aparece em Servidores.\n", cfg.Name)
 	return 0
+}
+
+// installAgentService writes the agent's unit and (re)starts it.
+func installAgentService() error {
+	if err := os.WriteFile(agentUnit, []byte(agentUnitText), 0o644); err != nil {
+		return fmt.Errorf("gravando o serviço do agente: %w", err)
+	}
+	for _, a := range [][]string{{"daemon-reload"}, {"enable", "--now", "brpanel-agent.service"}, {"restart", "brpanel-agent.service"}} {
+		if out, err := exec.Command("systemctl", a...).CombinedOutput(); err != nil {
+			return fmt.Errorf("systemctl %s: %v %s", a[0], err, out)
+		}
+	}
+	return nil
 }
 
 func agentRun(stderr io.Writer) int {
