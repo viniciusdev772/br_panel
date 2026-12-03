@@ -49,10 +49,10 @@ func cmdLogin(x *call) error {
 		line, _ := in.ReadString('\n')
 		token = strings.TrimSpace(line)
 	} else {
-		token = prompt(in, x.in, "Token (começa com brp_; crie na aba CLI do painel): ", true)
+		token = prompt(in, x.in, "Token (começa com brp_; crie em Configurações > Acesso remoto, no painel): ", true)
 	}
 	if !strings.HasPrefix(token, "brp_") {
-		return usageErr(x.cmd, "token inválido: ele começa com brp_ (crie um na aba CLI do painel ou com: sudo brpanel tokens create --name NOME)")
+		return usageErr(x.cmd, "token inválido: ele começa com brp_ (crie um em Configurações > Acesso remoto, no painel ou com: sudo brpanel tokens create --name NOME)")
 	}
 	next := x.rt
 	if next == nil {

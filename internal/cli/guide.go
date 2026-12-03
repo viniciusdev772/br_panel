@@ -19,7 +19,7 @@ REGRAS:
 8. Senhas nunca vão na linha de comando. Para senha do site use: printf '%s' 'SENHA' | brpanel apps auth-add NOME USUARIO --password-stdin
 9. Para ler a saída em JSON, acrescente --json.
 10. Guia completo com receitas: brpanel guide
-11. Em outro computador (não no servidor), conecte antes: printf '%s' 'TOKEN' | brpanel login ENDEREÇO --token-stdin   (o token é criado na aba CLI do painel). Se aparecer "você ainda não entrou em nenhum servidor", é isso que falta.`
+11. Em outro computador (não no servidor), conecte antes: printf '%s' 'TOKEN' | brpanel login ENDEREÇO --token-stdin   (o token é criado em Configurações > Acesso remoto, no painel). Se aparecer "você ainda não entrou em nenhum servidor", é isso que falta.`
 
 // HelpOverview is `brpanel help`: every command in one line, grouped.
 func HelpOverview() string {
@@ -93,7 +93,7 @@ CONTROLAR UM SERVIDOR DE OUTRO COMPUTADOR (Linux, macOS ou Windows)
        Linux/macOS:  curl -fsSL https://raw.githubusercontent.com/viniciusdev772/br_panel/main/scripts/install-cli.sh | sh
        Windows:      irm https://raw.githubusercontent.com/viniciusdev772/br_panel/main/scripts/install-cli.ps1 | iex
   2. Criar um token (uma vez, por computador ou agente). No servidor: sudo brpanel tokens create --name notebook
-     (ou na aba CLI do painel). O segredo (começa com brp_) aparece só nessa hora.
+     (ou em Configurações > Acesso remoto, no painel). O segredo (começa com brp_) aparece só nessa hora.
   3. Entrar: printf '%s' 'brp_...' | brpanel login painel.example.com --token-stdin
      Use o domínio do painel (com SSL). Com só o IP o token viaja sem criptografia e é preciso --allow-http.
   4. Usar normalmente: brpanel status, brpanel apps list...   brpanel whoami mostra qual servidor está ativo.

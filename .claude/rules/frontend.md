@@ -10,7 +10,7 @@ A interface é uma só ([ADR 0009](../../docs/adr/0009-interface-nextjs-estatica
 
 ## `frontend/`
 
-- Next.js (App Router, TypeScript) com `output: 'export'` (sem `basePath`: as páginas ficam na raiz); Tailwind CSS v4; **HeroUI v3** como única biblioteca de componentes; ícones `lucide-react`; dados com SWR. Não adicione outra biblioteca de UI, de gráficos ou de estado sem discutir antes (orçamento: ≤ 150 KB gzip de JS na primeira carga, ≤ 50 KB por rota).
+- Next.js (App Router, TypeScript) com `output: 'export'` (sem `basePath`: as páginas ficam na raiz); Tailwind CSS v4; **HeroUI v3** como única biblioteca de componentes; ícones `lucide-react`; dados com SWR. Não adicione outra biblioteca de UI, de gráficos ou de estado sem discutir antes (orçamento na ADR 0009: ≤ 280 KB gzip de JS por rota e ≤ 200 KB no Início; o assistente e a busca carregam sob demanda).
 - Sem servidor Node: nada de Server Actions, `proxy.ts`/middleware, `headers()`, `cookies()` nem rota de API do Next. Todo dado vem da API JSON do painel (`frontend/src/lib/api.ts`), que manda `Accept: application/json` e o header `X-CSRF-Token`.
 - Rotas por recurso usam a página-modelo `_` (`app/apps/[name]` com `generateStaticParams → [{name:'_'}]`) e leem o nome com `usePathname`; o Go serve essa página para qualquer nome (`/apps/<nome>/`).
 - Cores, raios e fontes vêm só de `frontend/src/app/theme.css` (tokens OKLCH de `DESIGN.md`). Nenhum hexadecimal ou `oklch()` solto em componente.

@@ -55,7 +55,7 @@ func check(r reply) error {
 		return fail("o painel recusou a sessão local", "DICA: reinicie o painel (systemctl restart brpanel) e tente de novo")
 	case r.status == http.StatusUnauthorized:
 		return fail("o servidor recusou o token (inválido ou revogado)",
-			"DICA: crie outro no painel (aba CLI > Acesso remoto) ou no servidor com: sudo brpanel tokens create --name NOME",
+			"DICA: crie outro no painel (Configurações > Acesso remoto) ou no servidor com: sudo brpanel tokens create --name NOME",
 			"DICA: depois entre de novo: brpanel login ENDEREÇO")
 	case r.status == http.StatusTooManyRequests:
 		return fail("muitas tentativas recusadas; o servidor bloqueou este IP por um minuto", "DICA: espere 1 minuto e tente de novo")
