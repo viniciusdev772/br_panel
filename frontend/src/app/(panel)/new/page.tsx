@@ -3,7 +3,7 @@
 import { Alert, Button, Description, FieldError, Input, Label, SearchField, Skeleton, Spinner, Switch, TextField } from "@heroui/react";
 import { ArrowLeft, ArrowRight, Box, Database, GitBranch, LayoutTemplate, Lock, Plus, Server, Sparkles, X } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import useSWR from "swr";
 import { Choice } from "@/components/choice";
 import { FormError } from "@/components/form-error";
@@ -61,6 +61,7 @@ export default function NewProjectPage() {
   const [step, setStep] = useState<Step>("kind");
   const [kind, setKind] = useState("github");
   const [node, setNode] = useState("local");
+  const nodeTouched = useRef(false);
   const multi = (servers?.servers.length ?? 0) > 1;
   const path = multi ? multiPath : basePath;
   const remote = multi && node !== "local";
@@ -106,6 +107,12 @@ export default function NewProjectPage() {
   useEffect(() => {
     if (remote) setAddress((a) => (a === "auto" ? "domain" : a));
   }, [remote]);
+
+  // With other servers online, "Automático" is the suggested choice until the person picks one.
+  const hasOtherOnline = !!servers?.servers.some((s) => !s.local && s.online);
+  useEffect(() => {
+    if (hasOtherOnline && !nodeTouched.current) setNode("auto");
+  }, [hasOtherOnline]);
 
   useEffect(() => {
     window.scrollTo({ top: 0 });
@@ -165,7 +172,7 @@ export default function NewProjectPage() {
     setPublishing(true);
     setPublishError("");
     try {
-      await act("/apps", {
+      const res = await act("/apps", {
         name,
         repo: repo.trim(),
         branch: branch.trim() || "main",
@@ -179,6 +186,14 @@ export default function NewProjectPage() {
         node: remote ? node : undefined,
         ...commandFields(),
       });
+      // "Vai rodar em servidor X…" (node=auto) is shown on the progress screen of the project page.
+      if (res.message) {
+        try {
+          sessionStorage.setItem(`brp-placed:${name}`, res.message);
+        } catch {
+          // storage blocked: the project page still shows the server it runs on
+        }
+      }
       // The project page is a template page served for any name: a full load, not a client route.
       window.location.assign(`/app/apps/${encodeURIComponent(name)}/`);
     } catch (e) {
@@ -243,12 +258,13 @@ export default function NewProjectPage() {
 
       {step === "vars" && <VarsStep env={env} setEnv={setEnv} onBack={() => setStep("detect")} onNext={() => setStep(multi ? "where" : "address")} />}
 
-      {step === "where" && servers && <WhereStep servers={servers} node={node} setNode={setNode} onBack={() => setStep("vars")} onNext={() => setStep("address")} />}
+      {step === "where" && servers && <WhereStep servers={servers} node={node} setNode={(n) => { nodeTouched.current = true; setNode(n); }} onBack={() => setStep("vars")} onNext={() => setStep("address")} />}
 
       {step === "address" && (
         <AddressStep
           autoBase={remote ? "" : (info?.auto_base ?? "")}
           remote={remote}
+          autoNode={node === "auto"}
           name={name}
           address={address}
           setAddress={setAddress}
@@ -277,7 +293,7 @@ export default function NewProjectPage() {
           address={address}
           domain={domain}
           autoBase={info?.auto_base ?? ""}
-          nodeName={remote ? node : ""}
+          nodeName={remote ? (node === "auto" ? "Automático" : node) : ""}
           multi={multi}
           canAutoDeploy={canAutoDeploy}
           autoDeploy={autoDeploy}
@@ -811,6 +827,7 @@ function VarsStep({ env, setEnv, onBack, onNext }: { env: EnvRow[]; setEnv: (f: 
 function AddressStep({
   autoBase,
   remote,
+  autoNode,
   name,
   address,
   setAddress,
@@ -821,6 +838,7 @@ function AddressStep({
 }: {
   autoBase: string;
   remote: boolean;
+  autoNode: boolean;
   name: string;
   address: Address;
   setAddress: (a: Address) => void;
@@ -857,7 +875,7 @@ function AddressStep({
                 já aponta para este servidor. Abre só em HTTP: bom para testar.
               </>
             ) : remote ? (
-              "Indisponível em outro servidor: o endereço temporário só funciona neste servidor. Use um domínio."
+              autoNode ? "Indisponível com \"Automático\": o painel pode escolher outro servidor, onde o endereço temporário não funciona. Use um domínio, ou escolha \"Este servidor\" no passo anterior." : "Indisponível em outro servidor: o endereço temporário só funciona neste servidor. Use um domínio."
             ) : (
               "Indisponível: o painel não sabe o IP público deste servidor. Informe-o em Configurações."
             ),
@@ -886,14 +904,23 @@ function WhereStep({ servers, node, setNode, onBack, onNext }: { servers: Server
         labelledBy="passo"
         value={node}
         onChange={setNode}
-        options={servers.servers.map((s) => ({
+        options={[
+          {
+            value: "auto",
+            title: "Automático",
+            icon: Sparkles,
+            recommended: servers.servers.some((s) => !s.local && s.online),
+            text: "O painel escolhe o servidor com mais memória livre na hora de publicar e avisa qual foi. Não dá para usar o endereço temporário.",
+          },
+          ...servers.servers.map((s) => ({
           value: s.local ? "local" : s.name,
           title: s.local ? "Este servidor" : s.name,
           icon: Server,
-          recommended: s.local,
+          recommended: s.local && !servers.servers.some((o) => !o.local && o.online),
           disabled: !s.online,
           text: !s.online ? "Sem contato agora: o painel não consegue publicar nele até o servidor voltar." : s.local ? "Onde o painel roda." : [s.public_ip, s.hostname].filter(Boolean).join(" · ") || "Servidor ligado ao painel.",
-        }))}
+        })),
+        ]}
       />
     </StepFrame>
   );

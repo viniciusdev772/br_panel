@@ -70,6 +70,7 @@ export type ServerView = {
   os?: string;
   arch?: string;
   version?: string;
+  update_available?: boolean; // the agent runs another version than the panel
   last_seen?: string;
   wg_ip?: string;
   host?: import("./live").HostStats;

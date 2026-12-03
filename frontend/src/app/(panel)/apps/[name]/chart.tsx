@@ -23,23 +23,43 @@ function niceMax(v: number, floor: number): number {
   return Math.ceil(m / p) * p;
 }
 
+/** gapLimit is the distance between two samples (seconds) above which the line is cut. */
+function gapLimit(points: MetricPoint[]): number {
+  if (points.length < 2) return 60;
+  const d = points.slice(1).map((p, i) => p.ts - points[i].ts).sort((a, b) => a - b);
+  return Math.max(45, d[Math.floor(d.length / 2)] * 2.5);
+}
+
 function Line({ points, from, to, pick, ceil, label, format }: { points: MetricPoint[]; from: number; to: number; pick: (p: MetricPoint) => number; ceil: number; label: string; format: (v: number) => string }) {
   const span = Math.max(1, to - from);
-  const xy = points.map((p) => [((p.ts - from) / span) * W, H - (Math.min(pick(p), ceil) / ceil) * H] as const);
-  const line = xy.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
-  const area = xy.length > 1 ? `${line} L${xy[xy.length - 1][0].toFixed(1)},${H} L${xy[0][0].toFixed(1)},${H} Z` : "";
-  const last = points.length ? pick(points[points.length - 1]) : 0;
+  // A hole (the server did not answer, no samples) breaks the line: it is never drawn as zero.
+  const gap = gapLimit(points);
+  const runs: (readonly [number, number])[][] = [];
+  points.forEach((p, i) => {
+    const pt = [((p.ts - from) / span) * W, H - (Math.min(pick(p), ceil) / ceil) * H] as const;
+    if (i === 0 || p.ts - points[i - 1].ts > gap) runs.push([pt]);
+    else runs[runs.length - 1].push(pt);
+  });
+  const trace = (r: (readonly [number, number])[]) => r.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+  const line = runs.map(trace).join(" ");
+  const area = runs
+    .filter((r) => r.length > 1)
+    .map((r) => `${trace(r)} L${r[r.length - 1][0].toFixed(1)},${H} L${r[0][0].toFixed(1)},${H} Z`)
+    .join(" ");
+  // "agora" only means something while samples are still arriving.
+  const fresh = points.length > 0 && to - points[points.length - 1].ts <= gap;
+  const last = fresh ? pick(points[points.length - 1]) : 0;
   const peak = points.reduce((m, p) => Math.max(m, pick(p)), 0);
   return (
     <figure className="min-w-0">
       <figcaption className="mb-1.5 flex flex-wrap items-baseline justify-between gap-x-3 text-[13px]">
         <span className="font-medium">{label}</span>
         <span className="num text-muted">
-          agora {format(last)} · pico {format(peak)}
+          {fresh ? `agora ${format(last)}` : "sem dados agora"} · pico {format(peak)}
         </span>
       </figcaption>
       <div className="relative">
-        <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="h-[140px] w-full overflow-visible rounded-[10px] bg-surface-secondary" role="img" aria-label={`${label}: agora ${format(last)}, pico ${format(peak)}`}>
+        <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="h-[140px] w-full overflow-visible rounded-[10px] bg-surface-secondary" role="img" aria-label={`${label}: ${fresh ? `agora ${format(last)}` : "sem dados agora"}, pico ${format(peak)}`}>
           {[0.25, 0.5, 0.75].map((g) => (
             <line key={g} x1={0} x2={W} y1={H * g} y2={H * g} className="stroke-separator" strokeWidth={1} vectorEffect="non-scaling-stroke" />
           ))}
