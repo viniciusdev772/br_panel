@@ -304,12 +304,12 @@ for a in "$@"; do
 done
 case "$*" in
   *restore*)
-    mkdir -p "$p" && echo 16 > "$p/PG_VERSION"
+    mkdir -p "$p" && echo 18 > "$p/PG_VERSION"
     printf "archive_mode = 'on'\narchive_command = 'pgbackrest archive-push'\nrestore_command = 'pgbackrest archive-get'\n" > "$p/postgresql.auto.conf";;
 esac
 exit 0
 `, log, infoFile)
-	files := map[string]string{"psql": psql, "initdb": "#!/bin/sh\nexit 0\n", "postgres": "#!/bin/sh\necho 'postgres (PostgreSQL) 16.4'\n",
+	files := map[string]string{"psql": psql, "initdb": "#!/bin/sh\nexit 0\n", "postgres": "#!/bin/sh\necho 'postgres (PostgreSQL) 18.0'\n",
 		"pg_dump": "#!/bin/sh\nexit 0\n", "pg_restore": "#!/bin/sh\nexit 0\n", "pgbouncer": "#!/bin/sh\nexit 0\n"}
 	if withPgbackrest {
 		files["pgbackrest"] = pgbackrest
@@ -350,6 +350,7 @@ func newLocalHarness(t *testing.T, withPgbackrest bool) *localHarness {
 	_ = os.WriteFile(h.log, nil, 0o600)
 	_ = os.WriteFile(h.info, []byte("[]"), 0o600)
 	pgFakes(t, bin, h.log, h.info, withPgbackrest)
+	installPGMajor(t, bin, "18")
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	st, err := store.Open(filepath.Join(base, "t.db"))
 	if err != nil {
@@ -691,6 +692,7 @@ func TestPoolAndPITROnAnotherServer(t *testing.T) {
 	m, f := h.m, h.f
 	noRealPostgres(t)
 	log, info := h.fakeRemotePG(t)
+	installPGMajor(t, h.f.bin, "18")
 	box, err := secretbox.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

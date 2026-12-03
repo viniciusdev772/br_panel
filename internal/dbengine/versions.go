@@ -379,6 +379,9 @@ func valkeyVariant(k dockerKind, inst Instance) dockerKind {
 	k.runAs = "valkey"
 	k.bins = redisBins{server: "valkey-server", cli: "valkey-cli"}
 	k.cmd = func(Instance) []string { return []string{"valkey-server", "/conf/redis.conf"} }
+	if rc := k.remoteCmd; rc != nil {
+		k.remoteCmd = func(i Instance) []string { return append([]string{"valkey-server"}, rc(i)[1:]...) }
+	}
 	k.health = func(Instance) *docker.Healthcheck {
 		return &docker.Healthcheck{Test: []string{"CMD-SHELL", `valkey-cli -h 127.0.0.1 ping | grep -Eq "PONG|NOAUTH"`},
 			Interval: 5 * time.Second, Timeout: 3 * time.Second, StartPeriod: 5 * time.Second, Retries: 12}

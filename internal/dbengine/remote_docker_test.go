@@ -37,7 +37,7 @@ func (r *remoteExecs) hook(c string, cmd []string, stdin string) (string, string
 		return dump, "", 0, true
 	case cmd[0] == "sh" && strings.Contains(joined, "--rdb"):
 		return dump, "", 0, true
-	case cmd[0] == "redis-cli" && strings.Contains(joined, "PING"):
+	case isRedisCLI(cmd[0]) && strings.Contains(joined, "PING"):
 		return "PONG\n", "", 0, true
 	case cmd[0] == "mongosh":
 		return "[\"clientes\"]\n", "", 0, true
@@ -92,7 +92,7 @@ func TestRemoteDockerRedisLifecycle(t *testing.T) {
 	h.dk.ExecHook = ex.hook
 	g := createRemoteReady(t, h, "cache", Redis, CreateOpts{Runtime: store.RuntimeDocker})
 	ip := m.NodeIP("srv2")
-	if g.Runtime != store.RuntimeDocker || g.Node != "srv2" || g.Image != "redis:7-alpine" {
+	if g.Runtime != store.RuntimeDocker || g.Node != "srv2" || g.Image != "valkey/valkey:8-alpine" {
 		t.Fatalf("registro: %+v", g)
 	}
 
@@ -123,7 +123,7 @@ func TestRemoteDockerRedisLifecycle(t *testing.T) {
 	if strings.Join(hosts, ",") != "127.0.0.1,"+ip {
 		t.Errorf("publicado em %v", hosts)
 	}
-	if cmd, _ := b["Cmd"].([]any); len(cmd) == 0 || cmd[0] != "redis-server" || !strings.Contains(strings.Join(anyStrings(cmd), " "), "--requirepass "+g.Password) {
+	if cmd, _ := b["Cmd"].([]any); len(cmd) == 0 || cmd[0] != "valkey-server" || !strings.Contains(strings.Join(anyStrings(cmd), " "), "--requirepass "+g.Password) {
 		t.Errorf("cmd: %v", b["Cmd"])
 	}
 	if hc["NetworkMode"] != "brpanel-db-cache" {

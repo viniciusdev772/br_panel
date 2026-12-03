@@ -163,9 +163,6 @@ exit 0
 
 func newPGHarness(t *testing.T) (*remoteHarness, string) {
 	t.Helper()
-	old := pgLibDir
-	pgLibDir = "/nonexistent/postgresql"
-	t.Cleanup(func() { pgLibDir = old })
 	h := newRemoteHarness(t)
 	box, err := secretbox.Open(t.TempDir())
 	if err != nil {
@@ -183,6 +180,7 @@ func newPGHarness(t *testing.T) (*remoteHarness, string) {
 			t.Fatal(err)
 		}
 	}
+	installPGMajor(t, h.f.bin, "18")
 	return h, logf
 }
 

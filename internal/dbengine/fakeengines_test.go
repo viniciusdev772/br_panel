@@ -10,10 +10,12 @@ import (
 
 // remoteDockerImages are the images the fake daemon of a "remote server" already has.
 var remoteDockerImages = map[string]dockertest.ImageSpec{
-	"postgres:17":    {User: "999:999", ExposedPorts: []string{"5432/tcp"}, Healthcheck: []string{"CMD-SHELL", "true"}, Cmd: []string{"postgres"}},
-	"redis:7-alpine": {User: "999:999", ExposedPorts: []string{"6379/tcp"}, Healthcheck: []string{"CMD-SHELL", "true"}, Cmd: []string{"redis-server"}},
-	"mariadb:11.8":   {User: "999:999", ExposedPorts: []string{"3306/tcp"}, Healthcheck: []string{"CMD", "true"}, Cmd: []string{"mariadbd"}},
-	"mongo:8":        {User: "999:999", ExposedPorts: []string{"27017/tcp"}, Healthcheck: []string{"CMD-SHELL", "true"}, Cmd: []string{"mongod"}},
+	"postgres:17":            {User: "999:999", ExposedPorts: []string{"5432/tcp"}, Healthcheck: []string{"CMD-SHELL", "true"}, Cmd: []string{"postgres"}},
+	"redis:7-alpine":         {User: "999:999", ExposedPorts: []string{"6379/tcp"}, Healthcheck: []string{"CMD-SHELL", "true"}, Cmd: []string{"redis-server"}},
+	"valkey/valkey:8-alpine": {User: "999:999", ExposedPorts: []string{"6379/tcp"}, Healthcheck: []string{"CMD-SHELL", "true"}, Cmd: []string{"valkey-server"}},
+	"postgres:18":            {User: "999:999", ExposedPorts: []string{"5432/tcp"}, Healthcheck: []string{"CMD-SHELL", "true"}, Cmd: []string{"postgres"}},
+	"mariadb:11.8":           {User: "999:999", ExposedPorts: []string{"3306/tcp"}, Healthcheck: []string{"CMD", "true"}, Cmd: []string{"mariadbd"}},
+	"mongo:8":                {User: "999:999", ExposedPorts: []string{"27017/tcp"}, Healthcheck: []string{"CMD-SHELL", "true"}, Cmd: []string{"mongod"}},
 }
 
 // fakeRedisCLI is a redis-cli that "dumps" the content of <dir>/rdb.content (or RDBDATA) with

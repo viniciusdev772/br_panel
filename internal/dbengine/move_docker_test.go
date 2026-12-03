@@ -39,7 +39,7 @@ func addLocalDocker(t *testing.T, h *remoteHarness) *localDocker {
 		}
 		joined := strings.Join(cmd, " ")
 		switch {
-		case cmd[0] == "redis-cli" && strings.Contains(joined, "--rdb"):
+		case isRedisCLI(cmd[0]) && strings.Contains(joined, "--rdb"):
 			dst := cmd[len(cmd)-1]
 			if err := os.WriteFile(dst, []byte(l.dump), 0o600); err != nil {
 				return "", err.Error(), 1, true
