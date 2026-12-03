@@ -43,6 +43,11 @@ func TestRefsToADatabaseOnAnotherServer(t *testing.T) {
 	if got, unknown := ResolveFor("${{cache.URL}}", dbs, Target{}); len(unknown) != 1 {
 		t.Errorf("sem alvo de servidor: %q %v", got, unknown)
 	}
+	// A database of the panel's server listens on its loopback: from another server, 127.0.0.1
+	// would be that server itself.
+	if got, unknown := ResolveFor("${{pg.HOST}}", dbs, TargetForNode("srv2", nodes)); len(unknown) != 1 || got != "${{pg.HOST}}" {
+		t.Errorf("banco do painel visto de outro servidor: %q %v", got, unknown)
+	}
 
 	// The existence check does not depend on where the reader runs.
 	if err := CheckRefs("${{cache.URL}} ${{maria.PORT}}", dbs); err != nil {

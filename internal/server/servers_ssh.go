@@ -227,7 +227,7 @@ func (s *Server) handleSSHInstall(w http.ResponseWriter, r *http.Request) {
 		bad(code, m)
 		return
 	}
-	cmd := s.hub.InstallCommandRoot(inv.addr, inv.token)
+	cmd := s.currentHub().InstallCommandRoot(inv.addr, inv.token)
 
 	ctx, cancel := context.WithTimeout(r.Context(), sshInstallTimeout)
 	defer cancel()

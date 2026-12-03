@@ -374,6 +374,12 @@ func (d *Deployer) start(name, reason string, opts startOpts) bool {
 	ctx, cancel := context.WithCancel(context.Background())
 	run := d.beginRun(name, cancel)
 	go func() {
+		// A move always reports its outcome, even when the run ends before the deploy starts (the
+		// log could not be opened, the app was deleted while waiting): a drain waits on it.
+		var moveErr error = errMoveNotStarted
+		if opts.move != nil && opts.move.done != nil {
+			defer func() { opts.move.done(moveErr) }()
+		}
 		// A push that arrived during this deploy triggers one more run afterwards.
 		defer func() {
 			if d.takePending(name) {
@@ -407,20 +413,18 @@ func (d *Deployer) start(name, reason string, opts startOpts) bool {
 		defer stop()
 		var mv moveState
 		moving := opts.move != nil
-		var runErr error
-		if moving && opts.move.done != nil {
-			defer func() { opts.move.done(runErr) }()
-		}
 		if moving {
-			if mv, runErr = d.beginMove(a, opts.move.to, lf); runErr != nil {
-				fmt.Fprintf(lf, "\n== FALHOU: %v ==\n", runErr)
+			var err error
+			if mv, err = d.beginMove(a, opts.move.to, lf); err != nil {
+				moveErr = err
+				fmt.Fprintf(lf, "\n== FALHOU: %v ==\n", err)
 				d.Store.FinishDeploy(name, false)
 				return
 			}
 			a = mv.cur
 		}
 		if err := d.deploy(ctx, a, lf, opts); err != nil {
-			runErr = err
+			moveErr = err
 			if moving {
 				d.abortMove(mv, lf)
 			}
@@ -436,6 +440,7 @@ func (d *Deployer) start(name, reason string, opts startOpts) bool {
 		if moving {
 			d.finishMove(mv, lf)
 		}
+		moveErr = nil
 		fmt.Fprintf(lf, "\n== deploy concluído ==\n")
 		d.Store.FinishDeploy(name, true)
 		d.Store.AddEventT(store.TopicDeployOK, "info", "deploy", name, "Deploy concluído")

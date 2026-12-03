@@ -35,7 +35,9 @@ func (p Placement) Message() string {
 // PickServer chooses, among this server and the other servers that answer, the one with the most
 // free memory. A server that does not answer is never chosen; a tie goes to this server. With
 // remotes false (no application user configured, or a Docker app) only this server is considered.
-func (d *Deployer) PickServer(ctx context.Context, remotes bool) Placement {
+// With needWG (the app has a domain, so nginx here must reach it over the private network) a server
+// that has not joined the WireGuard network yet is never chosen: its deploy would fail.
+func (d *Deployer) PickServer(ctx context.Context, remotes, needWG bool) Placement {
 	type cand struct {
 		node, name string
 		free       int64
@@ -47,6 +49,9 @@ func (d *Deployer) PickServer(ctx context.Context, remotes bool) Placement {
 	if remotes && d.Servers != nil {
 		var list []cand
 		for _, n := range d.Store.ListNodes() {
+			if needWG && n.WGIP == "" {
+				continue
+			}
 			list = append(list, cand{node: n.Name, name: n.Name})
 		}
 		var wg sync.WaitGroup

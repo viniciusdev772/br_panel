@@ -179,9 +179,9 @@ func (s *Server) handleAPIServers(w http.ResponseWriter, r *http.Request) {
 			v.WGIP = n.WGIP
 		}
 		v.UpdateAvailable = n.Version != "" && n.Version != cli.Version
-		if s.hub != nil && s.hub.Online(n.Name) {
+		if hub := s.currentHub(); hub != nil && hub.Online(n.Name) {
 			v.Online = true
-			h := hostWithin(s.hub.Node(n.Name), s.cfg.DataDir, 3*time.Second)
+			h := hostWithin(hub.Node(n.Name), s.cfg.DataDir, 3*time.Second)
 			v.Host = &h
 		}
 		out.Servers = append(out.Servers, v)
@@ -207,7 +207,7 @@ func (s *Server) handleServerInvite(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, inviteResult{Error: msg})
 		return
 	}
-	writeJSON(w, inviteResult{OK: true, Name: name, Command: s.hub.InstallCommand(inv.addr, inv.token), Expires: inv.exp.Format(time.RFC3339)})
+	writeJSON(w, inviteResult{OK: true, Name: name, Command: s.currentHub().InstallCommand(inv.addr, inv.token), Expires: inv.exp.Format(time.RFC3339)})
 }
 
 // invite is a freshly created single-use invitation.
@@ -256,13 +256,13 @@ func (s *Server) handleServerDelete(w http.ResponseWriter, r *http.Request) {
 	} else if err := s.store.DeleteNode(name); err != nil {
 		msg = "Falha: servidor não encontrado."
 	} else {
-		if s.hub != nil {
-			s.hub.Disconnect(name)
+		if hub := s.currentHub(); hub != nil {
+			hub.Disconnect(name)
 		}
 		s.forgetWireGuard(old)
 		s.store.AddEvent("app", name, "Servidor removido do painel")
 	}
-	http.Redirect(w, r, "/app/servers/?msg="+url.QueryEscape(msg), http.StatusSeeOther)
+	http.Redirect(w, r, "/servers/?msg="+url.QueryEscape(msg), http.StatusSeeOther)
 }
 
 // handleServerUpdate makes the agent of a server run the same program as the panel: the agent
@@ -270,7 +270,7 @@ func (s *Server) handleServerDelete(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleServerUpdate(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	msg := s.updateAgent(r.Context(), name)
-	http.Redirect(w, r, "/app/servers/?msg="+url.QueryEscape(msg), http.StatusSeeOther)
+	http.Redirect(w, r, "/servers/?msg="+url.QueryEscape(msg), http.StatusSeeOther)
 }
 
 func (s *Server) updateAgent(ctx context.Context, name string) string {

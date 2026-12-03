@@ -25,6 +25,9 @@ type moveOp struct {
 	done func(error) // called once, with the outcome of the whole move
 }
 
+// errMoveNotStarted is the outcome of a move whose deploy ended before it could begin.
+var errMoveNotStarted = errors.New("a mudança foi cancelada antes de começar (a aplicação foi excluída ou o log do deploy não abriu)")
+
 // moveState is what a move remembers between its steps.
 type moveState struct {
 	old, cur store.App

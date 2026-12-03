@@ -494,8 +494,8 @@ func (s *Store) Create(a App) error {
 }
 
 // SetNode moves an app to another server in the database only. UpdateConfig never touches the
-// server: an edit that forgets the field must not move an app; the caller checks that nothing
-// runs yet (moving a published app is not supported).
+// server: an edit that forgets the field must not move an app. A published app changes server
+// through deploy.Move, which deploys on the destination before it calls this.
 func (s *Store) SetNode(name, node string) error {
 	res, err := s.db.Exec(`UPDATE apps SET node = ? WHERE name = ?`, node, name)
 	if err != nil {

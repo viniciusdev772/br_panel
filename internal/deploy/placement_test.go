@@ -54,7 +54,7 @@ func TestPickServerChoosesMostFreeMemory(t *testing.T) {
 		memNode{name: "servidor-2", total: 8 * gb, used: 2 * gb},
 		memNode{name: "servidor-3", total: 16 * gb, used: 15 * gb},
 	)
-	p := d.PickServer(context.Background(), true)
+	p := d.PickServer(context.Background(), true, false)
 	if p.Node != "servidor-2" || p.FreeMB != 6144 {
 		t.Fatalf("%+v", p)
 	}
@@ -62,7 +62,7 @@ func TestPickServerChoosesMostFreeMemory(t *testing.T) {
 		t.Errorf("mensagem: %q", m)
 	}
 	// Docker (or no app user): only this server.
-	if p := d.PickServer(context.Background(), false); p.Node != "" || !strings.Contains(p.Message(), "este servidor") {
+	if p := d.PickServer(context.Background(), false, false); p.Node != "" || !strings.Contains(p.Message(), "este servidor") {
 		t.Errorf("só local: %+v", p)
 	}
 }
@@ -76,7 +76,7 @@ func TestPickServerSkipsServersWithoutContact(t *testing.T) {
 		memNode{name: "travado", total: 64 * gb, block: hang}, // never answers
 	)
 	start := time.Now()
-	p := d.PickServer(context.Background(), true)
+	p := d.PickServer(context.Background(), true, false)
 	if p.Node != "" || p.Name != node.LocalName {
 		t.Fatalf("sem contato nunca é escolhido: %+v", p)
 	}
@@ -85,12 +85,31 @@ func TestPickServerSkipsServersWithoutContact(t *testing.T) {
 	}
 }
 
+// An app with a domain is served by nginx here through the private network: a server that has not
+// joined it yet cannot take the app, however much memory it has free.
+func TestPickServerWithDomainNeedsPrivateNetwork(t *testing.T) {
+	d := placementDeployer(t,
+		memNode{name: "local", total: 4 * gb, used: 3 * gb},
+		memNode{name: "fora-da-rede", total: 32 * gb, used: 1 * gb},
+		memNode{name: "na-rede", total: 8 * gb, used: 2 * gb},
+	)
+	if _, err := d.Store.AssignWGIP("na-rede"); err != nil {
+		t.Fatal(err)
+	}
+	if p := d.PickServer(context.Background(), true, true); p.Node != "na-rede" {
+		t.Fatalf("com domínio, só servidor na rede privada: %+v", p)
+	}
+	if p := d.PickServer(context.Background(), true, false); p.Node != "fora-da-rede" {
+		t.Fatalf("sem domínio, vale o com mais memória: %+v", p)
+	}
+}
+
 func TestPickServerTieGoesToLocal(t *testing.T) {
 	d := placementDeployer(t,
 		memNode{name: "local", total: 4 * gb, used: 2 * gb},
 		memNode{name: "servidor-2", total: 4 * gb, used: 2 * gb},
 	)
-	if p := d.PickServer(context.Background(), true); p.Node != "" {
+	if p := d.PickServer(context.Background(), true, false); p.Node != "" {
 		t.Fatalf("empate fica neste servidor: %+v", p)
 	}
 }
