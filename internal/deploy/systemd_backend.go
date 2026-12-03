@@ -25,12 +25,9 @@ func (b systemdBackend) build(ctx context.Context, rc *runCtx) (artifact, error)
 	d, a, log := b.d, rc.app, rc.log
 	build := a.BuildCmd
 	if a.Remote() {
-		// The build runs on the app's server, without the shared cache and the lockfile shortcut
-		// (both are folders of this server).
-		if build == "" {
-			return artifact{}, nil
-		}
-		return artifact{}, d.runOn(ctx, d.serverFor(a), log, rc.proj, rc.env, "/bin/sh", "-c", build)
+		// The build runs on the app's server, with that server's own shared cache (rc.env) and
+		// lockfile shortcut.
+		return artifact{}, b.buildRemote(ctx, rc)
 	}
 	plan := planDeps(build, rc.proj, rc.src, depsExtra(d.Settings().NodeVersion, rc.env), d.savedDeps(a.Name))
 	switch {

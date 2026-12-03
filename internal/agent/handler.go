@@ -416,6 +416,7 @@ func Handler(n node.Node, p Policy) http.Handler {
 	})
 	registerNetwork(mux, n)
 	registerDocker(mux, p)
+	registerRuntimes(mux, n, p)
 	return mux
 }
 

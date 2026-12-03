@@ -298,7 +298,7 @@ func (d *Deployer) buildEnv(a store.App, useCache bool) ([]string, error) {
 	}
 	env = append(env, "HOST="+d.listenHost(a))
 	if useCache {
-		env = append(env, d.Cache.Env()...)
+		env = append(env, d.cacheEnv(a)...)
 	}
 	for _, p := range kv {
 		env = append(env, p[0]+"="+p[1])
