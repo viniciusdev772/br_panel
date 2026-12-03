@@ -368,6 +368,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/events", s.protected(s.handleEvents))
 	mux.HandleFunc("GET /api/v1/servers", s.protected(s.handleAPIServers))
 	mux.HandleFunc("POST /servers/invite", s.protected(s.handleServerInvite))
+	mux.HandleFunc("POST /servers/ssh/check", s.protected(s.handleSSHCheck))
+	mux.HandleFunc("POST /servers/ssh/install", s.protected(s.handleSSHInstall))
 	mux.HandleFunc("POST /servers/{name}/delete", s.protected(s.handleServerDelete))
 	return securityHeaders(jsonAPI(s.gate(s.cliAuth(mux))))
 }

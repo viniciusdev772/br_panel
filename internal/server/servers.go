@@ -176,42 +176,48 @@ type inviteResult struct {
 // handleServerInvite creates a single-use invitation and opens the agents' listener if needed.
 func (s *Server) handleServerInvite(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(r.PostFormValue("name"))
-	fail := func(msg string) {
-		w.WriteHeader(http.StatusUnprocessableEntity)
+	inv, code, msg := s.newInvite(r, name)
+	if msg != "" {
+		w.WriteHeader(code)
 		writeJSON(w, inviteResult{Error: msg})
-	}
-	if err := validate.Name(name); err != nil {
-		fail("Nome do servidor inválido: use 2 a 32 letras minúsculas, números e -, começando com letra.")
 		return
+	}
+	writeJSON(w, inviteResult{OK: true, Name: name, Command: s.hub.InstallCommand(inv.addr, inv.token), Expires: inv.exp.Format(time.RFC3339)})
+}
+
+// invite is a freshly created single-use invitation.
+type invite struct {
+	token, addr string
+	exp         time.Time
+}
+
+// newInvite validates the name, opens the agents' listener and records the invitation. On failure
+// it returns the HTTP status and a message in Portuguese.
+func (s *Server) newInvite(r *http.Request, name string) (inv invite, code int, msg string) {
+	if err := validate.Name(name); err != nil {
+		return inv, http.StatusUnprocessableEntity, "Nome do servidor inválido: use 2 a 32 letras minúsculas, números e -, começando com letra."
 	}
 	if name == node.LocalName {
-		fail(`"local" é o nome deste servidor. Escolha outro.`)
-		return
+		return inv, http.StatusUnprocessableEntity, `"local" é o nome deste servidor. Escolha outro.`
 	}
 	if _, exists := s.store.GetNode(name); exists {
-		fail("Já existe um servidor com esse nome.")
-		return
+		return inv, http.StatusUnprocessableEntity, "Já existe um servidor com esse nome."
 	}
 	host := s.panelHost(r)
 	if host == "" {
-		fail("Não foi possível descobrir o endereço público deste servidor. Informe o IP público em Configurações e tente de novo.")
-		return
+		return inv, http.StatusUnprocessableEntity, "Não foi possível descobrir o endereço público deste servidor. Informe o IP público em Configurações e tente de novo."
 	}
 	if err := s.startHub(s.hubCtx()); err != nil {
-		w.WriteHeader(http.StatusInternalServerError)
-		writeJSON(w, inviteResult{Error: err.Error()})
-		return
+		return inv, http.StatusInternalServerError, err.Error()
 	}
-	token := "brj_" + auth.RandomToken(32)
-	exp := time.Now().Add(inviteLife)
-	if err := s.store.CreateInvite(cluster.TokenHash(token), name, exp); err != nil {
-		w.WriteHeader(http.StatusInternalServerError)
-		writeJSON(w, inviteResult{Error: "Não foi possível criar o convite."})
-		return
+	inv.token = "brj_" + auth.RandomToken(32)
+	inv.exp = time.Now().Add(inviteLife)
+	if err := s.store.CreateInvite(cluster.TokenHash(inv.token), name, inv.exp); err != nil {
+		return inv, http.StatusInternalServerError, "Não foi possível criar o convite."
 	}
-	addr := net.JoinHostPort(host, strconv.Itoa(s.settings().ClusterPortN()))
+	inv.addr = net.JoinHostPort(host, strconv.Itoa(s.settings().ClusterPortN()))
 	s.store.AddEvent("app", name, "Convite de servidor criado")
-	writeJSON(w, inviteResult{OK: true, Name: name, Command: s.hub.InstallCommand(addr, token), Expires: exp.Format(time.RFC3339)})
+	return inv, 0, ""
 }
 
 // handleServerDelete forgets a server: its certificate stops working and its tunnel closes.
