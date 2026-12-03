@@ -34,7 +34,12 @@ type Policy struct {
 	// PanelHost is the host this agent dials the panel at: a WireGuard endpoint sent as ":port"
 	// means that host, which is known to reach the panel.
 	PanelHost string
+	// Update replaces this program by the panel's, when its SHA-256 is sha (see UpdateFunc); nil
+	// refuses PathUpdate. The request never says where from or to: only the checksum.
+	Update func(ctx context.Context, sha string) error
 }
+
+var shaRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // unitRe matches the units the panel creates: brpanel-<app>, brpanelr<k>-<app>, brpaneldb-<db>.
 var unitRe = regexp.MustCompile(`^brpanel(r[0-9]{1,3}|db)?-[a-z0-9][a-z0-9-]{0,62}(\.service)?$`)
@@ -120,6 +125,21 @@ func Handler(n node.Node, p Policy) http.Handler {
 	}
 
 	route(node.PathHello, func(http.ResponseWriter, *http.Request) (any, error) { return p.Hello, nil })
+	route(node.PathUpdate, func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		var in node.UpdateReq
+		if err := decode(r, &in); err != nil {
+			return nil, err
+		}
+		if !shaRe.MatchString(in.SHA256) {
+			return nil, errors.New("checksum inválido")
+		}
+		if p.Update == nil {
+			return nil, errors.New("este agente não se atualiza sozinho")
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
+		defer cancel()
+		return fail(p.Update(ctx, in.SHA256)), nil
+	})
 	route(node.PathSystemctl, func(_ http.ResponseWriter, r *http.Request) (any, error) {
 		var in node.Args
 		if err := decode(r, &in); err != nil {

@@ -22,6 +22,16 @@ func (Local) Cgroups(_ context.Context, units []string) ([]CgroupSample, error) 
 	return ReadCgroups(CgroupRoot, units), nil
 }
 
+// UpdateAgent asks the agent to download the panel's program, check its SHA-256 and restart.
+// The answer arrives before the restart.
+func (r *Remote) UpdateAgent(ctx context.Context, sha256 string) error {
+	var rep Reply
+	if err := r.call(ctx, PathUpdate, UpdateReq{SHA256: sha256}, &rep); err != nil {
+		return err
+	}
+	return replyErr(rep)
+}
+
 // Cgroups implements Sampler: an unreachable server returns an error, never empty readings.
 func (r *Remote) Cgroups(ctx context.Context, units []string) ([]CgroupSample, error) {
 	var rep CgroupReply

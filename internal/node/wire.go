@@ -10,6 +10,16 @@ import (
 // samples apps that run on another server through it).
 const PathCgroups = "/v1/cgroups"
 
+// PathUpdate tells the agent to replace its own program with the one the panel serves, if its
+// SHA-256 is the one in the request, and restart. The agent decides where the program comes from
+// and where it goes: the request carries only the checksum.
+const PathUpdate = "/v1/agent/update"
+
+// UpdateReq is the body of PathUpdate.
+type UpdateReq struct {
+	SHA256 string `json:"sha256"` // hex, 64 characters
+}
+
 // CgroupRoot is where systemd places system services in cgroup v2.
 const CgroupRoot = "/sys/fs/cgroup/system.slice"
 
