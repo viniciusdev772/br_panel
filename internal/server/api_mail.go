@@ -122,6 +122,10 @@ type mailView struct {
 	Relay     *mailRelayView       `json:"relay,omitempty"`
 	Ports     []int                `json:"ports"`
 	Webmail   string               `json:"webmail,omitempty"`
+	// Extras are the extra domains MTA-STS and the autoconfig need on the app (see handleMailExtras).
+	Extras []mailExtra `json:"extras,omitempty"`
+	// Cloudflare is true when the integration is on, so the screen offers "create the records".
+	Cloudflare bool `json:"cloudflare"`
 }
 
 // handleAPIMail reads the state of the mail server: DNS records to create, mailboxes, relay.
@@ -142,6 +146,7 @@ func (s *Server) handleAPIMail(w http.ResponseWriter, r *http.Request) {
 		v.Relay = &mailRelayView{Host: m.relay.Host, Port: port, User: m.relay.User}
 	}
 	v.Webmail = s.webmailAddress()
+	v.Cloudflare = s.mailCF() != nil
 	v.PTR = mailserver.ReversePTR(s.mailPublicIP(m.app), m.hostname)
 	v.CertReady = s.dep.CertReady(m.app)
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
@@ -161,7 +166,8 @@ func (s *Server) handleAPIMail(w http.ResponseWriter, r *http.Request) {
 		v.Message = "O servidor de e-mail não respondeu: " + err.Error()
 	default:
 		v.Status = "ok"
-		v.Records, v.DKIM = recs, mailserver.DKIMKeys(recs)
+		v.Records, v.DKIM = s.mailAllRecords(m, recs, s.mailPublicIP(m.app)), mailserver.DKIMKeys(recs)
+		v.Extras = m.mailExtras()
 		if boxes, err := c.ListMailboxes(ctx, m.domain); err == nil {
 			v.Mailboxes = boxes
 		}

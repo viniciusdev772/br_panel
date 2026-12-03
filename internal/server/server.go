@@ -24,6 +24,7 @@ import (
 	"github.com/viniciusdev772/br_panel/internal/dbengine"
 	"github.com/viniciusdev772/br_panel/internal/deploy"
 	"github.com/viniciusdev772/br_panel/internal/githubapp"
+	"github.com/viniciusdev772/br_panel/internal/mailcheck"
 	"github.com/viniciusdev772/br_panel/internal/monitor"
 	"github.com/viniciusdev772/br_panel/internal/node"
 	"github.com/viniciusdev772/br_panel/internal/nodeenv"
@@ -83,6 +84,11 @@ type Server struct {
 	remote           remoteCache            // last state of the apps on other servers (overview)
 	runCtx           context.Context        // lives as long as Run: background work started by a request uses it
 	detectIP         func() (string, error) // the interface IPv4 when public; tests replace it
+
+	// Mail server screen (api_mail_check.go): the one-minute cache of the diagnosis and two test hooks.
+	mailChecks   mailCheckCache
+	mailTune     func(*mailcheck.Input)    // tests: fake resolver, dialer, HTTP
+	mailCFClient func() *cloudflare.Client // tests: Cloudflare against a fake API
 
 	// vários servidores: this machine's side of the private WireGuard network (node.Local; nil in
 	// tests, which never touch the host's network) and the lock of its configuration.
@@ -351,6 +357,11 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /apps/{name}/mail/provision", s.protected(s.handleMailProvision))
 	mux.HandleFunc("POST /apps/{name}/mail/accounts", s.protected(s.handleMailAccountCreate))
 	mux.HandleFunc("POST /apps/{name}/mail/accounts/{account}/delete", s.protected(s.handleMailAccountDelete))
+	// Diagnóstico (cache de 1 minuto), arquivo de zona, registros na Cloudflare e domínios extras (MTA-STS, autoconfig).
+	mux.HandleFunc("GET /api/v1/apps/{name}/mail/check", s.protected(s.handleMailCheck))
+	mux.HandleFunc("GET /api/v1/apps/{name}/mail/zone", s.protected(s.handleMailZone))
+	mux.HandleFunc("POST /apps/{name}/mail/dns", s.protected(s.handleMailDNS))
+	mux.HandleFunc("POST /apps/{name}/mail/extras", s.protected(s.handleMailExtras))
 	// interface nova: assistente "Novo projeto" (só leitura; cria pela mesma POST /apps)
 	mux.HandleFunc("GET /api/v1/new-project", s.protected(s.handleNewProjectInfo))
 	// interface nova: página do projeto (só leitura; os valores das variáveis só em /secrets)
