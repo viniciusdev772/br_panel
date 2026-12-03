@@ -258,6 +258,9 @@ type dockerMounts struct {
 // Only the SOURCE is created (volume folders, files), owned by the image user's numeric ids;
 // a bind source is checked against the deny list of validate.DockerBindSource.
 func (d *Deployer) prepareDockerMounts(ctx context.Context, a store.App, owner string) (dockerMounts, error) {
+	if a.Remote() {
+		return d.prepareDockerMountsRemote(a, owner)
+	}
 	var out dockerMounts
 	uid, gid, hasOwner := parseOwner(owner)
 	for _, mo := range d.Store.ListMounts(a.Name) {

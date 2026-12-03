@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/viniciusdev772/br_panel/internal/node"
 	"github.com/viniciusdev772/br_panel/internal/store"
 	"github.com/viniciusdev772/br_panel/internal/validate"
 	"github.com/viniciusdev772/br_panel/internal/volume"
@@ -39,7 +40,7 @@ type mountSetup struct {
 func (d *Deployer) prepareMounts(ctx context.Context, a store.App) (mountSetup, error) {
 	var m mountSetup
 	if a.Remote() {
-		return m, d.noRemoteMounts(a)
+		return d.prepareMountsRemote(a)
 	}
 	src := d.ProjectDir(a) // relative targets are relative to the app's folder (RootDir in a monorepo)
 	if a.RootDir != "" {
@@ -259,7 +260,20 @@ func (d *Deployer) BackupVolumes(app, reason string) error {
 		a, _ := d.Store.Get(app)
 		for _, mo := range vols {
 			src := d.Paths.VolumeDir(app, mo.Name)
-			if err := archiveVolumeOf(src, filepath.Join(dir, volume.FileName(mo.Name, now)), a.IsDocker()); err != nil {
+			dst := filepath.Join(dir, volume.FileName(mo.Name, now))
+			var err error
+			if a.Remote() {
+				// Archived on the app's server and streamed here (volumes_remote.go).
+				var st node.Storage
+				if st, err = storageOf(d.serverFor(a)); err == nil {
+					bctx, cancel := context.WithTimeout(context.Background(), volumeBackupTimeout)
+					err = archiveVolumeRemote(bctx, st, src, dst, a.IsDocker())
+					cancel()
+				}
+			} else {
+				err = archiveVolumeOf(src, dst, a.IsDocker())
+			}
+			if err != nil {
 				fmt.Fprintf(log, "%s: FALHOU: %v\n", mo.Name, err)
 				d.recordT(store.TopicBackupFail, "error", app, "Backup do volume "+mo.Name+" falhou")
 				continue
@@ -345,6 +359,9 @@ func (d *Deployer) RestoreVolume(app, file string) error {
 }
 
 func (d *Deployer) restoreVolume(ctx context.Context, app, vol, backup string, log io.Writer) error {
+	if ra, ok := d.Store.Get(app); ok && ra.Remote() {
+		return d.restoreVolumeRemote(ctx, ra, vol, backup, log)
+	}
 	dir := d.Paths.VolumeDir(app, vol)
 	tmp := dir + restoreSuffix
 	_ = os.RemoveAll(tmp)

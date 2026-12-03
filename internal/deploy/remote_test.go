@@ -243,12 +243,6 @@ func TestRemoteDeployRefusals(t *testing.T) {
 	if err := d.deployRemote(context.Background(), dk, io.Discard, startOpts{}); !errors.Is(err, ErrRemoteDocker) {
 		t.Errorf("docker remoto: %v", err)
 	}
-	if _, err := st.AddMount(store.Mount{App: "api", Name: "dados", Kind: store.MountVolume, Target: "data"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := d.deployRemote(context.Background(), base, io.Discard, startOpts{}); err == nil || !strings.Contains(err.Error(), "pastas guardadas") {
-		t.Errorf("volumes em outro servidor: %v", err)
-	}
 	// A server the panel cannot reach (no tunnel): the deploy says so instead of guessing.
 	off := store.App{Name: "worker", Repo: "https://github.com/o/r", Branch: "main", StartCmd: "x", Port: 3005, Node: "srv3"}
 	if err := st.Create(off); err != nil {

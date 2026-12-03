@@ -37,7 +37,7 @@ func (d *Deployer) remoteDockerOK(a store.App) error {
 	if strings.Contains(a.Env, "${{") {
 		return errors.New("referências a bancos (${{banco.VAR}}) ainda só funcionam em \"Este servidor\"; use o endereço do banco como variável comum")
 	}
-	return d.noRemoteMounts(a)
+	return nil
 }
 
 // publishIP is the address a container's host port is bound to: loopback, except for an app with a

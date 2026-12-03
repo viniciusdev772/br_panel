@@ -31,6 +31,7 @@ func newRemoteRig(t *testing.T) *remoteRig {
 	r := &remoteRig{dockerRig: newDockerRig(t), far: dockertest.New(t)}
 	r.far.AddRemoteImage("nginx:alpine", dockertest.ImageSpec{ExposedPorts: []string{"80/tcp"}})
 	ts := httptest.NewServer(agent.Handler(node.Local{}, agent.Policy{
+		Roots:        []string{r.d.DataDir},
 		DockerSocket: r.far.Sock,
 		// Containers have no real address here: every probe reaches the rig's listener.
 		ProbeDial: func(ctx context.Context, network, addr string) (net.Conn, error) {
