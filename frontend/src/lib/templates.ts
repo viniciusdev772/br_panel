@@ -10,6 +10,9 @@ export type TplField = {
   min?: number;
   db_kinds?: string[];
   options?: string[];
+  optional?: boolean; // blank is fine: goes under "Avançado"
+  confirm?: boolean; // must be ticked (opens ports to the internet)
+  from_domain?: boolean; // blank = the domain without its first label
 };
 
 export type TplEndpoint = { id: string; label: string; hint?: string; field: string };
@@ -38,6 +41,7 @@ export type Tpl = {
   requires?: string[];
   databases?: string[];
   memory_mb?: number;
+  public_ports?: number[]; // ports opened to the whole internet
   endpoints?: TplEndpoint[];
   fields?: TplField[];
 };

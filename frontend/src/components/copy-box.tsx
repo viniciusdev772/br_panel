@@ -17,7 +17,7 @@ export function CopyBox({ value, label = "Copiar" }: { value: string; label?: st
     }
   };
   return (
-    <div className="flex items-start gap-2 rounded-[10px] border border-border bg-surface-secondary p-3">
+    <div className="flex flex-col items-start gap-2 rounded-[10px] border border-border bg-surface-secondary p-3 sm:flex-row">
       <code className="min-w-0 flex-1 break-all whitespace-pre-wrap select-all">{value}</code>
       <Button size="sm" variant="secondary" onPress={copy} aria-label={copied ? "Copiado" : label}>
         {copied ? <Check className="size-4" /> : <Copy className="size-4" />}

@@ -1,6 +1,6 @@
 "use client";
 
-import { Alert, Button, Chip, Description, Disclosure, Form, Input, Label, ListBox, Radio, RadioGroup, Select, Skeleton, Spinner, Switch, TextField } from "@heroui/react";
+import { Alert, Button, Checkbox, Chip, Description, Disclosure, Form, Input, Label, ListBox, Radio, RadioGroup, Select, Skeleton, Spinner, Switch, TextField } from "@heroui/react";
 import { ArrowLeft, CircleCheck, ExternalLink, Info } from "lucide-react";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -8,7 +8,7 @@ import useSWR from "swr";
 import { FormError } from "@/components/form-error";
 import { ServerSelect, serverChoices } from "@/components/server-select";
 import { act, errorText, getJSON } from "@/lib/api";
-import { tplTags, type Tpl, type TplCatalog } from "@/lib/templates";
+import { tplTags, type Tpl, type TplCatalog, type TplField } from "@/lib/templates";
 import type { ServersResponse } from "@/lib/types";
 
 type Addr = "auto" | "own" | "none";
@@ -72,7 +72,19 @@ function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
   }, [error]);
   const [done, setDone] = useState<{ app: string; message: string } | null>(null);
 
-  const setAnswer = (k: string, v: string) => setAnswers((a) => ({ ...a, [k]: v }));
+  const [touched, setTouched] = useState<Record<string, boolean>>({});
+  const setAnswer = (k: string, v: string) => {
+    setAnswers((a) => ({ ...a, [k]: v }));
+    setTouched((t) => ({ ...t, [k]: true }));
+  };
+  // A question that follows the domain ("from_domain") is filled in until the person types in it.
+  const parts = domain.trim().toLowerCase().split(".");
+  const fromDomain = addr === "own" && parts.length > 2 ? parts.slice(1).join(".") : "";
+  const fieldValue = (f: TplField) => (f.from_domain && !touched[f.name] ? fromDomain : (answers[f.name] ?? ""));
+  const allFields = tpl.fields ?? [];
+  const confirmFields = allFields.filter((f) => f.confirm);
+  const optFields = allFields.filter((f) => f.optional && !f.confirm);
+  const mainFields = allFields.filter((f) => !f.optional && !f.confirm);
   const both = tpl.runtimes.length > 1;
   const defaultVersion = runtime === "docker" ? tpl.docker_version : tpl.systemd_version;
   const versionHint = runtime === "docker" ? tpl.docker_hint : tpl.systemd_hint;
@@ -90,7 +102,7 @@ function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
     body.domain = addr === "auto" ? "auto" : addr === "own" ? domain.trim() : "";
     for (const ep of tpl.endpoints ?? []) body[ep.field] = (extra[ep.field] ?? "").trim();
     for (const f of tpl.fields ?? []) {
-      const v = answers[f.name] ?? "";
+      const v = fieldValue(f);
       if (f.kind === "bool") body[f.name] = v === "true";
       else if (f.kind === "password") {
         if (v.trim()) body[f.name] = v;
@@ -116,6 +128,54 @@ function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
     } finally {
       setBusy(false);
     }
+  };
+
+  const renderField = (f: TplField) => {
+              if (f.kind === "bool")
+                return (
+                  <Switch key={f.name} name={f.name} isSelected={answers[f.name] === "true"} onChange={(on) => setAnswer(f.name, String(on))}>
+                    <Switch.Control>
+                      <Switch.Thumb />
+                    </Switch.Control>
+                    <Switch.Content>
+                      <Label>{f.label}</Label>
+                      {f.hint && <Description>{f.hint}</Description>}
+                    </Switch.Content>
+                  </Switch>
+                );
+              if (f.kind === "database")
+                return (f.options ?? []).length > 0 ? (
+                  <Select key={f.name} name={f.name} placeholder="Nenhum" selectedKey={answers[f.name] || "__none"} onSelectionChange={(k) => setAnswer(f.name, k === "__none" || k == null ? "" : String(k))}>
+                    <Label>{f.label}</Label>
+                    <Select.Trigger>
+                      <Select.Value />
+                      <Select.Indicator />
+                    </Select.Trigger>
+                    <Select.Popover>
+                      <ListBox>
+                        {[{ id: "__none", text: "Nenhum" }, ...(f.options ?? []).map((o) => ({ id: o, text: o }))].map((o) => (
+                          <ListBox.Item key={o.id} id={o.id} textValue={o.text}>
+                            {o.text}
+                            <ListBox.ItemIndicator />
+                          </ListBox.Item>
+                        ))}
+                      </ListBox>
+                    </Select.Popover>
+                    {f.hint && <Description>{f.hint}</Description>}
+                  </Select>
+                ) : (
+                  <p key={f.name} className="text-[13.5px] text-muted">
+                    <strong className="font-medium text-foreground">{f.label}:</strong> você ainda não tem um banco {(f.db_kinds ?? []).join(" ou ")}. Instale agora e ligue depois nas variáveis do projeto.
+                  </p>
+                );
+              const pass = f.kind === "password";
+              return (
+                <TextField key={f.name} name={f.name} type={pass ? "password" : "text"} value={fieldValue(f)} onChange={(v) => setAnswer(f.name, v)} autoComplete={pass ? "new-password" : "off"} minLength={f.min || undefined}>
+                  <Label>{f.label}</Label>
+                  <Input placeholder={pass && !f.optional ? "Deixe em branco para o painel criar uma" : undefined} />
+                  <Description>{pass && !f.optional && !/em branco/i.test(f.hint ?? "") ? `Em branco, o painel gera uma senha forte e a mostra no projeto.${f.hint ? " " + f.hint : ""}` : f.hint}</Description>
+                </TextField>
+              );
   };
 
   if (done) {
@@ -257,7 +317,7 @@ function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
           )}
         </fieldset>
 
-        {(tpl.fields ?? []).length > 0 && (
+        {(confirmFields.length > 0 || mainFields.length > 0) && (
           <section aria-labelledby="perguntas" className="flex flex-col gap-4">
             <div>
               <h2 id="perguntas" className="text-[16px] font-semibold">
@@ -265,53 +325,24 @@ function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
               </h2>
               <p className="text-[13.5px] text-muted">Cada resposta vira uma variável do projeto. Você muda depois.</p>
             </div>
-            {(tpl.fields ?? []).map((f) => {
-              if (f.kind === "bool")
-                return (
-                  <Switch key={f.name} name={f.name} isSelected={answers[f.name] === "true"} onChange={(on) => setAnswer(f.name, String(on))}>
-                    <Switch.Control>
-                      <Switch.Thumb />
-                    </Switch.Control>
-                    <Switch.Content>
+            {confirmFields.map((f) => (
+              <Alert key={f.name} status="warning">
+                <Alert.Indicator />
+                <Alert.Content>
+                  <Alert.Title>Atenção: portas abertas para a internet</Alert.Title>
+                  {f.hint && <Alert.Description>{f.hint}</Alert.Description>}
+                  <Checkbox className="mt-3" name={f.name} isRequired isSelected={answers[f.name] === "true"} onChange={(on) => setAnswer(f.name, String(on))}>
+                    <Checkbox.Content>
+                      <Checkbox.Control>
+                        <Checkbox.Indicator />
+                      </Checkbox.Control>
                       <Label>{f.label}</Label>
-                      {f.hint && <Description>{f.hint}</Description>}
-                    </Switch.Content>
-                  </Switch>
-                );
-              if (f.kind === "database")
-                return (f.options ?? []).length > 0 ? (
-                  <Select key={f.name} name={f.name} placeholder="Nenhum" selectedKey={answers[f.name] || "__none"} onSelectionChange={(k) => setAnswer(f.name, k === "__none" || k == null ? "" : String(k))}>
-                    <Label>{f.label}</Label>
-                    <Select.Trigger>
-                      <Select.Value />
-                      <Select.Indicator />
-                    </Select.Trigger>
-                    <Select.Popover>
-                      <ListBox>
-                        {[{ id: "__none", text: "Nenhum" }, ...(f.options ?? []).map((o) => ({ id: o, text: o }))].map((o) => (
-                          <ListBox.Item key={o.id} id={o.id} textValue={o.text}>
-                            {o.text}
-                            <ListBox.ItemIndicator />
-                          </ListBox.Item>
-                        ))}
-                      </ListBox>
-                    </Select.Popover>
-                    {f.hint && <Description>{f.hint}</Description>}
-                  </Select>
-                ) : (
-                  <p key={f.name} className="text-[13.5px] text-muted">
-                    <strong className="font-medium text-foreground">{f.label}:</strong> você ainda não tem um banco {(f.db_kinds ?? []).join(" ou ")}. Instale agora e ligue depois nas variáveis do projeto.
-                  </p>
-                );
-              const pass = f.kind === "password";
-              return (
-                <TextField key={f.name} name={f.name} type={pass ? "password" : "text"} value={answers[f.name] ?? ""} onChange={(v) => setAnswer(f.name, v)} autoComplete={pass ? "new-password" : "off"} minLength={f.min || undefined}>
-                  <Label>{f.label}</Label>
-                  <Input placeholder={pass ? "Deixe em branco para o painel criar uma" : undefined} />
-                  <Description>{pass && !/em branco/i.test(f.hint ?? "") ? `Em branco, o painel gera uma senha forte e a mostra no projeto.${f.hint ? " " + f.hint : ""}` : f.hint}</Description>
-                </TextField>
-              );
-            })}
+                    </Checkbox.Content>
+                  </Checkbox>
+                </Alert.Content>
+              </Alert>
+            ))}
+            {mainFields.map(renderField)}
           </section>
         )}
 
@@ -357,6 +388,12 @@ function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
                   <Input placeholder={defaultVersion} />
                   <Description>Em branco usa a padrão{defaultVersion ? ` (${defaultVersion})` : ""}.{versionHint ? ` ${versionHint}.` : ""}</Description>
                 </TextField>
+              )}
+              {optFields.length > 0 && (
+                <div className="flex flex-col gap-4 border-t border-separator pt-4">
+                  <p className="text-[13.5px] text-muted">Opcional. Pode deixar em branco e mudar depois nas variáveis do projeto.</p>
+                  {optFields.map(renderField)}
+                </div>
               )}
               {tpl.memory_mb ? <p className="text-[13.5px] text-muted">Costuma precisar de uns {tpl.memory_mb} MB de memória livre.</p> : null}
               {tpl.docs && (
