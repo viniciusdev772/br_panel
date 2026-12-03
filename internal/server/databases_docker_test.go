@@ -24,6 +24,8 @@ func dbDockerServer(t *testing.T) (*Server, http.Handler, *http.Cookie, *dockert
 	c := setup(t, s, h, nil)
 	fake := dockertest.New(t)
 	fake.AddImage("redis:7-alpine", dockertest.ImageSpec{User: "999:999", ExposedPorts: []string{"6379/tcp"}, Healthcheck: []string{"CMD-SHELL", "true"}, Cmd: []string{"redis-server"}})
+	fake.AddImage("valkey/valkey:8-alpine", dockertest.ImageSpec{User: "999:999", ExposedPorts: []string{"6379/tcp"}, Healthcheck: []string{"CMD-SHELL", "true"}, Cmd: []string{"valkey-server"}})
+	fake.AddImage("postgres:18", dockertest.ImageSpec{User: "999:999", ExposedPorts: []string{"5432/tcp"}, Healthcheck: []string{"CMD-SHELL", "true"}, Cmd: []string{"postgres"}})
 	fake.AddImage("postgres:17", dockertest.ImageSpec{User: "999:999", ExposedPorts: []string{"5432/tcp"}, Healthcheck: []string{"CMD-SHELL", "true"}, Cmd: []string{"postgres"}})
 	fake.ExecHook = func(string, []string, string) (string, string, int, bool) { return "1\n", "", 0, true }
 	cl := func() *docker.Client { return fake.Client() }
@@ -49,7 +51,7 @@ func TestDatabaseKindsOfferDockerImages(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || !out.DockerReady {
 		t.Fatalf("tipos de banco: %v %+v", err, out.DockerReady)
 	}
-	want := map[string]string{"redis": "redis:7-alpine", "mongodb": "mongo:8", "mysql": "mariadb:11.8", "postgres": "postgres:17"}
+	want := map[string]string{"redis": "valkey/valkey:8-alpine", "mongodb": "mongo:8", "mysql": "mariadb:11.8", "postgres": "postgres:18"}
 	for _, k := range out.Kinds {
 		if img, ok := want[k.Kind]; ok && (!k.Docker || k.DockerImage != img) {
 			t.Errorf("%s deveria oferecer a imagem %s: %+v", k.Kind, img, k)
@@ -104,7 +106,7 @@ func TestCreateDockerDatabaseThroughTheForm(t *testing.T) {
 	}
 	waitDBReady(t, s, "cache")
 	d, _ := s.store.GetDatabase("cache")
-	if d.Runtime != store.RuntimeDocker || d.Image != "redis:7-alpine" {
+	if d.Runtime != store.RuntimeDocker || d.Image != "valkey/valkey:8-alpine" {
 
 	}
 
@@ -113,7 +115,7 @@ func TestCreateDockerDatabaseThroughTheForm(t *testing.T) {
 	if err := json.Unmarshal(do(h, "GET", "/api/databases", nil, c).Body.Bytes(), &dbs); err != nil || len(dbs) != 1 {
 		t.Fatalf("api: %v %d", err, len(dbs))
 	}
-	if dbs[0].Runtime != "docker" || dbs[0].Image != "redis:7-alpine" || dbs[0].State != "active" {
+	if dbs[0].Runtime != "docker" || dbs[0].Image != "valkey/valkey:8-alpine" || dbs[0].State != "active" {
 		t.Errorf("api: %+v", dbs[0])
 	}
 
