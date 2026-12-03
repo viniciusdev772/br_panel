@@ -26,7 +26,7 @@ type kindView struct {
 	CanInstall    bool     `json:"can_install"`
 	Installing    bool     `json:"installing"`
 	InstallNote   string   `json:"install_note,omitempty"`
-	Remote        bool     `json:"remote"`                 // can run on another server (not MongoDB, not Docker)
+	Remote        bool     `json:"remote"`                 // can run on another server (every engine since MongoDB got its repository, docs/adr/0010)
 	Docker        bool     `json:"docker"`                 // can run as a container
 	DockerImage   string   `json:"docker_image,omitempty"` // default image, for the "Avançado" hint
 	Version       string   `json:"version,omitempty"`      // installed on the host, when it is
@@ -54,7 +54,7 @@ func (s *Server) handleAPIDatabaseKinds(w http.ResponseWriter, r *http.Request) 
 			Kind: string(k.Kind), Label: k.Label, Badge: k.Badge, Description: k.Description,
 			Recommended: k.Kind == dbengine.Postgres, Installed: k.Installed, Missing: k.Missing,
 			CanInstall: k.CanInstall, Installing: k.Installing, InstallNote: k.InstallNote,
-			Remote: k.Kind != dbengine.MongoDB, Docker: derr == nil, SuggestedName: s.freeName(string(k.Kind)), Packages: k.Packages,
+			Remote: true, Docker: derr == nil, SuggestedName: s.freeName(string(k.Kind)), Packages: k.Packages,
 		}
 		if derr == nil {
 			v.DockerImage = img

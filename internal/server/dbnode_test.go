@@ -91,7 +91,7 @@ func TestDatabaseServerField(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, k := range kinds.Kinds {
-		if k.Remote != (k.Kind != "mongodb") {
+		if !k.Remote {
 			t.Errorf("%s: remote=%v", k.Kind, k.Remote)
 		}
 	}
