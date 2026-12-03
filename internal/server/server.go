@@ -57,6 +57,7 @@ type Server struct {
 	auth   *auth.Auth
 	tmpl   map[string]*template.Template
 	assets assets // embedded static files, hashed and pre-compressed at start
+	app    *appUI // the new interface under /app (docs/adr/0009)
 
 	setMu sync.RWMutex
 	set   settings.Settings
@@ -214,6 +215,13 @@ func (s *Server) loadTemplates() error {
 	if err != nil {
 		return err
 	}
+	appFS, err := fs.Sub(web.App, "app")
+	if err == nil {
+		s.app, err = loadAppUI(appFS)
+	}
+	if err != nil {
+		return fmt.Errorf("interface nova: %w", err)
+	}
 	funcs := template.FuncMap{
 		"asset": s.assets.url, // versioned address of a static file (cached for a year, see static.go)
 		"dict": func(kv ...any) map[string]any {
@@ -345,6 +353,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /databases/{name}/backups/{file}", s.protected(s.handleDBBackupDownload))
 	mux.HandleFunc("POST /databases/{name}/{action}", s.protected(s.handleDBAction))
 	mux.HandleFunc("POST /apps/{name}/{action}", s.protected(s.handleAction))
+	mux.Handle("GET /app/", s.app.handler()) // public static files: every screen asks /api/v1/session first
 	mux.HandleFunc("GET /api/v1/session", s.handleSession)
 	mux.HandleFunc("GET /api/v1/events", s.protected(s.handleEvents))
 	return securityHeaders(jsonAPI(s.gate(s.cliAuth(mux))))
@@ -584,7 +593,7 @@ func (s *Server) gate(next http.Handler) http.Handler {
 				http.Redirect(w, r, "/login", http.StatusSeeOther)
 				return
 			}
-		} else if p != "/setup" && p != "/api/v1/session" && !strings.HasPrefix(p, "/static/") {
+		} else if p != "/setup" && p != "/api/v1/session" && !strings.HasPrefix(p, "/static/") && !strings.HasPrefix(p, appPrefix) {
 			if p == "/webhooks/github" || isHookPath(p) {
 				http.NotFound(w, r)
 				return

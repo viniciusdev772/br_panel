@@ -7,7 +7,8 @@ ADDR    ?= 127.0.0.1:8080
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
 .DEFAULT_GOAL := help
-.PHONY: help build run test race cover vet fmt fmt-check check tidy vuln clean screenshots
+.PHONY: help build run test race cover vet fmt fmt-check check tidy vuln clean screenshots ui ui-dev
+UI_SRC  := src public package.json package-lock.json next.config.ts postcss.config.mjs tsconfig.json
 
 help: ## Lista os alvos
 	@awk 'BEGIN{FS=":.*## "} /^[a-z-]+:.*## /{printf "  \033[36m%-12s\033[0m %s\n",$$1,$$2}' $(MAKEFILE_LIST)
@@ -47,6 +48,14 @@ vuln: ## Vulnerabilidades conhecidas nas dependências (requer rede)
 
 screenshots: build ## Capturas de todas as telas (veja scripts/screenshots/README.md)
 	scripts/screenshots/run.sh /tmp/brpanel-shots
+
+ui: ## Compila a interface nova (frontend/, Node 22+) para web/app/; commite o resultado
+	cd frontend && npm ci --no-audit --no-fund && NEXT_TELEMETRY_DISABLED=1 npm run build
+	rm -rf web/app && cp -r frontend/out web/app
+	cd frontend && find $(UI_SRC) -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-64 > ../web/app/.source-hash
+
+ui-dev: ## Interface nova em desenvolvimento (localhost:3000/app, painel em 127.0.0.1:8080 com make run)
+	cd frontend && npm run dev
 
 clean: ## Remove artefatos de build
 	rm -rf bin coverage.out

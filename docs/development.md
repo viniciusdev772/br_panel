@@ -3,6 +3,7 @@
 ## Requisitos
 - Go 1.26+ (definido pelo driver SQLite `modernc.org/sqlite`; sem CGO)
 - Para as capturas de tela: Node com `playwright` (Chromium), `python3`, `git`, rede
+- Só para mudar a interface nova (`frontend/`): Node 22+ e npm
 
 ## Comandos (`make help`)
 
@@ -15,8 +16,13 @@
 | `make cover` | Cobertura dos pacotes de `internal/` |
 | `make vuln` | `govulncheck` |
 | `make screenshots` | Capturas de todas as telas |
+| `make ui` | Compila a interface nova (`frontend/`, Node 22+) para `web/app/` e grava `web/app/.source-hash` |
+| `make ui-dev` | Interface nova com recarga ao salvar em `http://localhost:3000/app`, falando com o painel de `make run` |
 
 Um teste isolado: `go test -run TestDetectNode ./internal/detect`.
+
+### Interface nova (`frontend/`)
+Next.js exportado + Tailwind v4 + HeroUI v3 ([ADR 0009](adr/0009-interface-nextjs-estatica.md)). Só quem mexe na tela precisa de Node: o resultado do build fica commitado em `web/app/` e o `go test ./web` falha se ele estiver velho em relação a `frontend/` (rode `make ui` e commite os dois juntos). Em desenvolvimento, `make run` num terminal e `make ui-dev` no outro: o `next dev` repassa `/api`, `/login`, `/apps`… para `127.0.0.1:8080`. A interface fala só JSON com os handlers de sempre (`Accept: application/json`, CSRF no header `X-CSRF-Token`; veja `frontend/src/lib/api.ts`). O Go serve cada HTML com uma CSP que lista o SHA-256 dos scripts inline do próprio Next (`internal/server/appui.go`); confira no navegador que não aparece nenhuma violação de CSP no console.
 
 ## Windows
 - O painel **só compila para Linux** (systemd, cgroups, `syscall`). No Windows, desenvolva no **WSL2** (recomendado) ou verifique a compilação com `GOOS=linux go build ./... && GOOS=linux go vet ./...`; os testes precisam rodar no Linux/WSL.
