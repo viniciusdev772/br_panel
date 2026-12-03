@@ -5,12 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 	"time"
 
 	"github.com/viniciusdev772/br_panel/internal/node"
 	"github.com/viniciusdev772/br_panel/internal/store"
-	"github.com/viniciusdev772/br_panel/internal/templates"
 )
 
 // Moving an app to another server (docs/adr/0010) is a deploy on the destination followed by the
@@ -38,9 +36,6 @@ type moveState struct {
 func (d *Deployer) Movable(a store.App) error {
 	if a.IsDocker() {
 		return errors.New("apps Docker ainda não mudam de servidor; crie a aplicação de novo no servidor desejado")
-	}
-	if _, tpl := templates.ForRepo(a.Repo); tpl || strings.HasPrefix(a.Repo, templates.RefPrefix) {
-		return errors.New("aplicações de modelo (n8n, Uptime Kuma…) ainda ficam no servidor onde foram instaladas")
 	}
 	if len(d.Store.ListMounts(a.Name)) > 0 {
 		return errors.New("a aplicação usa pasta guardada ou arquivo montado, que ainda não são copiados entre servidores; faça o backup da pasta, mova a aplicação e restaure o backup no servidor novo")

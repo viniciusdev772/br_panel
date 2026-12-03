@@ -197,7 +197,12 @@ func TestMoveRefusals(t *testing.T) {
 		t.Error("docker não se move")
 	}
 	tpl := store.App{Name: "kuma", Repo: "template:uptime-kuma"}
-	if err := d.Movable(tpl); err == nil {
-		t.Error("modelo não se move")
+	if err := d.Movable(tpl); err != nil {
+		t.Errorf("modelo sem pasta guardada se move: %v", err)
+	}
+	if _, err := st.AddMount(store.Mount{App: "kuma", Name: "data", Kind: store.MountVolume, Target: "data"}); err == nil {
+		if err := d.Movable(tpl); err == nil || !strings.Contains(err.Error(), "pasta guardada") {
+			t.Errorf("modelo com pasta guardada ainda espera o suporte a volumes: %v", err)
+		}
 	}
 }

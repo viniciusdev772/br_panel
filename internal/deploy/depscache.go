@@ -98,6 +98,28 @@ func depsHash(src, app string, s *depStep, extra string) string {
 // planDeps decides whether the install step of build can be skipped. saved is the fingerprint
 // stored by the last successful build ("" if none).
 func planDeps(build, proj, repo, extra, saved string) depsPlan {
+	return planDepsWith(localProbe, build, proj, repo, extra, saved)
+}
+
+// depsProbe is what planDeps needs to know about the folder the install runs in: the fingerprint
+// of its manifest and lockfiles and whether the folder it fills exists. It is local files for an
+// app of this server and a few commands on the server for an app on another one.
+type depsProbe struct {
+	hash  func(base, app string, s *depStep, extra string) string
+	isDir func(path string) bool
+}
+
+// localProbe reads the files of this server.
+var localProbe = depsProbe{
+	hash: depsHash,
+	isDir: func(p string) bool {
+		fi, err := os.Stat(p)
+		return err == nil && fi.IsDir()
+	},
+}
+
+// planDepsWith is planDeps reading the project through probe.
+func planDepsWith(probe depsProbe, build, proj, repo, extra, saved string) depsPlan {
 	s, up, rest := splitInstall(build)
 	p := depsPlan{step: s, rest: rest}
 	if s == nil {
@@ -109,8 +131,8 @@ func planDeps(build, proj, repo, extra, saved string) depsPlan {
 		p.rest = build
 		return p
 	}
-	p.hash = depsHash(base, proj, s, extra)
-	if fi, err := os.Stat(filepath.Join(base, s.dir)); err == nil && fi.IsDir() && p.hash != "" && p.hash == saved {
+	p.hash = probe.hash(base, proj, s, extra)
+	if p.hash != "" && p.hash == saved && probe.isDir(filepath.Join(base, s.dir)) {
 		p.skip = true
 	}
 	return p

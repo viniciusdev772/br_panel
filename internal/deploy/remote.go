@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"path/filepath"
 	"strconv"
@@ -21,7 +22,7 @@ import (
 // An app on another server (store.App.Node, docs/adr/0010) is cloned, detected and built on that
 // server through its agent, and runs there as the same systemd units. Nginx and the certificates
 // stay on the panel's server, which reaches the instances at the server's address in the private
-// WireGuard network. Docker apps, templates and storage mounts stay on the panel's server for now.
+// WireGuard network. Storage mounts stay on the panel's server for now.
 
 // offline is the server called name when the panel has no way to reach it.
 func offline(name string) node.Node {
@@ -118,8 +119,9 @@ func (d *Deployer) deployRemote(ctx context.Context, a store.App, log io.Writer,
 	if a.IsDocker() {
 		return ErrRemoteDocker
 	}
-	if _, tpl := templates.ForRepo(a.Repo); tpl || strings.HasPrefix(a.Repo, templates.RefPrefix) {
-		return errors.New("templates ainda são publicados só neste servidor")
+	tpl, fromTemplate := templates.ForRepo(a.Repo)
+	if strings.HasPrefix(a.Repo, templates.RefPrefix) && !fromTemplate {
+		return fmt.Errorf("o template %q não existe mais nesta versão do painel", strings.TrimPrefix(a.Repo, templates.RefPrefix))
 	}
 	user, err := d.remoteUser()
 	if err != nil {
@@ -138,9 +140,16 @@ func (d *Deployer) deployRemote(ctx context.Context, a store.App, log io.Writer,
 	if err := srv.EnsureUser(user); err != nil {
 		return fmt.Errorf("usuário das apps no servidor %s: %w", a.Node, err)
 	}
-	env, err := d.buildEnv(a, false)
+	// The shared build cache of that server (<data>/cache): the same variables as on this one.
+	useCache := d.prepareRemoteCache(ctx, srv, user, log)
+	env, err := d.buildEnv(a, useCache)
 	if err != nil {
 		return err
+	}
+	if fromTemplate {
+		if err := checkTemplateVersion(env); err != nil {
+			return err
+		}
 	}
 	appDir, src := d.Paths.AppDir(a.Name), d.Paths.SrcDir(a.Name)
 	// The installation token reaches git only, through GIT_CONFIG_* in its environment; the
@@ -159,8 +168,15 @@ func (d *Deployer) deployRemote(ctx context.Context, a store.App, log io.Writer,
 				return err
 			}
 		}
+		if err := srv.Remove(d.depsFile(a.Name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
 	}
-	if err := d.fetchGitOn(ctx, srv, a, appDir, src, gitEnv, log); err != nil {
+	if fromTemplate && tpl.FilesBased() {
+		if err := d.writeTemplateFilesOn(srv, tpl, src, user, log); err != nil {
+			return err
+		}
+	} else if err := d.fetchGitOn(ctx, srv, a, appDir, src, gitEnv, log); err != nil {
 		return err
 	}
 	info, err := srv.Project(src, a.RootDir)
@@ -170,13 +186,18 @@ func (d *Deployer) deployRemote(ctx context.Context, a store.App, log io.Writer,
 	if a.RootDir != "" {
 		fmt.Fprintf(log, "monorepo: a aplicação vive em %s\n", a.RootDir)
 	}
-	if a, err = d.autoConfigureRemote(a, info, log); err != nil {
+	if fromTemplate {
+		if err := d.ensureRequiresOn(ctx, srv, a, tpl.Requires, log); err != nil {
+			return err
+		}
+	}
+	if a, err = d.autoConfigureRemote(ctx, srv, a, src, info, log); err != nil {
 		return err
 	}
-	if env, err = d.buildEnv(a, false); err != nil {
+	if env, err = d.buildEnv(a, useCache); err != nil {
 		return err
 	}
-	rc := &runCtx{app: a, env: env, src: src, proj: d.ProjectDir(a), log: log, clean: opts.clean}
+	rc := &runCtx{app: a, env: env, src: src, proj: d.ProjectDir(a), useCache: useCache, log: log, clean: opts.clean}
 	rc.mounts = func() (mountSetup, error) { return d.prepareMounts(ctx, rc.app) }
 	rc.publish = func(ctx context.Context) error { return d.publishStep(ctx, rc.app, log, opts) }
 	be := systemdBackend{d}
@@ -214,7 +235,7 @@ func (d *Deployer) fetchGitOn(ctx context.Context, srv node.Node, a store.App, a
 }
 
 // autoConfigureRemote is autoConfigure with what the app's server detected and lacks.
-func (d *Deployer) autoConfigureRemote(a store.App, info node.ProjectInfo, log io.Writer) (store.App, error) {
+func (d *Deployer) autoConfigureRemote(ctx context.Context, srv node.Node, a store.App, src string, info node.ProjectInfo, log io.Writer) (store.App, error) {
 	if a.StartCmd != "" {
 		return a, nil
 	}
@@ -230,7 +251,21 @@ func (d *Deployer) autoConfigureRemote(a store.App, info node.ProjectInfo, log i
 		return a, fmt.Errorf("projeto %s detectado, mas sem comando de início conhecido; informe-o ou adicione um Procfile", det.Kind)
 	}
 	if len(info.Missing) > 0 {
-		return a, fmt.Errorf("faltam programas no servidor %s: %s. Instale-os lá (o Node.js pelo nvm só é instalado sozinho em \"Este servidor\")", a.Node, strings.Join(info.Missing, ", "))
+		// Like on this server: install what the closed list of runtimes covers and look again.
+		progs := make([]string, len(info.Missing))
+		for i, m := range info.Missing {
+			progs[i] = programOf(m)
+		}
+		if _, err := d.installRuntimes(ctx, srv, progs, log); err != nil {
+			return a, err
+		}
+		again, err := srv.Project(src, a.RootDir)
+		if err != nil {
+			return a, err
+		}
+		if len(again.Missing) > 0 {
+			return a, fmt.Errorf("faltam programas no servidor %s: %s. Instale-os lá", a.Node, strings.Join(again.Missing, ", "))
+		}
 	}
 	return d.applyDetection(a, det, log)
 }

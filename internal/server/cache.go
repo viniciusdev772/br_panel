@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/viniciusdev772/br_panel/internal/buildcache"
+	"github.com/viniciusdev772/br_panel/internal/deploy"
+	"github.com/viniciusdev772/br_panel/internal/node"
 )
 
 const (
@@ -20,13 +22,20 @@ type cacheInfo struct {
 	Dir   string            `json:"dir"`
 	Total int64             `json:"total"`
 	Items []buildcache.Item `json:"items"`
+	// Servers is the cache of each other server (empty without servers; an unreachable one carries
+	// "error"). Total and Items above are this server's own.
+	Servers []deploy.ServerCache `json:"servers,omitempty"`
 }
 
 func (s *Server) cacheInfo() cacheInfo {
 	return cacheInfo{Dir: s.dep.Cache.Dir, Total: s.dep.Cache.Total(), Items: s.dep.Cache.Items()}
 }
 
-func (s *Server) handleAPICache(w http.ResponseWriter, r *http.Request) { writeJSON(w, s.cacheInfo()) }
+func (s *Server) handleAPICache(w http.ResponseWriter, r *http.Request) {
+	info := s.cacheInfo()
+	info.Servers = s.remoteCaches(r.Context(), node.CacheInfo, 0)
+	writeJSON(w, info)
+}
 
 // cacheDone sends the browser (or the CLI, which reads ?msg=) back to the cache card.
 func cacheDone(w http.ResponseWriter, r *http.Request, msg string) {
@@ -53,8 +62,9 @@ func (s *Server) handleCachePrune(w http.ResponseWriter, r *http.Request) {
 		cacheDone(w, r, "Falha: "+err.Error())
 		return
 	}
-	s.store.AddEvent("cache", "cache", "Cache limpo: "+strconv.Itoa(files)+" arquivos sem uso há "+strconv.Itoa(days)+" dias, "+humanBytes(freed)+" liberados")
-	cacheDone(w, r, "Cache limpo: "+strconv.Itoa(files)+" arquivos sem uso há "+strconv.Itoa(days)+" dias removidos ("+humanBytes(freed)+" liberados).")
+	others := remoteSummary(s.remoteCaches(r.Context(), node.CachePrune, days), true)
+	s.store.AddEvent("cache", "cache", "Cache limpo: "+strconv.Itoa(files)+" arquivos sem uso há "+strconv.Itoa(days)+" dias, "+humanBytes(freed)+" liberados."+others)
+	cacheDone(w, r, "Cache limpo: "+strconv.Itoa(files)+" arquivos sem uso há "+strconv.Itoa(days)+" dias removidos ("+humanBytes(freed)+" liberados)."+others)
 }
 
 // handleCacheClear empties the shared cache; the next builds download everything again.
@@ -68,6 +78,7 @@ func (s *Server) handleCacheClear(w http.ResponseWriter, r *http.Request) {
 		cacheDone(w, r, "Falha: "+err.Error())
 		return
 	}
-	s.store.AddEvent("cache", "cache", "Cache esvaziado: "+humanBytes(freed)+" liberados")
-	cacheDone(w, r, "Cache esvaziado ("+humanBytes(freed)+" liberados). O próximo deploy baixa os pacotes de novo.")
+	others := remoteSummary(s.remoteCaches(r.Context(), node.CacheClear, 0), false)
+	s.store.AddEvent("cache", "cache", "Cache esvaziado: "+humanBytes(freed)+" liberados."+others)
+	cacheDone(w, r, "Cache esvaziado ("+humanBytes(freed)+" liberados)."+others+" O próximo deploy baixa os pacotes de novo.")
 }
