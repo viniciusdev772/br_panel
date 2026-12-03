@@ -7,6 +7,7 @@ import { CopyBox } from "@/components/copy-box";
 import { FormError } from "@/components/form-error";
 import { errorText, getJSON } from "@/lib/api";
 import { Section, type DBDetail, type Secrets } from "../shared";
+import { UsersSection } from "./users";
 
 const urlVar: Record<string, string> = { postgres: "DATABASE_URL", mysql: "DATABASE_URL", mongodb: "MONGO_URL", redis: "REDIS_URL" };
 
@@ -118,6 +119,8 @@ export function ConnectTab({ db }: { db: DBDetail }) {
           )}
         </div>
       </Section>
+
+      <UsersSection db={db} />
     </div>
   );
 }

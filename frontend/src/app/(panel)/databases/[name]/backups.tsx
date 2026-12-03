@@ -1,11 +1,13 @@
 "use client";
 
 import { Button, Label, ListBox, Select, Spinner } from "@heroui/react";
-import { Archive, Download, History, Trash2 } from "lucide-react";
+import { Archive, Copy, Download, History, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { FormError } from "@/components/form-error";
 import { act, errorText, getJSON } from "@/lib/api";
 import { bytes } from "@/lib/format";
+import { CloneForm } from "./clone";
+import { PitrSection } from "./pitr";
 import { ScheduleField } from "./schedule";
 import { Confirm, Done, Section, useRun, type Backup, type DBDetail } from "../shared";
 
@@ -18,6 +20,8 @@ export function BackupsTab({ db, refresh }: { db: DBDetail; refresh: () => unkno
   const { busy, error, done, run } = useRun(refresh);
   const [restore, setRestore] = useState<Backup | null>(null);
   const [remove, setRemove] = useState<Backup | null>(null);
+  // clone: null = closed, "now" = copy of the database as it is, otherwise the backup to restore into a new database.
+  const [clone, setClone] = useState<Backup | "now" | null>(null);
   const ready = db.status === "ready";
 
   return (
@@ -27,6 +31,11 @@ export function BackupsTab({ db, refresh }: { db: DBDetail; refresh: () => unkno
           <h2 className="text-[15px] font-semibold">Cópias de segurança</h2>
           <p className="text-[13px] text-muted">Guardam o banco como ele está agora. Os 14 mais recentes ficam no servidor.</p>
         </div>
+        <div className="flex flex-wrap gap-2">
+        <Button variant="secondary" onPress={() => setClone("now")} isDisabled={!ready || !!db.busy}>
+          <Copy className="size-4" />
+          Clonar este banco
+        </Button>
         <Button onPress={() => run("backup", () => act(`${base}/backup`), "Backup iniciado. Ele aparece na lista em instantes.")} isDisabled={!ready || !!db.busy} isPending={busy === "backup"}>
           {({ isPending }) => (
             <>
@@ -35,9 +44,22 @@ export function BackupsTab({ db, refresh }: { db: DBDetail; refresh: () => unkno
             </>
           )}
         </Button>
+        </div>
       </div>
       <FormError message={error} />
       <Done message={done} />
+
+      {clone && (
+        <CloneForm
+          key={clone === "now" ? "now" : clone.file}
+          db={db}
+          backup={clone === "now" ? undefined : clone.file}
+          backupLabel={clone === "now" ? undefined : when(clone.time)}
+          onClose={() => setClone(null)}
+        />
+      )}
+
+      <PitrSection db={db} refresh={refresh} />
 
       <Section title="Backup automático" help="O painel faz a cópia sozinho, sem você lembrar.">
         <ScheduleField
@@ -65,7 +87,7 @@ export function BackupsTab({ db, refresh }: { db: DBDetail; refresh: () => unkno
                   <p className="font-medium">{when(b.time)}</p>
                   <p className="num text-[13px] text-muted">{bytes(b.size)}</p>
                 </div>
-                <div className="flex items-center gap-1">
+                <div className="flex flex-wrap items-center gap-1">
                   <a href={`${base}/backups/${encodeURIComponent(b.file)}`} download className="inline-flex h-8 items-center gap-1.5 rounded-[10px] px-3 text-[13px] font-medium text-foreground no-underline hover:bg-default">
                     <Download className="size-4" aria-hidden="true" />
                     Baixar
@@ -73,6 +95,10 @@ export function BackupsTab({ db, refresh }: { db: DBDetail; refresh: () => unkno
                   <Button size="sm" variant="ghost" onPress={() => setRestore(b)} isDisabled={!ready || !!db.busy}>
                     <History className="size-4" />
                     Restaurar
+                  </Button>
+                  <Button size="sm" variant="ghost" onPress={() => setClone(b)} isDisabled={!ready || !!db.busy}>
+                    <Copy className="size-4" />
+                    Restaurar num banco novo
                   </Button>
                   <Button size="sm" variant="ghost" className="text-danger" onPress={() => setRemove(b)}>
                     <Trash2 className="size-4" />
@@ -136,7 +162,7 @@ function Destination({ db, base, run }: { db: DBDetail; base: string; run: Retur
       {db.targets.length === 0 ? (
         <p className="text-[13px] text-muted">
           Nenhum destino cadastrado ainda.{" "}
-          <a href="/integrations#s3" className="font-semibold text-accent no-underline hover:underline">
+          <a href="/settings/integrations/" className="font-semibold text-accent no-underline hover:underline">
             Cadastrar em Integrações
           </a>
         </p>
