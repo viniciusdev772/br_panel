@@ -30,6 +30,10 @@ type settingsView struct {
 	UnitDir      string `json:"unit_dir"`
 	ClusterPort  string `json:"cluster_port"`
 	ClusterPortN int    `json:"cluster_port_default"`
+	WGPort       string `json:"wg_port"`
+	WGPortN      int    `json:"wg_port_default"`
+	WGMode       string `json:"wg_mode"`     // "star" (default) or "mesh"
+	WGFirewall   string `json:"wg_firewall"` // "on" (default) or "off"
 
 	Cloudflare struct {
 		HasToken bool   `json:"has_token"`
@@ -76,6 +80,7 @@ func (s *Server) settingsView(r *http.Request) settingsView {
 		User: set.AdminUser, PanelDomain: set.PanelDomain, HasDomain: set.PanelDomain != "", AcmeEmail: set.AcmeEmail, PublicIP: set.PublicIP, DetectedIP: s.publicIP(),
 		AppUser: set.AppUser, DBUser: set.DBUser, NodeVersion: set.NodeVersion, NginxDir: set.NginxDir, AcmeRoot: set.AcmeRoot, CertDir: set.CertDir, UnitDir: set.UnitDir,
 		ClusterPort: set.ClusterPort, ClusterPortN: settings.DefaultClusterPort,
+		WGPort: set.WGPort, WGPortN: settings.DefaultWGPort, WGMode: set.WGModeN(), WGFirewall: map[bool]string{true: "on", false: "off"}[set.WGFirewallOn()],
 	}
 	if set.PanelDomain != "" {
 		v.PanelURL = "https://" + set.PanelDomain

@@ -85,6 +85,7 @@ type Server struct {
 	// tests, which never touch the host's network) and the lock of its configuration.
 	wgSelf node.Node
 	wgMu   sync.Mutex
+	netst  netState   // mesh fallbacks and firewall results (wgnetwork.go)
 	drain  drainState // servers being emptied (move.go)
 }
 
@@ -138,6 +139,7 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.dep.RunJobScheduler(ctx)
 	go s.dep.RunDockerJanitor(ctx)
 	go s.dep.RunDockerWatcher(ctx)
+	go s.runFirewall(ctx)
 	s.runCtx = ctx
 	go s.serveCLI(ctx)
 	s.resumeHub(ctx)

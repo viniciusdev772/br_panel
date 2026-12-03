@@ -159,12 +159,17 @@ type serverView struct {
 	UpdateAvailable bool               `json:"update_available"`
 	WGIP            string             `json:"wg_ip,omitempty"` // address in the private network ("" until it was set up)
 	Host            *sysinfo.HostStats `json:"host,omitempty"`
+	// Health of the private network (api_network.go).
+	LatencyMS int     `json:"latency_ms,omitempty"` // heartbeat round trip through the tunnel
+	WG        *wgView `json:"wg,omitempty"`
+	Firewall  *fwView `json:"firewall,omitempty"`
 }
 
 type serversResponse struct {
 	Servers []serverView `json:"servers"`
 	Pending []string     `json:"pending"`
 	Port    int          `json:"port"`
+	Mode    string       `json:"wg_mode"` // private network shape: star or mesh
 }
 
 // handleAPIServers lists this server and the others, with their usage when they answer.
@@ -172,12 +177,24 @@ func (s *Server) handleAPIServers(w http.ResponseWriter, r *http.Request) {
 	local := node.Local{}.Host(s.cfg.DataDir)
 	hn, _ := os.Hostname()
 	out := serversResponse{Servers: []serverView{{Name: node.LocalName, Local: true, Online: true, Hostname: hn, OS: runtime.GOOS, Arch: runtime.GOARCH, Version: cli.Version, Host: &local}},
-		Pending: s.store.PendingInvites(), Port: s.settings().ClusterPortN()}
+		Pending: s.store.PendingInvites(), Port: s.settings().ClusterPortN(), Mode: s.settings().WGModeN()}
 	if out.Pending == nil {
 		out.Pending = []string{}
 	}
-	for _, n := range s.store.ListNodes() {
+	nodes := s.store.ListNodes()
+	var online []string
+	for _, n := range nodes {
+		if hub := s.currentHub(); hub != nil && hub.Online(n.Name) {
+			online = append(online, n.Name)
+		}
+	}
+	wgv := s.wgViews(online)
+	if len(nodes) > 0 {
+		out.Servers[0].Firewall = s.firewallView("")
+	}
+	for _, n := range nodes {
 		v := serverView{Name: n.Name, PublicIP: n.PublicIP, Hostname: n.Hostname, OS: n.OS, Arch: n.Arch, Version: n.Version, LastSeen: n.LastSeen}
+		v.WG, v.Firewall, v.LatencyMS = wgv[n.Name], s.firewallView(n.Name), s.latencyMS(n.Name)
 		if n.WGPubKey != "" {
 			v.WGIP = n.WGIP
 		}

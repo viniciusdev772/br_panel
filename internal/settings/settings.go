@@ -81,6 +81,29 @@ type Settings struct {
 	// WGPort is the UDP port of the private WireGuard network on this server, where the other
 	// servers connect (docs/adr/0010). Empty = DefaultWGPort.
 	WGPort string
+	// WGMode is the shape of the private network: "star" (default; every server talks to this one)
+	// or "mesh" (servers also talk to each other directly, docs/adr/0010).
+	WGMode string
+	// WGFirewall switches the panel's firewall policy on the servers of the private network:
+	// "" or "on" (default) applies it, "off" leaves every firewall alone.
+	WGFirewall string
+}
+
+// WGFirewallOn reports whether the panel manages the firewall of the servers.
+func (s Settings) WGFirewallOn() bool { return s.WGFirewall != "off" }
+
+// WGMode values.
+const (
+	WGModeStar = "star"
+	WGModeMesh = "mesh"
+)
+
+// WGModeN is the network shape in use: empty means the star.
+func (s Settings) WGModeN() string {
+	if s.WGMode == WGModeMesh {
+		return WGModeMesh
+	}
+	return WGModeStar
 }
 
 // DefaultClusterPort is where the agents of the other servers connect.
@@ -146,7 +169,7 @@ func (s *Settings) Fields() map[string]*string {
 		"docker_health_timeout": &s.DockerHealthTimeout, "docker_drain_seconds": &s.DockerDrainSeconds, "docker_pids_limit": &s.DockerPidsLimit,
 		"docker_max_builds": &s.DockerMaxBuilds, "docker_prune": &s.DockerPrune, "docker_prune_hours": &s.DockerPruneHours,
 		"docker_host_subnet": &s.DockerHostSubnet, "docker_block_metadata": &s.DockerBlockMetadata,
-		"cluster_port": &s.ClusterPort, "wg_port": &s.WGPort,
+		"cluster_port": &s.ClusterPort, "wg_port": &s.WGPort, "wg_mode": &s.WGMode, "wg_firewall": &s.WGFirewall,
 	}
 }
 
@@ -394,6 +417,12 @@ func validateDocker(s Settings) error {
 		if n, err := strconv.Atoi(s.WGPort); err != nil || n < wgPortRange[0] || n > wgPortRange[1] {
 			return fmt.Errorf("porta da rede privada (WireGuard): informe um número de %d a %d", wgPortRange[0], wgPortRange[1])
 		}
+	}
+	if !slices.Contains([]string{"", WGModeStar, WGModeMesh}, s.WGMode) {
+		return errors.New("rede privada: use star (estrela) ou mesh (malha)")
+	}
+	if !slices.Contains([]string{"", "on", "off"}, s.WGFirewall) {
+		return errors.New("firewall da rede privada: use on ou off")
 	}
 	if !slices.Contains([]string{"", "off", "daily", "weekly"}, s.DockerPrune) {
 		return errors.New("Docker, limpeza automática: use off, daily ou weekly")
