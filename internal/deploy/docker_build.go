@@ -1,7 +1,6 @@
 package deploy
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -13,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/viniciusdev772/br_panel/internal/docker"
+	"github.com/viniciusdev772/br_panel/internal/node"
 	"github.com/viniciusdev772/br_panel/internal/store"
 	"github.com/viniciusdev772/br_panel/internal/sysinfo"
 	"github.com/viniciusdev772/br_panel/internal/validate"
@@ -67,15 +67,34 @@ func (d *Deployer) diskFree(dir string) (free, total int64) {
 
 // preflight refuses a build that would fill the disk of the Docker root and warns about low RAM.
 func (d *Deployer) preflight(ctx context.Context, dk *docker.Client, app string, log io.Writer) error {
+	return d.preflightApp(ctx, dk, store.App{Name: app}, log)
+}
+
+// preflightApp is preflight for the app's own server: for one on another server the disk and the
+// memory are read there, through its agent.
+func (d *Deployer) preflightApp(ctx context.Context, dk *docker.Client, a store.App, log io.Writer) error {
+	app := a.Name
+	var remote node.Node
+	if a.Remote() {
+		remote = d.serverFor(a)
+	}
 	if info, err := dk.Info(ctx); err == nil && info.DockerRootDir != "" {
 		free, total := d.diskFree(info.DockerRootDir)
+		if remote != nil && d.dk.diskFree == nil {
+			h := remote.Host(info.DockerRootDir)
+			free, total = h.DiskTotal-h.DiskUsed, h.DiskTotal
+		}
 		if lowDisk(free, total) {
 			d.Store.AddEventT(store.TopicDiskLow, "error", "docker", app,
 				fmt.Sprintf("pouco espaço em disco para o Docker: %d MB livres", free>>20))
-			return fmt.Errorf("pouco espaço em disco para o build (%d MB livres em %s). Libere espaço: Docker > Limpeza remove imagens e cache sem uso", free>>20, info.DockerRootDir)
+			return fmt.Errorf("pouco espaço em disco para o build (%d MB livres em %s%s). Libere espaço: Docker > Limpeza remove imagens e cache sem uso", free>>20, info.DockerRootDir, onServer(a))
 		}
 	}
-	if h := sysinfo.ReadHost(d.DataDir, 1); h.MemTotal > 0 {
+	host := sysinfo.ReadHost(d.DataDir, 1)
+	if remote != nil {
+		host = remote.Host(d.DataDir)
+	}
+	if h := host; h.MemTotal > 0 {
 		if avail := h.MemTotal - h.MemUsed; avail < lowRAMBytes {
 			fmt.Fprintf(log, "AVISO: só %d MB de memória livre: o build pode ser morto por falta de memória. Considere adicionar swap.\n", avail>>20)
 		}
@@ -88,10 +107,11 @@ func (d *Deployer) preflight(ctx context.Context, dk *docker.Client, app string,
 func (b dockerBackend) buildDockerfile(ctx context.Context, dk *docker.Client, rc *runCtx, tag string) error {
 	d, a, log := b.d, rc.app, rc.log
 	sp := a.Docker
-	ctxDir, dockerfile, err := b.buildInputs(rc)
+	in, err := b.inputs(ctx, rc)
 	if err != nil {
 		return err
 	}
+	ctxDir, dockerfile := in.dir, in.dockerfile
 	args, err := validate.BuildArgs(sp.BuildArgs)
 	if err != nil {
 		return err
@@ -111,7 +131,7 @@ func (b dockerBackend) buildDockerfile(ctx context.Context, dk *docker.Client, r
 	defer flush()
 	out := io.MultiWriter(clean, tail)
 
-	if err := d.preflight(ctx, dk, a.Name, log); err != nil {
+	if err := d.preflightApp(ctx, dk, a, log); err != nil {
 		return err
 	}
 	release, err := d.acquireBuild(ctx, log)
@@ -120,15 +140,12 @@ func (b dockerBackend) buildDockerfile(ctx context.Context, dk *docker.Client, r
 	}
 	defer release()
 
-	pull := sp.Pull
-	if !pull {
-		pull = fromNeedsPull(dockerfile)
-	}
+	pull := sp.Pull || imagesNeedPull(in.froms)
 	spec := docker.BuildSpec{
 		Dir: ctxDir, Dockerfile: dockerfile, Tag: tag, Target: sp.Target, Platform: sp.Platform,
 		Args: args, SecretEnv: secrets, Pull: pull, NoCache: rc.clean,
 		Labels: map[string]string{"brpanel.app": a.Name, "brpanel.release": fmt.Sprint(rc.release.Seq)},
-		Auth:   d.buildAuth(sp.Registry, dockerfile),
+		Auth:   d.buildAuthImgs(sp.Registry, in.froms),
 	}
 	fmt.Fprintf(log, "construindo a imagem a partir de %s (contexto %s)\n", filepath.Base(dockerfile), filepath.Base(ctxDir))
 	if len(secrets) > 0 {
@@ -220,8 +237,12 @@ func (d *Deployer) buildSecrets(a store.App) ([][2]string, error) {
 // fromNeedsPull reports whether any base image of the Dockerfile is untagged or `latest`: those
 // move under the same name, so the build asks the registry. Pinned tags are not re-checked on
 // every deploy (Docker Hub rate-limits pulls).
-func fromNeedsPull(dockerfile string) bool {
-	for _, img := range fromImages(dockerfile) {
+func fromNeedsPull(dockerfile string) bool { return imagesNeedPull(fromImages(dockerfile)) }
+
+// imagesNeedPull is fromNeedsPull for the list of base images (the agent reads the Dockerfile of
+// an app built on another server and sends the list back).
+func imagesNeedPull(imgs []string) bool {
+	for _, img := range imgs {
 		if strings.ContainsAny(img, "$@") {
 			continue // a build argument or a digest: nothing to infer
 		}
@@ -238,10 +259,15 @@ func fromNeedsPull(dockerfile string) bool {
 // Dockerfile that lives on that registry decides, so a private image in a later stage (after a
 // public builder stage) still gets it. Images of other hosts never receive it (authFor).
 func (d *Deployer) buildAuth(registry, dockerfile string) *docker.Auth {
+	return d.buildAuthImgs(registry, fromImages(dockerfile))
+}
+
+// buildAuthImgs is buildAuth for the list of base images.
+func (d *Deployer) buildAuthImgs(registry string, imgs []string) *docker.Auth {
 	if registry == "" {
 		return nil
 	}
-	for _, img := range fromImages(dockerfile) {
+	for _, img := range imgs {
 		if strings.Contains(img, "$") {
 			continue
 		}
@@ -253,38 +279,7 @@ func (d *Deployer) buildAuth(registry, dockerfile string) *docker.Auth {
 }
 
 // fromImages lists the images named by FROM instructions, without stage aliases and `scratch`.
-func fromImages(dockerfile string) []string {
-	f, err := os.Open(dockerfile)
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-	var out []string
-	stages := map[string]bool{}
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		fields := strings.Fields(sc.Text())
-		if len(fields) < 2 || !strings.EqualFold(fields[0], "FROM") {
-			continue
-		}
-		fields = fields[1:]
-		for len(fields) > 0 && strings.HasPrefix(fields[0], "--") {
-			fields = fields[1:]
-		}
-		if len(fields) == 0 {
-			continue
-		}
-		img := fields[0]
-		external := !strings.EqualFold(img, "scratch") && !stages[strings.ToLower(img)]
-		if len(fields) >= 3 && strings.EqualFold(fields[1], "AS") {
-			stages[strings.ToLower(fields[2])] = true
-		}
-		if external {
-			out = append(out, img)
-		}
-	}
-	return out
-}
+func fromImages(dockerfile string) []string { return docker.FromImages(dockerfile) }
 
 // translateBuildError turns what the build printed into a sentence the user can act on.
 func translateBuildError(err error, tail string) error {

@@ -34,7 +34,7 @@ func (d *Deployer) dockerAt(name string) *docker.Client {
 	if d.DockerAt == nil {
 		return nil
 	}
-	return d.DockerAt(name)
+	return d.hookCLI(name, d.DockerAt(name))
 }
 
 // clientFor returns a client of the app's daemon, after checking that it answers. An unreachable

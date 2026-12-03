@@ -192,9 +192,9 @@ func TestMoveRefusals(t *testing.T) {
 	if err := d.Move("api", "srv3", nil); err == nil || !strings.Contains(err.Error(), "backup") {
 		t.Errorf("pasta guardada: %v", err)
 	}
-	dk := store.App{Name: "img", Repo: "x", Runtime: store.RuntimeDocker}
+	dk := store.App{Name: "img", Repo: "x", Runtime: store.RuntimeDocker, Docker: store.DockerSpec{Source: "compose"}}
 	if err := d.Movable(dk); err == nil {
-		t.Error("docker não se move")
+		t.Error("docker compose não se move")
 	}
 	tpl := store.App{Name: "kuma", Repo: "template:uptime-kuma"}
 	if err := d.Movable(tpl); err == nil {

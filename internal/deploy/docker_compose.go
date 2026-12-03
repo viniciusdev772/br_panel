@@ -410,7 +410,7 @@ func (b dockerBackend) composeFetch(ctx context.Context, dk *docker.Client, rc *
 	if len(ca.Result.Builds) == 0 {
 		return nil
 	}
-	if err := d.preflight(ctx, dk, rc.app.Name, log); err != nil {
+	if err := d.preflightApp(ctx, dk, rc.app, log); err != nil {
 		return err
 	}
 	release, err := d.acquireBuild(ctx, log)

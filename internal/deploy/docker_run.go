@@ -119,7 +119,7 @@ func (d *Deployer) containerSpec(a store.App, art artifact, rel store.Release, k
 		spec.Labels[labelHostPort] = strconv.Itoa(hostPort)
 	}
 	// Opt-in raw TCP/UDP ports (instance 0 only: a fixed host port has one owner).
-	spec.Publish = append(spec.Publish, publishBindings(a, k)...)
+	spec.Publish = append(spec.Publish, d.publishBindingsFor(a, k)...)
 	return spec, nil
 }
 

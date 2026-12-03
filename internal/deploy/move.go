@@ -36,8 +36,8 @@ type moveState struct {
 // Movable says why the app cannot change server at all (nil = it can). The reasons are written
 // for the person: what is in the way and what to do about it.
 func (d *Deployer) Movable(a store.App) error {
-	if a.IsDocker() {
-		return errors.New("apps Docker ainda não mudam de servidor; crie a aplicação de novo no servidor desejado")
+	if a.IsDocker() && a.Docker.Source == "compose" {
+		return errors.New("apps Docker de origem compose ainda não mudam de servidor; crie a aplicação de novo no servidor desejado")
 	}
 	if _, tpl := templates.ForRepo(a.Repo); tpl || strings.HasPrefix(a.Repo, templates.RefPrefix) {
 		return errors.New("aplicações de modelo (n8n, Uptime Kuma…) ainda ficam no servidor onde foram instaladas")
@@ -62,6 +62,18 @@ func (d *Deployer) CheckMove(a store.App, to string) error {
 	if to != "" {
 		if _, ok := d.Store.GetNode(to); !ok {
 			return fmt.Errorf("o servidor %q não existe; veja a lista em Servidores", to)
+		}
+		if a.IsDocker() {
+			// The app is published again from scratch there: it must pass what a container app on
+			// that server must (source, databases, storage) and, to build, have the apps' user.
+			cand := a
+			cand.Node = to
+			if err := d.remoteDockerOK(cand); err != nil {
+				return err
+			}
+			if !a.Docker.NeedsRepo() {
+				return nil
+			}
 		}
 		if _, err := d.remoteUser(); err != nil {
 			return err
@@ -163,7 +175,7 @@ func (d *Deployer) beginMove(a store.App, to string, log io.Writer) (moveState, 
 // deploy succeeds even when the app crashes at start, and a move must not point the site at a
 // broken copy and then remove the one that works.
 func (d *Deployer) publishStep(ctx context.Context, a store.App, log io.Writer, opts startOpts) error {
-	if opts.move != nil {
+	if opts.move != nil && !a.IsDocker() { // a container passed the health gate already
 		if err := d.moveReady(ctx, a); err != nil {
 			return err
 		}
@@ -225,6 +237,11 @@ func (d *Deployer) finishMove(mv moveState, log io.Writer) {
 		}
 	} else {
 		d.discard(old.Name, d.Paths.AppDir(old.Name))
+	}
+	if old.IsDocker() {
+		// The images of the earlier versions were on the old server and went with it: a rollback to
+		// them would find nothing to start, so only the version just published stays in the list.
+		d.Store.PruneReleases(old.Name, 1)
 	}
 	fmt.Fprintf(log, "cópia antiga removida de %s\n", serverLabel(old.Node))
 	d.Store.AddEvent("app", old.Name, fmt.Sprintf("Aplicação movida de %s para %s", serverLabel(old.Node), serverLabel(mv.cur.Node)))

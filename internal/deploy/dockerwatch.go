@@ -38,6 +38,9 @@ type dockerWatchState struct {
 	now   func() time.Time
 	// diskFree is the free/total bytes of Docker's filesystem (janitor); nil = statfs.
 	diskFree func() (free, total uint64)
+	// remoteDisk is the same for the server called node (janitor of other servers); nil asks the
+	// server's agent.
+	remoteDisk func(node string) (free, total uint64)
 }
 
 func (w *dockerWatchState) clock() time.Time {
