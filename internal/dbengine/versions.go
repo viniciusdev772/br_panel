@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/viniciusdev772/br_panel/internal/docker"
@@ -220,7 +221,7 @@ func (m *Manager) resolveVersion(d store.Database) store.Database {
 // server's package sources offer it.
 func (m *Manager) ValkeyAvailable(ctx context.Context, nodeName string) bool {
 	if nodeName == "" || nodeName == node.LocalName {
-		return valkeyOnLocal(ctx)
+		return m.valkeyLocal.get(ctx)
 	}
 	srv := m.Servers
 	if srv == nil || srv(nodeName) == nil {
@@ -228,6 +229,26 @@ func (m *Manager) ValkeyAvailable(ctx context.Context, nodeName string) bool {
 	}
 	r := runner{runUser: m.Settings().DBUser, rn: srv(nodeName), rdir: m.DBRoot()}
 	return valkeyOn(ctx, r)
+}
+
+// valkeyCache remembers the answer of valkeyOnLocal for a while: the apt probe takes about a second
+// and the "create a database" screen asks on every load. What the package sources offer changes
+// rarely; a wrong answer at worst offers Redis instead of Valkey, or fails creation with a message.
+type valkeyCache struct {
+	mu sync.Mutex
+	at time.Time
+	ok bool
+}
+
+const valkeyCacheFor = 10 * time.Minute
+
+func (c *valkeyCache) get(ctx context.Context) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.at.IsZero() || time.Since(c.at) > valkeyCacheFor {
+		c.ok, c.at = valkeyOnLocal(ctx), time.Now()
+	}
+	return c.ok
 }
 
 // valkeyOnLocal looks on this server; the apt probe is a variable only for the tests.

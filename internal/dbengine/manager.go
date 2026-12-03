@@ -36,6 +36,8 @@ type Manager struct {
 	Store    *store.Store
 	DataDir  string
 	Settings func() settings.Settings
+	// valkeyLocal caches whether this server offers Valkey (versions.go).
+	valkeyLocal valkeyCache
 	// Upload copies a finished backup to the S3 destination called target under key
 	// ("db/<name>/<file>") and applies the destination's retention; Download brings one back.
 	// server.New sets both, so dbengine never imports the s3 package; nil means local only.
