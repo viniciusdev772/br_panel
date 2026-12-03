@@ -97,6 +97,7 @@ type appDetail struct {
 	Targets        []appTargetBrief   `json:"targets"`
 	SiteDomains    []siteDomainView   `json:"site_domains"`
 	Releases       []cli.ReleaseInfo  `json:"releases"`
+	Template       string             `json:"template,omitempty"` // id of the one-click template the app came from
 	HookOn         bool               `json:"hook_on"`
 	HookBase       string             `json:"hook_base"`
 	Tasks          []taskView         `json:"tasks"`
@@ -165,6 +166,9 @@ func (s *Server) handleAPIAppDetail(w http.ResponseWriter, r *http.Request) {
 		Mounts: []mountView{}, VolumeBackups: []volumeBackupView{}, VolumeSchedule: p.VolumeSchedule, VolumeBusy: p.VolumeBusy,
 		Targets: []appTargetBrief{}, SiteDomains: []siteDomainView{}, Releases: []cli.ReleaseInfo{}, Tasks: []taskView{},
 		HookOn: p.HookOn, HookBase: s.hookBase(r),
+	}
+	if t, ok := appTemplate(a); ok {
+		out.Template = t.ID
 	}
 	if a.Domain != "" {
 		scheme := "http://"

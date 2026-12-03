@@ -16,6 +16,7 @@ import { DomainsTab } from "./domains";
 import { EnvTab } from "./env";
 import { FilesTab } from "./files";
 import { LogsTab } from "./logs";
+import { MailTab } from "./mail";
 import { Overview } from "./overview";
 import { ReleasesTab } from "./releases";
 import { SettingsTab } from "./settings";
@@ -34,7 +35,9 @@ const tabs = [
   ["configuracoes", "Configurações"],
 ] as const;
 
-const tabIds: string[] = tabs.map((t) => t[0]);
+// Only apps made from the mail server template get the "E-mail" tab, right after the overview.
+const mailTab = ["email", "E-mail"] as const;
+const tabIds: string[] = [...tabs.map((t) => t[0]), mailTab[0]];
 
 export function Project() {
   const path = usePathname();
@@ -152,7 +155,7 @@ export function Project() {
           <Tabs selectedKey={tab} onSelectionChange={(k) => pick(String(k))}>
             <Tabs.ListContainer className="overflow-x-auto">
               <Tabs.List aria-label="Seções do projeto">
-                {tabs.map(([id, label]) => (
+                {(app.template === "stalwart" ? [tabs[0], mailTab, ...tabs.slice(1)] : tabs).map(([id, label]) => (
                   <Tabs.Tab key={id} id={id} className="whitespace-nowrap">
                     {label}
                     {id === "variaveis" && app.missing_env && app.missing_env.length > 0 && <span className="ml-1.5 size-1.5 rounded-full bg-warning" aria-label="faltam variáveis" />}
@@ -164,6 +167,11 @@ export function Project() {
             <Tabs.Panel className="pt-6" id="geral">
               <Overview app={app} live={live} onTab={pick} />
             </Tabs.Panel>
+            {app.template === "stalwart" && (
+              <Tabs.Panel className="pt-6" id="email">
+                <MailTab app={app} />
+              </Tabs.Panel>
+            )}
             <Tabs.Panel className="pt-6" id="publicacoes">
               <ReleasesTab app={app} refresh={() => mutate()} />
             </Tabs.Panel>

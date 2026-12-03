@@ -155,10 +155,44 @@ export type AppDetail = AppInfo & {
   targets: { name: string; bucket: string }[];
   site_domains: SiteDomain[];
   releases: ReleaseRow[];
+  template?: string; // id of the one-click template (stalwart = mail server)
   hook_on: boolean;
   hook_base: string;
   tasks: Task[];
 };
+
+// Servidor de e-mail (modelo "stalwart"): GET /api/v1/apps/{name}/mail e /mail/check.
+export type MailRecord = { type: string; name: string; value: string; priority?: number; chunks?: string[]; purpose: string };
+export type MailView = {
+  app: string;
+  hostname: string;
+  domain: string;
+  status: "ok" | "not_provisioned" | "unreachable";
+  message?: string;
+  cert_ready: boolean;
+  records: MailRecord[];
+  ptr?: { ip: string; name: string };
+  dkim?: { selector: string; algorithm: string; bits?: number }[];
+  mailboxes: { name: string; email: string; protected: boolean }[];
+  relay?: { host: string; port: number; user?: string };
+  ports: number[];
+  webmail?: string;
+  extras?: { name: string; purpose: string; added: boolean }[];
+  cloudflare: boolean;
+};
+export type MailItem = { id: string; state: "ok" | "warn" | "error" | "skip"; title: string; detail: string; fix?: string; optional?: boolean; link?: string };
+export type MailCheck = {
+  domain: string;
+  host: string;
+  items: MailItem[];
+  provider?: { id: string; name: string; ptr_how: string; ptr_link?: string; port25: string; port25_how: string; port25_link?: string; ticket_ready: boolean; ticket?: string };
+  summary: { ok: number; warn: number; error: number; skip: number; ready: boolean };
+  at: string;
+  cached: boolean;
+  ip: string;
+};
+export type MailStep = { name: string; state: string; detail?: string };
+export type MailDNSItem = { type: string; name: string; state: "created" | "updated" | "ok" | "refused"; detail?: string };
 
 export type AppSecrets = { env: string; logins: Login[] };
 

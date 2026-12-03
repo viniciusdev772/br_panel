@@ -7,6 +7,15 @@ import (
 	"github.com/viniciusdev772/br_panel/internal/cloudflare"
 )
 
+// The project page learns the template from the app detail, to show the E-mail tab.
+func TestAppDetailNamesTheTemplate(t *testing.T) {
+	_, h, c, _, _ := mailRig(t)
+	w := do(h, "GET", "/api/v1/apps/mail", nil, c)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"template":"stalwart"`) {
+		t.Errorf("template: %d %s", w.Code, w.Body.String())
+	}
+}
+
 // The CLI drives the same routes: provision, accounts, status and the password shown once.
 func TestMailCLI(t *testing.T) {
 	s, _, _, _ := mailCheckRig(t)
