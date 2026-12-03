@@ -164,9 +164,12 @@ type record struct {
 	ID      string `json:"id,omitempty"`
 	Type    string `json:"type"`
 	Name    string `json:"name"`
-	Content string `json:"content"`
+	Content string `json:"content,omitempty"` // empty for SRV, which carries Data instead
 	TTL     int    `json:"ttl"`
 	Proxied bool   `json:"proxied"`
+	// Priority is the MX preference; Data the structured part of an SRV (see records.go).
+	Priority *int     `json:"priority,omitempty"`
+	Data     *srvData `json:"data,omitempty"`
 }
 
 // EnsureA makes domain resolve to ip with an A record (DNS only, TTL automatic).
