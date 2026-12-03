@@ -330,6 +330,23 @@ ALTER TABLE nodes ADD COLUMN wg_ip TEXT NOT NULL DEFAULT '';
 ALTER TABLE nodes ADD COLUMN wg_pubkey TEXT NOT NULL DEFAULT '';
 `, `
 ALTER TABLE nodes ADD COLUMN prev_cert_fp TEXT NOT NULL DEFAULT '';
+`, `
+CREATE TABLE db_users (
+	db         TEXT NOT NULL,
+	name       TEXT NOT NULL,
+	access     TEXT NOT NULL,
+	dbname     TEXT NOT NULL,
+	password   TEXT NOT NULL,
+	created_at INTEGER NOT NULL,
+	PRIMARY KEY (db, name)
+);
+CREATE TABLE db_access (
+	db           TEXT PRIMARY KEY,
+	allowed_ips  TEXT NOT NULL DEFAULT '',
+	any_ip       INTEGER NOT NULL DEFAULT 0,
+	tls          INTEGER NOT NULL DEFAULT 0,
+	tls_required INTEGER NOT NULL DEFAULT 0
+);
 `}
 
 // Store is the panel's SQLite database: settings and apps.
@@ -763,6 +780,8 @@ type Database struct {
 	Image          string // docker databases: the image the container runs
 	// Node is the server the database runs on; "" is the panel's own (the only one supported yet).
 	Node string
+	// Users are the extra accounts (dbaccess.go); filled by ListDatabases and GetDatabase.
+	Users []DBUser
 }
 
 const dbCols = `name, kind, port, username, password, dbname, public, status, backup_schedule, created_at, runtime, image, node`
@@ -806,18 +825,25 @@ func (s *Store) ListDatabases() []Database {
 	if err != nil {
 		return nil
 	}
-	defer rows.Close()
 	var out []Database
 	for rows.Next() {
 		if d, err := scanDB(rows); err == nil {
 			out = append(out, d)
 		}
 	}
+	rows.Close() // one connection: the accounts are read after the rows are done
+	users := s.allDBUsers()
+	for i := range out {
+		out[i].Users = users[out[i].Name]
+	}
 	return out
 }
 
 func (s *Store) GetDatabase(name string) (Database, bool) {
 	d, err := scanDB(s.db.QueryRow(`SELECT `+dbCols+` FROM databases WHERE name = ?`, name))
+	if err == nil {
+		d.Users = s.DBUsers(name)
+	}
 	return d, err == nil
 }
 
@@ -849,6 +875,11 @@ func (s *Store) DeleteDatabase(name string) error {
 	defer tx.Rollback()
 	if _, err := tx.Exec(`DELETE FROM metrics WHERE app = ?`, "db:"+name); err != nil {
 		return err
+	}
+	for _, t := range []string{"db_users", "db_access"} {
+		if _, err := tx.Exec(`DELETE FROM `+t+` WHERE db = ?`, name); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.Exec(`DELETE FROM databases WHERE name = ?`, name); err != nil {
 		return err

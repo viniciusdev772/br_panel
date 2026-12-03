@@ -47,7 +47,7 @@ type Policy struct {
 var shaRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // unitRe matches the units the panel creates: brpanel-<app>, brpanelr<k>-<app>, brpaneldb-<db>.
-var unitRe = regexp.MustCompile(`^brpanel(r[0-9]{1,3}|db)?-[a-z0-9][a-z0-9-]{0,62}(\.service)?$`)
+var unitRe = regexp.MustCompile(`^brpanel(r[0-9]{1,3}|db|dbfw)?-[a-z0-9][a-z0-9-]{0,62}(\.service)?$`)
 
 func unitsOK(units []string) error {
 	if len(units) == 0 || len(units) > 128 {

@@ -57,6 +57,8 @@ type Manager struct {
 	// cleanup can find them).
 	ExtraLabels map[string]string
 
+	accessState // external access, firewall and stats (access.go, dbstats.go)
+
 	hostMu   sync.Mutex // serialises host-network allocation
 	mu       sync.Mutex
 	installs map[Kind]*installState
@@ -86,6 +88,7 @@ func (m *Manager) Instance(d store.Database) Instance {
 	if d.Node != "" {
 		inst.BindIP = m.NodeIP(d.Node)
 	}
+	inst.Access = m.accessPolicy(d)
 	return inst
 }
 
@@ -507,6 +510,7 @@ func (m *Manager) DeleteForce(name string, force bool) error {
 			return err
 		}
 	}
+	m.removeFirewall(d)
 	if d.Node != "" {
 		if err := m.remoteDelete(d); err != nil {
 			return err
@@ -650,7 +654,7 @@ func (m *Manager) Connections(d store.Database) []Connection {
 		out = append(out, Connection{Label: "URL para apps em contêiner (rede " + DBNetName(d.Name) + ")", Value: e.url(in, d.Name), Secret: true})
 	}
 	if d.Public {
-		out = append(out, Connection{Label: "URL pública", Value: e.url(inst, m.PublicHost()), Secret: true})
+		out = append(out, Connection{Label: "URL pública", Value: m.externalURL(d, e, inst, m.PublicHost()), Secret: true})
 	}
 	out = append(out,
 		Connection{Label: "Host", Value: PrivateHost},

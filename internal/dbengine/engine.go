@@ -79,6 +79,8 @@ type Instance struct {
 	Dir     string // <data>/databases/<name>
 	RunUser string // unprivileged system user that owns the files and runs the service
 	BindIP  string // address in the private network of the server a remote database runs on
+	// Access is the external-access policy (access.go); the zero value is the legacy one.
+	Access AccessPolicy
 }
 
 func (i Instance) DataDir() string   { return filepath.Join(i.Dir, "data") }
