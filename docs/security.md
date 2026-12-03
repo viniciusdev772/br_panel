@@ -3,7 +3,7 @@
 ## Modelo de ameaças
 - O painel roda como root e **executa código de repositórios Git** (build e início). Quem controla um repositório cadastrado controla o que roda como o usuário das aplicações. Use um repositório em que você confia e o usuário sem privilégios (Configurações).
 - Quem acessa o painel como admin tem execução de código no servidor (comandos de build/início são definidos por ele).
-- A internet vê: `/setup` (só antes de configurar, com token), `/login`, `/static/*`, `/webhooks/github` (com HMAC), `/hooks/deploy` (com o segredo da app, veja abaixo) e `/github/app/callback` (só com o `state` de uso único gerado para o admin logado).
+- A internet vê: a interface (páginas e arquivos estáticos, sem dados: tudo que ela mostra vem da API protegida), `/api/v1/session`, `POST /setup` (só antes de configurar, com token), `POST /login`, `/webhooks/github` (com HMAC), `/hooks/deploy` (com o segredo da app, veja abaixo) e `/github/app/callback` (só com o `state` de uso único gerado para o admin logado).
 
 ## Controles
 | Risco | Controle | Onde |

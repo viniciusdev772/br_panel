@@ -116,16 +116,6 @@ func TestReleasesAPIAndTab(t *testing.T) {
 	if strings.Contains(do(h, "GET", "/api/apps/web/releases", nil, c).Body.String(), "FOO=") {
 		t.Error("o snapshot do env nunca sai na API")
 	}
-	body := do(h, "GET", "/apps/web", nil, c).Body.String()
-	for _, want := range []string{`data-tab="versoes"`, `data-tab="console"`, "Reverter", "console-form", "as imagens e as versões anteriores?"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("a página do app sem %q", want)
-		}
-	}
-	// A template action written inside a quoted argument is not evaluated: it would reach the page.
-	if strings.Contains(body, "{{if") || strings.Contains(body, "{{end") {
-		t.Error("a página do app mostra uma ação de template sem avaliar ({{…}})")
-	}
 }
 
 func TestRollbackAndDeleteRoutes(t *testing.T) {
@@ -237,9 +227,6 @@ func TestExecRefusesNativeApps(t *testing.T) {
 	}
 	if w := postForm(t, h, c, "/apps/nativo/exec", url.Values{"cmd": {"ls"}}); w.Code != http.StatusUnprocessableEntity {
 		t.Errorf("exec em app nativo: %d", w.Code)
-	}
-	if body := do(h, "GET", "/apps/nativo", nil, c).Body.String(); strings.Contains(body, `data-tab="console"`) || strings.Contains(body, `data-tab="versoes"`) {
-		t.Error("app nativo não mostra as abas Versões e Console")
 	}
 }
 

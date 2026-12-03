@@ -245,7 +245,7 @@ say "BR Panel $VERSION instalado e em execução"
 LINK=""
 i=0
 while [ $i -lt 20 ] && [ -z "$LINK" ]; do
-	LINK=$(journalctl -u brpanel --no-pager -n 50 2>/dev/null | grep -o 'http://[^ ]*/setup?code=[^ ]*' | tail -n 1 || true)
+	LINK=$(journalctl -u brpanel --no-pager -n 50 2>/dev/null | grep -o 'http://[^ ]*/setup/\{0,1\}?code=[^ ]*' | tail -n 1 || true)
 	[ -n "$LINK" ] || {
 		sleep 1
 		i=$((i + 1))

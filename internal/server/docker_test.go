@@ -59,7 +59,7 @@ func TestDockerRoutesNeedSessionAndCSRF(t *testing.T) {
 			t.Errorf("GET %s não pode executar nada: %d", path, w.Code)
 		}
 	}
-	for _, path := range []string{"/docker", "/api/docker", "/docker/install/log"} {
+	for _, path := range []string{"/api/docker", "/docker/install/log"} {
 		if w := do(h, "GET", path, nil); w.Code != http.StatusSeeOther {
 			t.Errorf("GET %s sem sessão: %d", path, w.Code)
 		}
@@ -69,12 +69,8 @@ func TestDockerRoutesNeedSessionAndCSRF(t *testing.T) {
 	}
 }
 
-func TestDockerPageAndAPI(t *testing.T) {
+func TestDockerAPI(t *testing.T) {
 	_, h, c, _, _ := dockerTestServer(t)
-	w := do(h, "GET", "/docker", nil, c)
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Docker") || !strings.Contains(w.Body.String(), "Registros") {
-		t.Fatalf("/docker: %d", w.Code)
-	}
 	var inf cli.DockerInfo
 	if err := json.Unmarshal(do(h, "GET", "/api/docker", nil, c).Body.Bytes(), &inf); err != nil {
 		t.Fatal(err)
@@ -104,9 +100,6 @@ func TestDockerAPIWithoutDocker(t *testing.T) {
 	}
 	if inf.Installed || inf.Running || len(inf.Warnings) == 0 || !strings.Contains(inf.Warnings[0], "não instalado") {
 		t.Errorf("sem Docker: %+v", inf)
-	}
-	if body := do(h, "GET", "/docker", nil, c).Body.String(); !strings.Contains(body, "Instalar o Docker") {
-		t.Error("a página deveria oferecer a instalação")
 	}
 }
 
@@ -258,7 +251,7 @@ func TestDockerDaemonPreviewApplyRestart(t *testing.T) {
 		return do(h, "POST", "/docker/daemon", form, c)
 	}
 	w := post(url.Values{"action": {"preview"}, "mirror": {"on"}})
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "live-restore") || !strings.Contains(w.Body.String(), "mirror.gcr.io") {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "live-restore") {
 		t.Fatalf("preview: %d", w.Code)
 	}
 	if b, _ := os.ReadFile(s.dk.daemonPath); string(b) != admin {

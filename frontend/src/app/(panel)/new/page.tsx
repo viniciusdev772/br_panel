@@ -206,7 +206,7 @@ export default function NewProjectPage() {
         }
       }
       // The project page is a template page served for any name: a full load, not a client route.
-      window.location.assign(`/app/apps/${encodeURIComponent(name)}/`);
+      window.location.assign(`/apps/${encodeURIComponent(name)}/`);
     } catch (e) {
       setPublishError(errorText(e));
       setPublishing(false);
@@ -416,8 +416,8 @@ function Next({ onPress, isDisabled, children = "Continuar" }: { onPress: () => 
 
 function KindStep({ kind, setKind, onNext }: { kind: string; setKind: (k: string) => void; onNext: (k: string) => void }) {
   const go = () => {
-    // Not in the new interface yet: the classic forms.
-    if (kind === "database") window.location.assign("/databases/new");
+    // Databases have their own creation screen.
+    if (kind === "database") window.location.assign("/databases/new/");
     else onNext(kind);
   };
   return (
@@ -431,7 +431,7 @@ function KindStep({ kind, setKind, onNext }: { kind: string; setKind: (k: string
           { value: "github", icon: GitBranch, title: "Do GitHub", text: "Aponte para o repositório. O painel descobre como rodar e publica.", recommended: true },
           { value: "template", icon: LayoutTemplate, title: "Modelo pronto", text: "n8n, Uptime Kuma, WordPress e outros, já configurados." },
           { value: "docker", icon: Box, title: "Imagem Docker", text: "Uma imagem pronta, como nginx ou ghcr.io/voce/app, rodando em contêiner." },
-          { value: "database", icon: Database, title: "Banco de dados", text: "PostgreSQL, MySQL, MongoDB ou Redis, já com senha e backup. Abre na interface clássica." },
+          { value: "database", icon: Database, title: "Banco de dados", text: "PostgreSQL, MySQL, MongoDB ou Redis, já com senha e backup." },
         ]}
       />
     </StepFrame>
@@ -461,7 +461,7 @@ function ImageStep({ o, set, severalServers, onBack, onNext }: { o: ContainerOpt
 function TemplateStep({ onBack }: { onBack: () => void }) {
   const { data, error } = useSWR("/api/templates", getJSON<TemplateInfo[]>);
   return (
-    <StepFrame title="Qual modelo você quer instalar?" lead="A instalação abre na interface clássica, com as perguntas de cada modelo." onBack={onBack}>
+    <StepFrame title="Qual modelo você quer instalar?" lead="Cada modelo faz só as perguntas que precisa." onBack={onBack}>
       {error ? (
         <FormError message={errorText(error)} />
       ) : !data ? (
@@ -474,7 +474,7 @@ function TemplateStep({ onBack }: { onBack: () => void }) {
         <ul className="divide-y divide-separator overflow-hidden rounded-[14px] border border-border bg-surface">
           {data.map((t) => (
             <li key={t.id}>
-              <a href={`/templates/${encodeURIComponent(t.id)}`} className="group flex items-center gap-4 px-4 py-3.5 text-foreground no-underline transition-colors duration-150 hover:bg-surface-secondary sm:px-5">
+              <a href={`/templates/${encodeURIComponent(t.id)}/`} className="group flex items-center gap-4 px-4 py-3.5 text-foreground no-underline transition-colors duration-150 hover:bg-surface-secondary sm:px-5">
                 <span className="min-w-0 flex-1">
                   <span className="block font-semibold">{t.name}</span>
                   <span className="mt-0.5 block text-[13px] text-pretty text-muted">{t.summary}</span>
@@ -549,7 +549,7 @@ function RepoStep({
           {!github && (
             <p className="text-[13px] text-muted">
               Repositório privado?{" "}
-              <a href="/app/settings/github/" className="font-semibold text-accent no-underline hover:underline">
+              <a href="/settings/github/" className="font-semibold text-accent no-underline hover:underline">
                 Conecte o GitHub
               </a>{" "}
               e ele aparece numa lista aqui, com publicação a cada push.

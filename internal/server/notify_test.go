@@ -99,9 +99,9 @@ func TestNotifyRoutesNeedSessionAndCSRF(t *testing.T) {
 	if len(s.store.ListNotifyChannels()) != 1 {
 		t.Fatal("nenhuma chamada sem CSRF pode ter apagado o canal")
 	}
-	// GET /integrations and /api/notify need a session, and never reveal the address or token
-	if w := do(h, "GET", "/integrations", nil); w.Code != http.StatusSeeOther {
-		t.Errorf("/integrations sem sessão: %d", w.Code)
+	// The settings read and /api/notify need a session, and never reveal the address or token
+	if w := do(h, "GET", "/api/v1/settings", nil); w.Code != http.StatusSeeOther {
+		t.Errorf("/api/v1/settings sem sessão: %d", w.Code)
 	}
 	if w := do(h, "GET", "/api/notify", nil); w.Code != http.StatusSeeOther {
 		t.Errorf("/api/notify sem sessão: %d", w.Code)
@@ -109,9 +109,6 @@ func TestNotifyRoutesNeedSessionAndCSRF(t *testing.T) {
 	body := do(h, "GET", "/api/notify", nil, c).Body.String()
 	if strings.Contains(body, rc.srv.URL) || strings.Contains(body, "http://") || !strings.Contains(body, "equipe") {
 		t.Errorf("a API não pode mostrar o endereço: %s", body)
-	}
-	if page := do(h, "GET", "/integrations", nil, c).Body.String(); strings.Contains(page, rc.srv.URL) || !strings.Contains(page, "equipe") {
-		t.Error("a página não pode mostrar o endereço")
 	}
 
 	// test sends a message; toggle and delete work

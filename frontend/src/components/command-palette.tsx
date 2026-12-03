@@ -15,7 +15,7 @@ type Entry = {
   label: string;
   hint?: string;
   icon: LucideIcon;
-  /** Address to open. "/app/..." pages of the new interface go through the router when `soft`. */
+  /** Address to open; with `soft` it goes through the router instead of a page load. */
   href?: string;
   soft?: boolean;
   run?: () => void;
@@ -23,9 +23,8 @@ type Entry = {
 
 const norm = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
-// Where a project and a database open. While the resource pages are not in the new interface yet,
-// point these at the classic ones ("/apps/", "/databases/").
-const PAGES = { apps: "/app/apps/", databases: "/app/databases/" };
+// Where a project and a database open (one page per kind, built for the name "_").
+const PAGES = { apps: "/apps/", databases: "/databases/" };
 
 type ServersDoc = { servers: { name: string; local: boolean }[] };
 
@@ -61,11 +60,11 @@ export function CommandPalette({ startOpen = false }: { startOpen?: boolean }) {
 
   const entries = useMemo<Entry[]>(() => {
     const out: Entry[] = [
-      { id: "go-home", group: "Ir para", label: "Início", hint: "Seus projetos", icon: House, href: "/app/", soft: true },
-      { id: "go-new", group: "Ir para", label: "Novo projeto", hint: "Publicar do GitHub", icon: Plus, href: "/app/new/", soft: true },
-      { id: "go-templates", group: "Ir para", label: "Modelos prontos", hint: "n8n, WordPress, Grafana…", icon: LayoutTemplate, href: "/app/templates/", soft: true },
-      { id: "go-servers", group: "Ir para", label: "Servidores", icon: Server, href: "/app/servers/", soft: true },
-      { id: "go-settings", group: "Ir para", label: "Configurações", icon: Settings, href: "/settings" },
+      { id: "go-home", group: "Ir para", label: "Início", hint: "Seus projetos", icon: House, href: "/", soft: true },
+      { id: "go-new", group: "Ir para", label: "Novo projeto", hint: "Publicar do GitHub", icon: Plus, href: "/new/", soft: true },
+      { id: "go-templates", group: "Ir para", label: "Modelos prontos", hint: "n8n, WordPress, Grafana…", icon: LayoutTemplate, href: "/templates/", soft: true },
+      { id: "go-servers", group: "Ir para", label: "Servidores", icon: Server, href: "/servers/", soft: true },
+      { id: "go-settings", group: "Ir para", label: "Configurações", icon: Settings, href: "/settings/", soft: true },
       { id: "assistant", group: "Ir para", label: "Perguntar ao assistente", icon: Sparkles, run: () => window.dispatchEvent(new Event(OPEN_ASSISTANT)) },
     ];
     for (const a of apps.data ?? []) {
@@ -89,7 +88,7 @@ export function CommandPalette({ startOpen = false }: { startOpen?: boolean }) {
       });
     }
     for (const s of servers.data?.servers ?? []) {
-      out.push({ id: `srv:${s.name}`, group: "Servidores", label: s.local ? "Este servidor" : s.name, hint: s.local ? "onde o painel roda" : undefined, icon: Server, href: "/app/servers/", soft: true });
+      out.push({ id: `srv:${s.name}`, group: "Servidores", label: s.local ? "Este servidor" : s.name, hint: s.local ? "onde o painel roda" : undefined, icon: Server, href: "/servers/", soft: true });
     }
     return out;
   }, [apps.data, dbs.data, servers.data]);
@@ -123,7 +122,7 @@ export function CommandPalette({ startOpen = false }: { startOpen?: boolean }) {
     state.close();
     if (e.run) return e.run();
     if (!e.href) return;
-    if (e.soft && e.href.startsWith("/app/")) router.push(e.href.slice(4));
+    if (e.soft) router.push(e.href);
     else window.location.assign(e.href);
   };
 

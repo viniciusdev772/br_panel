@@ -16,13 +16,13 @@
 | `make cover` | Cobertura dos pacotes de `internal/` |
 | `make vuln` | `govulncheck` |
 | `make screenshots` | Capturas de todas as telas |
-| `make ui` | Compila a interface nova (`frontend/`, Node 22+) para `web/app/` e grava `web/app/.source-hash` |
-| `make ui-dev` | Interface nova com recarga ao salvar em `http://localhost:3000/app`, falando com o painel de `make run` |
+| `make ui` | Compila a interface (`frontend/`, Node 22+) para `web/app/` e grava `web/app/.source-hash` |
+| `make ui-dev` | A interface com recarga ao salvar em `http://localhost:3000`, falando com o painel de `make run` |
 
 Um teste isolado: `go test -run TestDetectNode ./internal/detect`.
 
-### Interface nova (`frontend/`)
-Next.js exportado + Tailwind v4 + HeroUI v3 ([ADR 0009](adr/0009-interface-nextjs-estatica.md)). Só quem mexe na tela precisa de Node: o resultado do build fica commitado em `web/app/` e o `go test ./web` falha se ele estiver velho em relação a `frontend/` (rode `make ui` e commite os dois juntos). Em desenvolvimento, `make run` num terminal e `make ui-dev` no outro: o `next dev` repassa `/api`, `/login`, `/apps`… para `127.0.0.1:8080`. A interface fala só JSON com os handlers de sempre (`Accept: application/json`, CSRF no header `X-CSRF-Token`; veja `frontend/src/lib/api.ts`). O Go serve cada HTML com uma CSP que lista o SHA-256 dos scripts inline do próprio Next (`internal/server/appui.go`); confira no navegador que não aparece nenhuma violação de CSP no console. O `npm run build` roda antes `scripts/heroui-css.mjs` (gera `src/app/heroui.css` só com os componentes HeroUI importados; commite o resultado) e depois `scripts/brotli.mjs` (grava os `.br` que o Go serve a quem aceita brotli).
+### Interface (`frontend/`)
+Next.js exportado + Tailwind v4 + HeroUI v3 ([ADR 0009](adr/0009-interface-nextjs-estatica.md)). Só quem mexe na tela precisa de Node: o resultado do build fica commitado em `web/app/` e o `go test ./web` falha se ele estiver velho em relação a `frontend/` (rode `make ui` e commite os dois juntos). Em desenvolvimento, `make run` num terminal e `make ui-dev` no outro: o `next dev` repassa para `127.0.0.1:8080` tudo o que a interface pede com `Accept: application/json` (a API e as ações). A interface fala só JSON com os handlers de sempre (`Accept: application/json`, CSRF no header `X-CSRF-Token`; veja `frontend/src/lib/api.ts`). O Go serve cada HTML com uma CSP que lista o SHA-256 dos scripts inline do próprio Next (`internal/server/appui.go`); confira no navegador que não aparece nenhuma violação de CSP no console. O `npm run build` roda antes `scripts/heroui-css.mjs` (gera `src/app/heroui.css` só com os componentes HeroUI importados; commite o resultado) e depois `scripts/brotli.mjs` (grava os `.br` que o Go serve a quem aceita brotli).
 
 ## Windows
 - O painel **só compila para Linux** (systemd, cgroups, `syscall`). No Windows, desenvolva no **WSL2** (recomendado) ou verifique a compilação com `GOOS=linux go build ./... && GOOS=linux go vet ./...`; os testes precisam rodar no Linux/WSL.
@@ -33,7 +33,7 @@ Next.js exportado + Tailwind v4 + HeroUI v3 ([ADR 0009](adr/0009-interface-nextj
 ```sh
 make run          # o primeiro início imprime o token de instalação
 ```
-Abra `http://127.0.0.1:8080/setup`. Sem root, o painel funciona até o deploy chamar `systemctl`/`nginx`; para desenvolver a interface isso basta.
+Abra `http://127.0.0.1:8080/setup/`. Sem root, o painel funciona até o deploy chamar `systemctl`/`nginx`; para desenvolver a interface isso basta.
 
 ## Testes
 Não exigem root, systemd, nginx, certbot nem rede (veja `.claude/rules/testing.md`). Há testes ponta a ponta do servidor em `internal/server/server_test.go` (setup, login, CSRF, aplicações, webhook).

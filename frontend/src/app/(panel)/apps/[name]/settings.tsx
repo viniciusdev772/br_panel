@@ -92,7 +92,7 @@ export function SettingsTab({ app, refresh }: { app: AppDetail; refresh: () => u
 
   return (
     <div className="flex flex-col gap-6">
-      <Section title="Como publicar" help={docker ? "Este projeto roda como contêiner. A origem e as portas dele se editam na tela clássica." : "Os comandos que o painel rodou ao detectar o projeto. Mude só se souber o que está fazendo."}>
+      <Section title="Como publicar" help={docker ? "Este projeto roda como contêiner. A porta e os limites ficam em Avançado." : "Os comandos que o painel rodou ao detectar o projeto. Mude só se souber o que está fazendo."}>
         <div className="flex max-w-[620px] flex-col gap-4">
           {!docker && <Field label="Comando para construir" value={f.build} onChange={(v) => set("build", v)} mono placeholder="npm run build" hint="Roda depois de baixar o código. Pode ficar vazio se não há o que construir." />}
           {!docker && <Field label="Comando para iniciar" value={f.start} onChange={(v) => set("start", v)} mono placeholder="npm start" hint="Use $PORT e $HOST: o painel define os dois." />}
@@ -129,11 +129,6 @@ export function SettingsTab({ app, refresh }: { app: AppDetail; refresh: () => u
           <Field label="Processador por cópia (%)" type="number" value={f.cpu} onChange={(v) => set("cpu", v)} hint="100 = um núcleo. Vazio: sem limite." />
           <Field className="sm:col-span-2" label="Outras pastas que também publicam" value={f.watch} onChange={(v) => set("watch", v)} multiline rows={2} mono hint="Uma por linha. Só em repositórios com mais de um projeto." />
         </div>
-        <p className="mt-4 text-[13px]">
-          <a href={`/apps/${encodeURIComponent(app.name)}/edit`} className="font-semibold text-accent no-underline hover:underline">
-            Editar origem, imagem e portas na tela clássica
-          </a>
-        </p>
       </details>
 
       <div className="flex flex-col gap-4 rounded-[14px] border border-border bg-surface p-4 sm:p-5">
@@ -186,7 +181,7 @@ export function SettingsTab({ app, refresh }: { app: AppDetail; refresh: () => u
         typeName={app.name}
         onConfirm={async () => {
           await act(`${appPath(app.name)}/delete`);
-          window.location.assign("/app/");
+          window.location.assign("/");
         }}
       >
         <p>O projeto sai do ar e tudo o que é dele neste servidor é apagado.</p>

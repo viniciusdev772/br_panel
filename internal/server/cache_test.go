@@ -65,9 +65,6 @@ func TestCachePruneClearAndScreens(t *testing.T) {
 	if err := json.Unmarshal(do(h, "GET", "/api/cache", nil, c).Body.Bytes(), &info); err != nil || info.Total != 6144 || len(info.Items) == 0 {
 		t.Fatalf("/api/cache: %+v %v", info, err)
 	}
-	if body := do(h, "GET", "/settings", nil, c).Body.String(); !strings.Contains(body, "Cache de builds") || !strings.Contains(body, "6.0 KB") && !strings.Contains(body, "KB") {
-		t.Errorf("a tela de configurações deveria mostrar o cache: %.200s", body)
-	}
 	var ov struct {
 		Cache int64 `json:"cache"`
 	}
@@ -174,9 +171,6 @@ func TestDeployCleanActionNeedsCSRFAndRebuilds(t *testing.T) {
 	waitIdle(t, s, "web") // the deploy fails offline, after the clean-up
 	if _, err := os.Stat(filepath.Join(src, "node_modules")); !os.IsNotExist(err) {
 		t.Error("o node_modules antigo deveria ter sido apagado pelo deploy do zero")
-	}
-	if body := do(h, "GET", "/apps/web", nil, c).Body.String(); !strings.Contains(body, "deploy-clean") || !strings.Contains(body, "Refazer do zero") {
-		t.Error("a página do app deveria ter o botão Refazer do zero")
 	}
 }
 

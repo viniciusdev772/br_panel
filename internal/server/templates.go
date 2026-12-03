@@ -59,10 +59,6 @@ func (s *Server) handleAPITemplates(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out)
 }
 
-func (s *Server) handleTemplates(w http.ResponseWriter, r *http.Request) {
-	s.render(w, r, "templates", page{Title: "Templates", Tpls: templates.All()})
-}
-
 // templateFor loads the template named in the path, replying 404 if absent.
 func (s *Server) templateFor(w http.ResponseWriter, r *http.Request) (templates.Template, bool) {
 	if t, ok := templates.Get(r.PathValue("id")); ok {
@@ -70,13 +66,6 @@ func (s *Server) templateFor(w http.ResponseWriter, r *http.Request) (templates.
 	}
 	http.NotFound(w, r)
 	return templates.Template{}, false
-}
-
-func (s *Server) handleTemplateForm(w http.ResponseWriter, r *http.Request) {
-	if t, ok := s.templateFor(w, r); ok {
-		form := map[string]string{"name": s.freeName(t.ID), "runtime": t.DefaultRuntime()}
-		s.render(w, r, "template", page{Title: t.Name, Tpl: t, Form: form, TplFields: s.tplFieldViews(t, form)})
-	}
 }
 
 // dockerReady refuses a container install early, with the same advice the Docker page gives.
@@ -151,7 +140,7 @@ func (s *Server) handleTemplateInstall(w http.ResponseWriter, r *http.Request) {
 	}
 	fail := func(err error) {
 		w.WriteHeader(http.StatusUnprocessableEntity)
-		s.render(w, r, "template", page{Title: t.Name, Tpl: t, Form: form, TplFields: s.tplFieldViews(t, form), Error: err.Error()})
+		s.render(w, r, page{Error: err.Error()})
 	}
 
 	// "auto" asks for the automatic sslip.io address; an endpoint gets <name>-<endpoint>.
@@ -367,23 +356,6 @@ func (s *Server) startWhenDBsReady(app string, dbs []string, reason string) {
 	}
 }
 
-// tplHasVersion reports whether the install form offers a version field.
-func tplHasVersion(t templates.Template) bool {
-	return t.Version != "" || (t.Docker != nil && t.Docker.Version != "")
-}
-
-// tplVersionHint describes the default version of each runtime for the install form.
-func tplVersionHint(t templates.Template) string {
-	var parts []string
-	if t.Version != "" {
-		parts = append(parts, "systemd: "+t.Version+" ("+t.VersionHint+")")
-	}
-	if t.Docker != nil && t.Docker.Version != "" {
-		parts = append(parts, "Docker: "+t.Docker.Version+" ("+t.Docker.VersionHint+")")
-	}
-	return strings.Join(parts, "; ")
-}
-
 // checkEndpointDomains validates the domains given to a template's extra ports: each needs the
 // main domain too (the app's vhost hangs on it), and all must be distinct and free.
 func (s *Server) checkEndpointDomains(app, main string, eps []templates.PlanEndpoint) error {
@@ -408,49 +380,8 @@ func (s *Server) checkEndpointDomains(app, main string, eps []templates.PlanEndp
 	return nil
 }
 
-// fieldView is one question of a template's install form, as the page shows it.
-type fieldView struct {
-	templates.Field
-	Name    string // form field name
-	Value   string // text and database: the current answer
-	Checked bool   // bool: the current answer
-	Options []string
-}
-
 // fieldName is the form field of a template question.
 func fieldName(f templates.Field) string { return "field_" + f.Key }
-
-// tplFieldViews builds the questions of t with the answers in form (the defaults when empty).
-// Passwords are never written back into the page.
-func (s *Server) tplFieldViews(t templates.Template, form map[string]string) []fieldView {
-	var out []fieldView
-	for _, f := range t.Fields {
-		v := fieldView{Field: f, Name: fieldName(f)}
-		ans, given := form[v.Name]
-		switch f.KindOf() {
-		case templates.FieldBool:
-			v.Checked = f.On()
-			if given {
-				v.Checked = ans == "true"
-			}
-		case templates.FieldPassword:
-		case templates.FieldDatabase:
-			v.Value = ans
-			for _, d := range s.store.ListDatabases() {
-				if slices.Contains(f.DBKinds, d.Kind) {
-					v.Options = append(v.Options, d.Name)
-				}
-			}
-		default:
-			v.Value = f.Default
-			if given {
-				v.Value = ans
-			}
-		}
-		out = append(out, v)
-	}
-	return out
-}
 
 // readTemplateFields reads the answers of the install form into form (for a page shown again)
 // and returns them by variable. A browser form marks itself with "fields_form", so an unchecked

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -37,13 +38,11 @@ func activateHook(t *testing.T, s *Server, h http.Handler, c *http.Cookie, app, 
 	if w.Code != http.StatusOK {
 		t.Fatalf("hook %s: %d %s", action, w.Code, w.Body.String())
 	}
-	body := w.Body.String()
-	i := strings.Index(body, "Authorization: Bearer brd_")
-	if i < 0 {
-		t.Fatalf("o segredo deveria aparecer na página: %.300s", body)
+	var out struct{ Token string }
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || !strings.HasPrefix(out.Token, "brd_") {
+		t.Fatalf("o segredo deveria vir na resposta: %.300s", w.Body.String())
 	}
-	rest := body[i+len("Authorization: Bearer "):]
-	return rest[:strings.IndexAny(rest, " \"<")]
+	return out.Token
 }
 
 func TestHookManageRouteNeedsSessionAndCSRF(t *testing.T) {
@@ -69,7 +68,7 @@ func TestHookManageRouteNeedsSessionAndCSRF(t *testing.T) {
 		t.Errorf("o banco deve guardar só o hash: %q", got)
 	}
 	// the secret is not shown again
-	if body := do(h, "GET", "/apps/loja", nil, c).Body.String(); strings.Contains(body, secret) {
+	if body := do(h, "GET", "/api/v1/apps/loja", nil, c).Body.String(); strings.Contains(body, secret) {
 		t.Error("a página normal da app não pode mostrar o segredo")
 	}
 	// create twice is refused, regenerate/off work

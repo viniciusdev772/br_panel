@@ -124,7 +124,7 @@ func TestJobActionRoutes(t *testing.T) {
 	if w := do(h, "GET", "/apps/api/jobs/"+strconv.FormatInt(id, 10)+"/runs", nil, c); w.Code != http.StatusNotFound {
 		t.Errorf("runs de outro app: %d", w.Code)
 	}
-	if body := do(h, "GET", "/apps/loja", nil, c).Body.String(); !strings.Contains(body, `id="tab-tarefas"`) || !strings.Contains(body, "limpeza") || !strings.Contains(body, "0 3 * * *") {
+	if body := do(h, "GET", "/api/v1/apps/loja", nil, c).Body.String(); !strings.Contains(body, "limpeza") || !strings.Contains(body, "0 3 * * *") {
 		t.Error("a página do app deveria listar a tarefa")
 	}
 

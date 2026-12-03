@@ -208,7 +208,7 @@ export function EnvTab({ app, refresh }: { app: AppDetail; refresh: () => unknow
         {app.db_vars.length === 0 ? (
           <p className="text-[13px] text-muted">
             Nenhum banco criado ainda.{" "}
-            <a href="/app/databases/new/" className="font-semibold text-accent no-underline hover:underline">
+            <a href="/databases/new/" className="font-semibold text-accent no-underline hover:underline">
               Criar um banco de dados
             </a>
           </p>

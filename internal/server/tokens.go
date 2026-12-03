@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/viniciusdev772/br_panel/internal/auth"
-	"github.com/viniciusdev772/br_panel/internal/cli"
 	"github.com/viniciusdev772/br_panel/internal/store"
 	"github.com/viniciusdev772/br_panel/internal/validate"
 )
@@ -94,11 +93,11 @@ func (s *Server) handleTokenCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		w.WriteHeader(http.StatusUnprocessableEntity)
-		s.renderCLIPage(w, r, page{Error: "Token não criado: " + err.Error()})
+		s.render(w, r, page{Error: "Token não criado: " + err.Error()})
 		return
 	}
 	s.store.AddEvent("app", "cli", "Token de acesso criado: "+name)
-	s.renderCLIPage(w, r, page{Flash: "Token criado. Copie agora: ele não será mostrado de novo.", NewToken: secret, NewTokenName: name})
+	s.render(w, r, page{Flash: "Token criado. Copie agora: ele não será mostrado de novo.", NewToken: secret})
 }
 
 func (s *Server) handleTokenRevoke(w http.ResponseWriter, r *http.Request) {
@@ -112,13 +111,5 @@ func (s *Server) handleTokenRevoke(w http.ResponseWriter, r *http.Request) {
 	} else {
 		s.store.AddEvent("app", "cli", "Token de acesso revogado")
 	}
-	http.Redirect(w, r, "/cli?msg="+url.QueryEscape(msg)+"#acesso-remoto", http.StatusSeeOther)
-}
-
-// renderCLIPage fills the fields every render of /cli needs.
-func (s *Server) renderCLIPage(w http.ResponseWriter, r *http.Request, p page) {
-	p.Title, p.Nav = "CLI", "cli"
-	p.CLIGroups, p.CLIPrompt, p.CLICount = cli.Groups(), cli.Prompt, len(cli.Catalog)
-	p.Tokens, p.PanelHost = s.store.ListTokens(), r.Host
-	s.render(w, r, "cli", p)
+	http.Redirect(w, r, "/settings/access/?msg="+url.QueryEscape(msg)+"#acesso-remoto", http.StatusSeeOther)
 }

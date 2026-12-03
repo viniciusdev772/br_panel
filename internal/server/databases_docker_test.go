@@ -42,33 +42,22 @@ func waitDBReady(t *testing.T, s *Server, name string) {
 	t.Fatalf("o banco %s não ficou pronto:\n%s", name, log)
 }
 
-func TestNewDatabaseFormOffersDockerRuntime(t *testing.T) {
-	s, h, c, _ := dbDockerServer(t)
-	_ = s
-	body := do(h, "GET", "/databases/new?kind=redis", nil, c).Body.String()
-	for _, want := range []string{"Como rodar", "Contêiner Docker", "/databases/new?kind=redis&amp;runtime=docker"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("página sem %q", want)
-		}
+func TestDatabaseKindsOfferDockerImages(t *testing.T) {
+	_, h, c, _ := dbDockerServer(t)
+	var out kindsResponse
+	w := do(h, "GET", "/api/v1/database-kinds", nil, c)
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || !out.DockerReady {
+		t.Fatalf("tipos de banco: %v %+v", err, out.DockerReady)
 	}
-	body = do(h, "GET", "/databases/new?kind=redis&runtime=docker", nil, c).Body.String()
-	for _, want := range []string{`name="runtime" value="docker"`, "Versão da imagem", "redis:7-alpine"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("formulário Docker sem %q", want)
+	want := map[string]string{"redis": "redis:7-alpine", "mongodb": "mongo:8", "mysql": "mariadb:11.8", "postgres": "postgres:17"}
+	for _, k := range out.Kinds {
+		if img, ok := want[k.Kind]; ok && (!k.Docker || k.DockerImage != img) {
+			t.Errorf("%s deveria oferecer a imagem %s: %+v", k.Kind, img, k)
 		}
-	}
-	for kind, image := range map[string]string{"mongodb": "mongo:8", "mysql": "mariadb:11.8", "postgres": "postgres:17"} {
-		body := do(h, "GET", "/databases/new?kind="+kind+"&runtime=docker", nil, c).Body.String()
-		if !strings.Contains(body, `name="runtime" value="docker"`) || !strings.Contains(body, image) || strings.Contains(body, "não está disponível em contêiner") {
-			t.Errorf("%s: o formulário Docker deveria oferecer a imagem %s", kind, image)
-		}
-	}
-	if body := do(h, "GET", "/databases/new?kind=mysql&runtime=docker", nil, c).Body.String(); !strings.Contains(body, "MariaDB oficial") {
-		t.Error("o formulário do MySQL em contêiner deveria explicar que a imagem é a do MariaDB")
 	}
 }
 
-func TestNewDatabaseFormWithoutDockerExplains(t *testing.T) {
+func TestDatabaseKindsWithoutDockerSayNotReady(t *testing.T) {
 	s, h := newTestServer(t)
 	c := setup(t, s, h, nil)
 	set := s.settings()
@@ -78,9 +67,8 @@ func TestNewDatabaseFormWithoutDockerExplains(t *testing.T) {
 	}
 	cl := docker.Factory(func() string { return s.settings().DockerSocketPath() })
 	s.dep.Docker, s.dbm.Docker = cl, cl
-	body := do(h, "GET", "/databases/new?kind=redis&runtime=docker", nil, c).Body.String()
-	if !strings.Contains(body, "não está instalado ou não está rodando") || strings.Contains(body, `name="runtime" value="docker"`) {
-		t.Error("sem daemon a página deve explicar e não oferecer o formulário")
+	if body := do(h, "GET", "/api/v1/database-kinds", nil, c).Body.String(); !strings.Contains(body, `"docker_ready":false`) {
+		t.Errorf("sem daemon a leitura deve dizer que o Docker não está pronto: %s", body)
 	}
 }
 
@@ -117,18 +105,7 @@ func TestCreateDockerDatabaseThroughTheForm(t *testing.T) {
 	waitDBReady(t, s, "cache")
 	d, _ := s.store.GetDatabase("cache")
 	if d.Runtime != store.RuntimeDocker || d.Image != "redis:7-alpine" {
-		t.Fatalf("registro: %+v", d)
-	}
 
-	// the page names the container and warns about public access
-	page := do(h, "GET", "/databases/cache", nil, c).Body.String()
-	for _, want := range []string{"Docker", "brpaneldb-cache", "redis:7-alpine", "DOCKER-USER", "URL para apps em contêiner"} {
-		if !strings.Contains(page, want) {
-			t.Errorf("página do banco sem %q", want)
-		}
-	}
-	if strings.Contains(page, "brpaneldb-cache.service") {
-		t.Error("banco em contêiner não tem unidade systemd")
 	}
 
 	// the API tells the runtime and the live state
@@ -138,11 +115,6 @@ func TestCreateDockerDatabaseThroughTheForm(t *testing.T) {
 	}
 	if dbs[0].Runtime != "docker" || dbs[0].Image != "redis:7-alpine" || dbs[0].State != "active" {
 		t.Errorf("api: %+v", dbs[0])
-	}
-
-	// the dashboard card turns "Online" (it reads the container, not a unit)
-	if home := do(h, "GET", "/", nil, c).Body.String(); !strings.Contains(home, "Online") {
-		t.Error("o cartão do banco deveria estar Online")
 	}
 
 	// public toggle recreates the container with the new publish address

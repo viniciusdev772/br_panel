@@ -141,35 +141,8 @@ func (s *Server) handleAPIDocker(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, inf)
 }
 
-// dockerPreview is what the daemon.json card shows after "Ver mudanças".
-type dockerPreview struct {
-	Shown    bool
-	Text     string
-	Changes  []string
-	Reload   []string
-	Restart  []string
-	Backup   string
-	Mirror   bool
-	Pool     bool
-	PoolBase string
-}
-
-func (s *Server) renderDocker(w http.ResponseWriter, r *http.Request, p page) {
-	ctx, cancel := dockerCtx(r)
-	defer cancel()
-	p.Title, p.Nav = "Docker", "docker"
-	p.Docker = s.dockerInfo(ctx)
-	p.Set = s.settings()
-	if p.DockerTab == "" {
-		p.DockerTab = "geral"
-	}
-	s.render(w, r, "docker", p)
-}
-
-func (s *Server) handleDocker(w http.ResponseWriter, r *http.Request) { s.renderDocker(w, r, page{}) }
-
 func dockerDone(w http.ResponseWriter, r *http.Request, tab, msg string) {
-	http.Redirect(w, r, "/docker?msg="+url.QueryEscape(msg)+"#"+tab, http.StatusSeeOther)
+	http.Redirect(w, r, "/settings/docker/?msg="+url.QueryEscape(msg)+"#"+tab, http.StatusSeeOther)
 }
 
 // handleDockerInstall starts the install in the background, or, when an Engine already answers,
@@ -271,7 +244,7 @@ func (s *Server) handleDockerSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		w.WriteHeader(http.StatusUnprocessableEntity)
-		s.renderDocker(w, r, page{DockerTab: "config", Error: err.Error()})
+		s.render(w, r, page{Error: err.Error()})
 		return
 	}
 	msg := "Configurações do Docker salvas."
@@ -291,7 +264,7 @@ func (s *Server) handleDockerDaemon(w http.ResponseWriter, r *http.Request) {
 	action := r.PostFormValue("action")
 	fail := func(msg string) {
 		w.WriteHeader(http.StatusUnprocessableEntity)
-		s.renderDocker(w, r, page{DockerTab: "config", Error: msg})
+		s.render(w, r, page{Error: msg})
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
@@ -319,10 +292,10 @@ func (s *Server) handleDockerDaemon(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	opts := docker.DaemonOpts{Mirror: r.PostFormValue("mirror") != "", KeepGB: docker.KeepStorageGB("/var/lib")}
-	pv := dockerPreview{Mirror: opts.Mirror}
+
 	if r.PostFormValue("pool") != "" {
 		if p, ok := docker.PickPool(docker.HostPrefixes()); ok {
-			opts.Pool, pv.Pool, pv.PoolBase = p, true, p.String()
+			opts.Pool = p
 		}
 	}
 	merged, changes, err := docker.MergeDaemonConfig(cur, docker.WantedDaemonConfig(opts))
@@ -330,19 +303,19 @@ func (s *Server) handleDockerDaemon(w http.ResponseWriter, r *http.Request) {
 		fail(err.Error())
 		return
 	}
-	pv.Shown, pv.Text, pv.Changes = true, string(merged), changes
-	pv.Reload, pv.Restart = docker.ClassifyChanges(changes)
+
+	reload, restart := docker.ClassifyChanges(changes)
 	if len(changes) == 0 {
-		pv.Text = ""
+
 		if action == "apply" {
 			dockerDone(w, r, "config", "O daemon.json já tem tudo o que o painel queria: nada a mudar.")
 			return
 		}
-		s.renderDocker(w, r, page{DockerTab: "config", Flash: "O daemon.json já tem tudo o que o painel queria: nada a mudar.", DockerPreview: pv})
+		s.render(w, r, page{Flash: "O daemon.json já tem tudo o que o painel queria: nada a mudar."})
 		return
 	}
 	if action == "preview" {
-		s.renderDocker(w, r, page{DockerTab: "config", DockerPreview: pv})
+		s.render(w, r, page{Flash: "Mudanças previstas no daemon.json: " + strings.Join(changes, ", ") + "."})
 		return
 	}
 	var logb strings.Builder
@@ -352,13 +325,13 @@ func (s *Server) handleDockerDaemon(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	msg := "daemon.json atualizado (" + strings.Join(changes, ", ") + ")."
-	if len(pv.Reload) > 0 {
+	if len(reload) > 0 {
 		if err := s.dk.reload(ctx, io.Discard); err != nil {
 			msg += " Aviso: não consegui recarregar o Docker: " + err.Error() + "."
 		}
 	}
-	if len(pv.Restart) > 0 {
-		msg += " Pendente até a próxima reinicialização do Docker: " + strings.Join(pv.Restart, ", ") + "."
+	if len(restart) > 0 {
+		msg += " Pendente até a próxima reinicialização do Docker: " + strings.Join(restart, ", ") + "."
 	}
 	s.store.AddEvent("docker", "docker", "daemon.json atualizado: "+strings.Join(changes, ", "))
 	dockerDone(w, r, "config", msg)
@@ -373,7 +346,7 @@ func (s *Server) handleDockerRegistryAdd(w http.ResponseWriter, r *http.Request)
 	pass := r.PostFormValue("password")
 	fail := func(msg string) {
 		w.WriteHeader(http.StatusUnprocessableEntity)
-		s.renderDocker(w, r, page{DockerTab: "registros", Error: msg, Form: map[string]string{"name": name, "server": server, "username": user}})
+		s.render(w, r, page{Error: msg})
 	}
 	if err := validate.RegistryName(name); err != nil {
 		fail(err.Error())

@@ -160,8 +160,8 @@ func TestBackupTargetRoutesNeedSessionAndCSRF(t *testing.T) {
 		t.Errorf("nome repetido: %s", w.Header().Get("Location"))
 	}
 
-	// Neither the API nor the pages show the secret key.
-	for _, p := range []string{"/api/backup-targets", "/integrations", "/apps/loja", "/databases/pg"} {
+	// No read shows the secret key.
+	for _, p := range []string{"/api/backup-targets", "/api/v1/apps/loja", "/api/v1/databases/pg"} {
 		if w := do(h, "GET", p, nil); w.Code != http.StatusSeeOther {
 			t.Errorf("%s sem sessão: %d", p, w.Code)
 		}
@@ -282,13 +282,6 @@ func TestRemoteListingAndFetch(t *testing.T) {
 	body := do(h, "GET", "/api/backup-targets/files?app=loja", nil, c).Body.String()
 	if !strings.Contains(body, "uploads-20240101-000000.tar.gz") || !strings.Contains(body, "uploads-20240102-000000.tar.gz") || strings.Contains(body, "lixo") || strings.Contains(body, "outra") {
 		t.Errorf("listagem: %s", body)
-	}
-	// The page only reaches the bucket with ?remote=1.
-	if page := do(h, "GET", "/apps/loja", nil, c).Body.String(); strings.Contains(page, "uploads-20240101") || !strings.Contains(page, "remote=1") {
-		t.Error("a página não deve listar o bucket sem ?remote=1")
-	}
-	if page := do(h, "GET", "/apps/loja?remote=1", nil, c).Body.String(); !strings.Contains(page, "uploads-20240101-000000.tar.gz") {
-		t.Error("?remote=1 deve listar os backups do S3")
 	}
 	csrf := csrfOf(t, h, "/integrations", c)
 	if w := do(h, "POST", "/apps/loja/backup-fetch", url.Values{"csrf": {csrf}, "file": {"../x.tar.gz"}}, c); !strings.Contains(w.Header().Get("Location"), "Falha") {

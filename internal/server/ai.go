@@ -70,11 +70,6 @@ func (s *Server) aiPageHint(path string) string {
 	return ""
 }
 
-func (s *Server) handleAIPage(w http.ResponseWriter, r *http.Request) {
-	set := s.settings()
-	s.render(w, r, "ai", page{Title: "Assistente", Nav: "ai", Set: viewSettings(set), AIReady: set.AIModel != ""})
-}
-
 // aiExec runs one tool as the CLI would, inside this process: same routes, same validation.
 func (s *Server) aiExec(ctx context.Context, name string, args json.RawMessage, approved bool) string {
 	argv, err := ai.Argv(name, args, approved)

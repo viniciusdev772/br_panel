@@ -128,20 +128,6 @@ func (s *Server) handleAPINotify(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, s.notifyViews())
 }
 
-func (s *Server) handleIntegrations(w http.ResponseWriter, r *http.Request) {
-	s.renderIntegrations(w, r, page{})
-}
-
-func (s *Server) renderIntegrations(w http.ResponseWriter, r *http.Request, p page) {
-	p.Title, p.Nav = "Integrações", "integrations"
-	p.Channels, p.NotifyKinds, p.TopicOpts = s.notifyViews(), notify.Kinds, topicOptions()
-	p.Targets = s.targetViews()
-	for _, a := range s.store.List() {
-		p.AppNames = append(p.AppNames, a.Name)
-	}
-	s.render(w, r, "integrations", p)
-}
-
 // listField reads a field that comes as repeated values (checkboxes) or a comma list (CLI).
 func listField(r *http.Request, name string) []string {
 	var out []string

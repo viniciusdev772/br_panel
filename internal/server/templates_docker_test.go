@@ -31,23 +31,6 @@ func TestTemplatesInstallDockerRuntime(t *testing.T) {
 	s, h, c, _ := dbDockerServer(t)
 	csrf := csrfOf(t, h, "/templates", c)
 
-	// The catalog and the form show both runtimes.
-	body := do(h, "GET", "/templates", nil, c).Body.String()
-	for _, want := range []string{"Vaultwarden", "WordPress", "chip"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("/templates sem %q", want)
-		}
-	}
-	if strings.Contains(body, "sem precisar de Docker") {
-		t.Error("o texto ainda diz que não precisa de Docker")
-	}
-	if b := do(h, "GET", "/templates/n8n", nil, c).Body.String(); !strings.Contains(b, `name="runtime"`) || !strings.Contains(b, "Contêiner Docker") {
-		t.Error("n8n deveria oferecer a escolha de como rodar")
-	}
-	if b := do(h, "GET", "/templates/vaultwarden", nil, c).Body.String(); !strings.Contains(b, `type="hidden" name="runtime" value="docker"`) {
-		t.Error("vaultwarden só roda em Docker")
-	}
-
 	// Docker-only template without a domain: the strategy is recreate, no host folders.
 	if r := tplPost(t, h, c, csrf, "it-tools", url.Values{"name": {"ferramentas"}}); r.Code != http.StatusSeeOther {
 		t.Fatalf("instalar it-tools: %d %s", r.Code, r.Body)

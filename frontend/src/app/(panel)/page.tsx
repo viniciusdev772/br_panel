@@ -161,7 +161,7 @@ function Projects({ apps, res }: { apps: AppInfo[]; res?: Record<string, Resourc
           const l = live(a, res);
           return (
             <li key={a.name}>
-              <a href={`/app/apps/${encodeURIComponent(a.name)}/`} className="group flex items-center gap-4 px-4 py-3.5 text-foreground no-underline transition-colors duration-150 hover:bg-surface-secondary sm:px-5">
+              <a href={`/apps/${encodeURIComponent(a.name)}/`} className="group flex items-center gap-4 px-4 py-3.5 text-foreground no-underline transition-colors duration-150 hover:bg-surface-secondary sm:px-5">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                     <span className="truncate font-semibold">{a.name}</span>
@@ -197,7 +197,7 @@ function Databases({ dbs, res }: { dbs: DBInfo[]; res?: Record<string, Resource>
           const used = d.used_by?.length ? `usado por ${d.used_by.join(", ")}` : "ainda não usado por nenhum projeto";
           return (
             <li key={d.name}>
-              <a href={`/app/databases/${encodeURIComponent(d.name)}/`} className="group flex items-center gap-4 px-4 py-3.5 text-foreground no-underline transition-colors duration-150 hover:bg-surface-secondary sm:px-5">
+              <a href={`/databases/${encodeURIComponent(d.name)}/`} className="group flex items-center gap-4 px-4 py-3.5 text-foreground no-underline transition-colors duration-150 hover:bg-surface-secondary sm:px-5">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                     <span className="truncate font-semibold">{d.name}</span>
@@ -224,13 +224,13 @@ function Todos({ apps, dbs, overview }: { apps: AppInfo[]; dbs: DBInfo[]; overvi
     const out: Todo[] = [];
     for (const a of apps) {
       const l = live(a, overview?.res);
-      if (l.status === "failed") out.push({ key: "f" + a.name, text: `${a.name} não foi publicado na última tentativa.`, href: `/app/apps/${encodeURIComponent(a.name)}/`, action: "Ver o que houve" });
+      if (l.status === "failed") out.push({ key: "f" + a.name, text: `${a.name} não foi publicado na última tentativa.`, href: `/apps/${encodeURIComponent(a.name)}/`, action: "Ver o que houve" });
       else if (a.missing_env?.length)
-        out.push({ key: "e" + a.name, text: `${a.name} usa variáveis que ainda não têm valor: ${a.missing_env.slice(0, 3).join(", ")}.`, href: `/app/apps/${encodeURIComponent(a.name)}/#variaveis`, action: "Preencher" });
-      else if (!a.domain && l.status === "deployed") out.push({ key: "d" + a.name, text: `${a.name} ainda não tem endereço próprio.`, href: `/app/apps/${encodeURIComponent(a.name)}/#dominios`, action: "Adicionar domínio" });
+        out.push({ key: "e" + a.name, text: `${a.name} usa variáveis que ainda não têm valor: ${a.missing_env.slice(0, 3).join(", ")}.`, href: `/apps/${encodeURIComponent(a.name)}/#variaveis`, action: "Preencher" });
+      else if (!a.domain && l.status === "deployed") out.push({ key: "d" + a.name, text: `${a.name} ainda não tem endereço próprio.`, href: `/apps/${encodeURIComponent(a.name)}/#dominios`, action: "Adicionar domínio" });
     }
     for (const d of dbs) {
-      if (d.status === "failed") out.push({ key: "b" + d.name, text: `O banco ${d.name} não ficou pronto.`, href: `/app/databases/${encodeURIComponent(d.name)}/`, action: "Ver o que houve" });
+      if (d.status === "failed") out.push({ key: "b" + d.name, text: `O banco ${d.name} não ficou pronto.`, href: `/databases/${encodeURIComponent(d.name)}/`, action: "Ver o que houve" });
     }
     const h = overview?.host;
     if (h && h.disk_total > 0 && h.disk_used / h.disk_total > 0.85) out.push({ key: "disk", text: "O disco do servidor está quase cheio.", href: "/settings", action: "Liberar espaço" });
@@ -314,11 +314,11 @@ function Activity({ overview }: { overview: Overview | null }) {
 }
 
 function FirstSteps() {
-  // The first two open the "Novo projeto" assistant on their path; databases are still classic.
+  // The first two open the "Novo projeto" assistant on their path.
   const options = [
-    { href: "/new/?de=github", inApp: true, icon: GitBranch, title: "Do GitHub", text: "Aponte para o repositório. O painel descobre como rodar e publica.", rec: true },
-    { href: "/new/?de=modelo", inApp: true, icon: LayoutTemplate, title: "Modelo pronto", text: "n8n, Uptime Kuma, WordPress e outros em um clique." },
-    { href: "/databases/new", inApp: false, icon: Database, title: "Banco de dados", text: "PostgreSQL, MySQL, MongoDB ou Redis, já com senha e backup." },
+    { href: "/new/?de=github", icon: GitBranch, title: "Do GitHub", text: "Aponte para o repositório. O painel descobre como rodar e publica.", rec: true },
+    { href: "/new/?de=modelo", icon: LayoutTemplate, title: "Modelo pronto", text: "n8n, Uptime Kuma, WordPress e outros em um clique." },
+    { href: "/databases/new", icon: Database, title: "Banco de dados", text: "PostgreSQL, MySQL, MongoDB ou Redis, já com senha e backup." },
   ];
   return (
     <section aria-labelledby="comecar" className="max-w-[640px]">
@@ -330,7 +330,7 @@ function FirstSteps() {
         {options.map((o) => (
           <li key={o.href}>
             <a
-              href={o.inApp ? "/app" + o.href : o.href}
+              href={o.href}
               className={`group flex items-start gap-4 rounded-[14px] border bg-surface p-4 text-foreground no-underline transition-colors duration-150 hover:border-accent sm:p-5 ${
                 o.rec ? "border-accent" : "border-border"
               }`}

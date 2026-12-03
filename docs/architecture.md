@@ -1,13 +1,13 @@
 # Arquitetura
 
-O BR Panel é um único binário Go (`cmd/brpanel`) que gerencia aplicações como **serviços systemd** (o padrão) e, opcionalmente por app, como **contêineres Docker** ([ADR 0008](adr/0008-docker-e-systemd.md), em implementação por pacotes). O estado fica em um banco SQLite; a interface é HTML renderizado no servidor com Material 3 (Material Web 2.x), servido do próprio binário: JS, fontes e ícones ficam em `web/static/` e a CSP só aceita a própria origem. Uma interface nova em Next.js exportado (HeroUI, Tailwind) está sendo construída em `frontend/` e servida em `/app` ao lado da antiga ([ADR 0009](adr/0009-interface-nextjs-estatica.md)); o suporte a vários servidores com um agente está descrito na [ADR 0010](adr/0010-varios-servidores.md).
+O BR Panel é um único binário Go (`cmd/brpanel`) que gerencia aplicações como **serviços systemd** (o padrão) e, opcionalmente por app, como **contêineres Docker** ([ADR 0008](adr/0008-docker-e-systemd.md), em implementação por pacotes). O estado fica em um banco SQLite; a interface é uma exportação estática do Next.js (HeroUI, Tailwind) construída em `frontend/`, embutida no binário em `web/app/` e servida na raiz, falando só JSON com os mesmos handlers da CLI ([ADR 0009](adr/0009-interface-nextjs-estatica.md)); cada página HTML tem a própria CSP, calculada pelos hashes dos scripts do Next; o suporte a vários servidores com um agente está descrito na [ADR 0010](adr/0010-varios-servidores.md).
 
 ## Pacotes
 
 | Pacote | Responsabilidade |
 |---|---|
 | `cmd/brpanel` | Flags (`-addr`, `-data`), diretórios, abertura do banco, ciclo de vida |
-| `internal/server` | Camada HTTP: rotas, templates, setup inicial, login, apps, monitoramento, webhook |
+| `internal/server` | Camada HTTP: rotas, serviço da interface (`appui.go`), API JSON, setup inicial, login, apps, monitoramento, webhook |
 | `internal/deploy` | Pipeline de deploy: git → detecção → build → unit → Nginx/SSL; layout em disco; escolha de porta |
 | `internal/detect` | Detecta Node, Go, Rust, Python, Ruby, PHP e estáticos; lê `Procfile` e `brpanel.json`; `PlanDockerfile` gera o Dockerfile da origem Docker automática; `Classify` (monorepo declarado ou projeto na raiz com subprojetos) e `EnvVars` (variáveis lidas pelo código e pelo `.env.example`) |
 | `internal/dbengine` | Bancos de dados: motores (Postgres, MySQL/MariaDB, MongoDB, Redis), provisionamento, backups, dados, referências `${{db.VAR}}` |
@@ -33,7 +33,7 @@ O BR Panel é um único binário Go (`cmd/brpanel`) que gerencia aplicações co
 | `internal/node` | O servidor onde uma app roda ([ADR 0010](adr/0010-varios-servidores.md)): interface `Node` (systemctl, journal, arquivos, pastas, porta aberta, estatísticas, `Exec` com saída em tempo real, usuário das apps, detecção do projeto, rede WireGuard) e `node.Local`, que só repassa para `execx`, `systemd`, `sysinfo` e `detect`. `node.Remote` é o mesmo contrato por HTTP dentro do túnel (`wire.go`). O runtime systemd do `deploy` passa por `Deployer.serverFor(app)`, que devolve o servidor da app (`App.Node`) |
 | `internal/cluster` | CA própria, listener TLS dos agentes, convite (`/join`) e túnel yamux (`/tunnel`); `Hub.Node(nome)` devolve o `node.Remote` do servidor e `Hub.OnConnect` avisa o painel quando um túnel abre |
 | `internal/agent` | O agente dos outros servidores (modo `brpanel agent` do mesmo binário): serve um `node.Local` pelo túnel atrás da `Policy` (units `brpanel*`, arquivos e comandos só nas pastas do painel, comandos só com o usuário das apps, WireGuard só em 10.77.0.0/24) |
-| `web` | Templates e estáticos embutidos (`go:embed`); `web/app` é a interface nova compilada de `frontend/` |
+| `web` | A interface embutida (`go:embed`): `web/app` é a exportação estática de `frontend/` (`make ui`) |
 
 ### Dependências permitidas
 
@@ -73,7 +73,7 @@ Pacotes de `internal/` nunca importam `server`. A regra completa está em `.clau
 ### Primeiro início
 1. `server.New` carrega as configurações; sem hash de admin, `configured=false`.
 2. `announceSetup` gera um token de uso único (log + `<data>/setup_token`).
-3. O middleware `gate` redireciona tudo para `/setup`. O formulário exige o token, cria o admin e as configurações iniciais, apaga o token e abre a sessão.
+3. O middleware `gate` redireciona tudo que não é a interface (páginas e arquivos públicos) nem a sessão para `/setup/`; o link do log é `/setup/?code=…`, que a tela de setup lê e tira do endereço. O formulário exige o token, cria o admin e as configurações iniciais, apaga o token e abre a sessão.
 
 ### Deploy (`deploy.Deployer.Start`)
 `BeginDeploy` (compare-and-set no SQLite) → `git clone/fetch --depth 1` (com token do GitHub App só para o git, se houver) → `autoConfigure` (apenas se o comando de início está vazio; grava build/start/porta detectados) → build via `sh -c` → env file + unit → `systemctl daemon-reload/enable/restart` → DNS na Cloudflare (se há token) → vhost Nginx e certificado (se há domínio) → `FinishDeploy`. Um push durante o deploy marca "pendente" e dispara mais um deploy ao final.
@@ -158,34 +158,34 @@ Receitas Docker: `Template.Docker` (`DockerPreset`: imagem com `{{version}}` ou 
 
 | Método e caminho | Autenticação | Descrição |
 |---|---|---|
-| `GET/POST /setup` | token de instalação (só antes de configurar) | Primeiro início |
-| `GET/POST /login`, `POST /logout` | — / sessão+CSRF | Sessão |
-| `GET /` | sessão | Dashboard |
-| `GET /apps/new`, `POST /apps` | sessão (+CSRF no POST) | Criar aplicação (`node`: servidor da app; "" ou `local` = este, `auto` = o com mais memória livre; outro precisa existir em Servidores. App Docker em outro servidor só com origem imagem) |
+| `POST /setup` | token de instalação (só antes de configurar) | Primeiro início |
+| `POST /login`, `POST /logout` | — / sessão+CSRF | Sessão |
+| `POST /apps` | sessão (+CSRF no POST) | Criar aplicação (`node`: servidor da app; "" ou `local` = este, `auto` = o com mais memória livre; outro precisa existir em Servidores. App Docker em outro servidor só com origem imagem) |
 | `POST /apps/detect` | sessão+CSRF | Detecção automática (clone temporário) |
-| `GET /apps/{name}` | sessão | Detalhe, monitoramento |
-| `GET/POST /apps/{name}/edit` | sessão (+CSRF) | Editar (um app Docker mantém o runtime e o `DockerSpec` guardado; só o que o formulário envia muda). Sem o campo `node` mantém o servidor; mudar o servidor de uma app já publicada é recusado. |
+| `POST /apps/{name}/edit` | sessão+CSRF | Editar (um app Docker mantém o runtime e o `DockerSpec` guardado; só o que o formulário envia muda). Sem o campo `node` mantém o servidor; mudar o servidor de uma app já publicada é recusado. |
 | `POST /apps/{name}/{deploy\|start\|stop\|restart\|delete}` | sessão+CSRF | Ações |
 | `POST /apps/{name}/{mount-add\|mount-delete\|volume-backup\|volume-restore\|volume-delete\|volume-schedule}` | sessão+CSRF | Aba Armazenamento: montagens e backups dos volumes |
 | `GET /apps/{name}/volume-backups/{file}` | sessão | Download de backup de volume (nome validado) |
 | `POST /apps/{name}/site/{domain-add\|domain-delete\|auth-add\|auth-delete\|maintenance\|limits}` | sessão+CSRF | Aba Site: endereços extras e redirecionamentos, senha, manutenção, upload e timeout |
-| `GET /apps/{name}/logs` | sessão | Página de logs |
+| `GET /apps/{name}/logs` | sessão | Redireciona para a aba Logs do projeto |
 | `GET /apps/{name}/log?kind=service\|deploy&lines=N&download=1` | sessão | Texto dos logs |
 | `GET /apps/{name}/metrics?range=1h\|6h\|24h` | sessão | JSON de CPU/RAM e status |
 | `GET /api/overview` | sessão | JSON do canvas (host, recursos, atividade) |
-| `GET /app/…` | — (cada tela pede a sessão) | Interface nova (`web/app/`, ADR 0009): HTML com CSP por hash, `_next/static` com cache imutável, `apps/<nome>` servido pela página-modelo `apps/_` |
-| `GET /api/v1/apps/{name}` | sessão | Interface nova: detalhe do projeto (como acessar, pastas, cópias, destinos, versões, tarefas, domínios com SSL, URL de CI), sem valores de variáveis |
+| `GET /…` (qualquer caminho que nenhuma rota abaixo reivindique) | — (cada tela pede a sessão) | A interface (`web/app/`, ADR 0009), única e na raiz: `/`, `/login/`, `/setup/`, `/new/`, `/apps/<nome>/`, `/databases/…`, `/servers/`, `/templates/…`, `/settings/…`. HTML com CSP por hash, `_next/static` com cache imutável, `apps/<nome>` servido pela página-modelo `apps/_`; sem a barra final o caminho redireciona (308) para a versão com barra |
+| `GET /app/…` | — | Endereço das primeiras versões: redireciona (301) para o mesmo caminho sem `/app` |
+| `GET /integrations`, `/docker`, `/github`, `/cli`, `/apps/new`, `/ai`, `/apps/{name}/edit` | — | Endereços das páginas clássicas, que não existem mais: redirecionam (301) para `/settings/integrations/`, `/settings/docker/`, `/settings/github/`, `/settings/access/`, `/new/`, `/` e `/apps/{name}/#configuracoes` |
+| `GET /api/v1/apps/{name}` | sessão | detalhe do projeto (como acessar, pastas, cópias, destinos, versões, tarefas, domínios com SSL, URL de CI), sem valores de variáveis |
 | `GET /api/v1/apps/{name}/secrets` | sessão | Texto das variáveis e logins secretos; `Cache-Control: no-store`, só ao mostrar |
-| `GET /api/v1/database-kinds` | sessão | Interface nova: tipos de banco com estado de instalação, Docker e nome sugerido |
-| `GET /api/v1/databases/{name}` | sessão | Interface nova: detalhe do banco sem segredos (conexão, backups, repasse, destinos) |
+| `GET /api/v1/database-kinds` | sessão | tipos de banco com estado de instalação, Docker e nome sugerido |
+| `GET /api/v1/databases/{name}` | sessão | detalhe do banco sem segredos (conexão, backups, repasse, destinos) |
 | `GET /api/v1/databases/{name}/secrets` | sessão | Senha, URLs de conexão e console; `Cache-Control: no-store`, chamado só ao mostrar ou copiar |
-| `GET /api/v1/settings` | sessão | Interface nova: valores não secretos das Configurações, flags `has_*`, `CheckSystem`, estado do GitHub e assuntos de aviso. Nenhum segredo |
-| `GET /api/v1/docker/settings` | sessão | Interface nova: ajustes `docker_*` guardados e os valores efetivos |
+| `GET /api/v1/settings` | sessão | valores não secretos das Configurações, flags `has_*`, `CheckSystem`, estado do GitHub e assuntos de aviso. Nenhum segredo |
+| `GET /api/v1/docker/settings` | sessão | ajustes `docker_*` guardados e os valores efetivos |
 | `GET /api/v1/docker/daemon?mirror=1&pool=1` | sessão | Prévia do que seria acrescentado ao `daemon.json` (só leitura) |
 | `GET /api/v1/github` | sessão | Estado do domínio, SSL e GitHub App, sem chave nem segredo |
 | `GET /api/v1/cli-catalog` | sessão | Comandos da CLI (de `cli.Catalog`) e o prompt para agentes de IA |
-| `GET /api/v1/templates` | sessão | Interface nova: catálogo completo dos modelos (perguntas, endereços extras, versões, bancos existentes) |
-| `GET /api/v1/new-project` | sessão | Interface nova, assistente "Novo projeto" (`/app/new/`): GitHub App configurado?, base do endereço automático (`<ip>.sslip.io`, vazia sem IP público) e nomes já usados por apps e bancos. A criação continua em `POST /apps` |
+| `GET /api/v1/templates` | sessão | catálogo completo dos modelos (perguntas, endereços extras, versões, bancos existentes) |
+| `GET /api/v1/new-project` | sessão | Assistente "Novo projeto" (`/new/`): GitHub App configurado?, base do endereço automático (`<ip>.sslip.io`, vazia sem IP público) e nomes já usados por apps e bancos. A criação continua em `POST /apps` |
 | `GET /api/v1/servers` | sessão | Este servidor e os outros, com estado (ligado/sem contato) e uso de CPU, memória e disco; convites pendentes |
 | `POST /servers/invite` (`name`) | sessão+CSRF | Convite de uso único (1 h) e o comando `curl … --pinnedpubkey … \| sudo sh -s -- brj_…`; abre a porta dos agentes na primeira vez |
 | `POST /servers/{name}/delete` | sessão+CSRF | Esquece o servidor: o certificado do agente deixa de valer, o túnel fecha e ele sai da rede WireGuard; recusado enquanto houver apps ou bancos nele |
@@ -198,13 +198,11 @@ Receitas Docker: `Template.Docker` (`DockerPreset`: imagem com `{{version}}` ou 
 | `POST /renew` (porta dos agentes) | certificado cliente válido e registrado | Renova o certificado do agente (chave nova gerada no servidor) |
 | Porta dos agentes (`cluster_port`, padrão 7443, TLS 1.3) | convite / certificado cliente | `GET /agent/install.sh`, `GET /agent/brpanel-agent?arch=`, `POST /join` (convite + CSR), `GET /tunnel` (upgrade para yamux; só com certificado da CA e impressão digital conhecida) |
 | UDP `wg_port` (padrão 51820) | chave WireGuard | Rede privada `10.77.0.0/24` em estrela com centro neste servidor; pelo túnel o painel também usa as rotas do agente `/v1/exec` (fluxo + trailer `X-Exec-Error`), `/v1/file/mkdir`, `/v1/file/removeall`, `/v1/user`, `/v1/project`, `/v1/wireguard` |
-| `GET /api/v1/session` | — | Interface nova: painel configurado?, sessão aberta?, usuário e token CSRF |
-| `GET /api/v1/events[?app=NOME]` | sessão | Interface nova: fluxo SSE com `overview` (só quando muda, um laço para todas as abas, até 32 fluxos) e `log` do deploy da app |
+| `GET /api/v1/session` | — | painel configurado?, sessão aberta?, usuário e token CSRF |
+| `GET /api/v1/events[?app=NOME]` | sessão | fluxo SSE com `overview` (só quando muda, um laço para todas as abas, até 32 fluxos) e `log` do deploy da app |
 | `GET /api/apps`, `GET /api/apps/{name}`, `GET /api/databases` | sessão | JSON das aplicações e bancos (sem senhas de banco nem hashes); usados pela CLI |
-| `GET /cli`, `GET /cli/guide.txt` | sessão | Página da CLI e guia em texto puro para agentes de IA |
-| `GET /ai` | sessão | Página do assistente de IA (chat) |
+| `GET /cli/guide.txt` | sessão | Guia em texto puro para agentes de IA |
 | `POST /ai/chat` | sessão + CSRF (nunca por token ou socket da CLI) | Roda o assistente: recebe a conversa (`payload` JSON) e devolve eventos em linhas JSON (`text`, `call`, `result`, `confirm`, `state`, `error`). Ações que alteram o servidor esperam a aprovação (`approve`) |
-| `GET /templates`, `GET /templates/{id}` | sessão | Catálogo de templates de um clique e o formulário de instalação |
 | `POST /templates/{id}` | sessão+CSRF ou token | Instala o template como aplicação nova (nome, domínio, versão, `runtime` systemd ou docker) e inicia o deploy; templates com banco criam o banco em contêiner antes |
 | `GET /api/templates` | sessão ou token | JSON do catálogo (usado pela CLI) |
 | `GET /api/tokens` | sessão ou token | JSON dos tokens de acesso (nome, criação, último uso; nunca segredo nem hash) |
@@ -213,8 +211,7 @@ Receitas Docker: `Template.Docker` (`DockerPreset`: imagem com `{{version}}` ou 
 | `POST /databases/{name}/forward-on` · `forward-off` | sessão + CSRF | Liga/desliga o repasse da porta padrão (3306, 5432…) em `127.0.0.1` para a porta do banco (socket + `systemd-socket-proxyd`) |
 | `GET /tools/node/status` | sessão | Andamento da instalação (log, erro, node/npm disponíveis) |
 | `GET /api/github/repos` | sessão | Repositórios que o GitHub App enxerga (token de instalação só com `metadata:read`), para o seletor da nova aplicação |
-| `GET /databases/new`, `POST /databases`, `POST /databases/install` | sessão (+CSRF) | Criar/instalar banco |
-| `GET /databases/{name}` | sessão | Página do banco (Conectar, Dados, Backups, Métricas, Logs, Configurações) |
+| `POST /databases`, `POST /databases/install` | sessão+CSRF | Criar/instalar banco |
 | `GET /databases/{name}/{log\|metrics\|data}` | sessão | Logs, métricas e navegador de dados |
 | `GET /databases/{name}/backups/{file}` | sessão | Download de backup (nome validado) |
 | `POST /databases/{name}/{start\|stop\|restart\|backup\|restore\|backup-delete\|schedule\|regenerate\|public\|delete}` | sessão+CSRF | Ações |
@@ -223,8 +220,8 @@ Receitas Docker: `Template.Docker` (`DockerPreset`: imagem com `{{version}}` ou 
 | `POST /apps/{name}/rollback` | sessão+CSRF | Reativa uma versão anterior (campo `seq`), sem build |
 | `POST /apps/{name}/release-delete` | sessão+CSRF | Remove uma versão antiga e a imagem dela (campo `seq`) |
 | `POST /apps/{name}/exec` | sessão+CSRF | Console: um comando no contêiner, saída em texto (100 s, 256 KiB) |
-| `GET/POST /settings` | sessão (+CSRF) | Configurações |
-| `GET /docker`, `GET /api/docker`, `GET /docker/install/log` | sessão | Tela do Docker (Visão geral, Registros, Configuração), JSON `cli.DockerInfo` (sem senhas) e log da instalação |
+| `POST /settings` | sessão+CSRF | Salvar as Configurações (a tela é `/settings/`; a leitura é `GET /api/v1/settings`) |
+| `GET /api/docker`, `GET /docker/install/log` | sessão | JSON `cli.DockerInfo` (sem senhas) e log da instalação; a tela é `/settings/docker/` |
 | `POST /docker/install`, `POST /docker/settings`, `POST /docker/daemon` | sessão+CSRF | Instalar/usar o Docker existente (em segundo plano), salvar os `docker_*`, e `action=preview\|apply\|restart` do `daemon.json` |
 | `POST /docker/registries`, `POST /docker/registries/{id}/delete` | sessão+CSRF | Login de registro de imagens (senha selada; recusa apagar um em uso) |
 | `POST /apps/detect` | sessão + CSRF | Clona e analisa o repositório; aceita `root_dir` e devolve também as `apps` do monorepo e, se há Dockerfile/Compose, a sugestão `docker` |
@@ -233,14 +230,13 @@ Receitas Docker: `Template.Docker` (`DockerPreset`: imagem com `{{version}}` ou 
 | `POST /docker/{kind}/{id}/{action}` | sessão+CSRF | `kind` ∈ containers, images, volumes, networks; `action` remove (e stop/start nos contêineres); objetos do painel são recusados |
 | `GET /api/cache` | sessão | JSON do cache de builds (total e por ferramenta) |
 | `POST /cache/prune`, `POST /cache/clear` | sessão + CSRF | Limpa os itens sem uso há N dias (`days`, padrão 30) ou esvazia o cache; recusam com deploy em andamento |
-| `GET /github` | sessão | Criação guiada do GitHub App e guia manual |
 | `POST /github/domain` | sessão + CSRF | Cria o registro DNS na Cloudflare, salva o domínio do painel e o publica |
 | `POST /github/publish` | sessão + CSRF | Repete a publicação (Nginx + SSL) do painel no domínio salvo |
-| `GET /github/app/new` | sessão | Página que envia o manifest do App ao GitHub (CSP relaxada só aqui) |
+| `GET /github/app/new` | sessão | Página mínima do Go (`githubflow.go`, CSP própria por hash) que envia o manifest do App ao GitHub; o retorno também é uma página mínima |
 | `GET /github/app/callback` | `state` de uso único | Retorno do GitHub: troca o `code` pelas credenciais do App e as salva |
 | `POST /webhooks/github` | HMAC do GitHub | Eventos `ping` e `push` |
 | `POST /hooks/deploy`, `POST /hooks/deploy/{token}` | segredo da app (SHA-256) | Dispara o deploy da app dona do segredo; 404 para qualquer segredo inválido; bloqueio de falhas próprio |
-| `GET /integrations`, `GET /api/notify` | sessão | Tela e JSON dos canais de notificação (sem endereço nem token) |
+| `GET /api/notify` | sessão | JSON dos canais de notificação (sem endereço nem token) |
 | `POST /notify`, `POST /notify/{id}/{delete\|test\|toggle}` | sessão + CSRF | Cria, remove, testa e liga/desliga um canal |
 | `GET /api/backup-targets`, `GET /api/backup-targets/files?app=\|db=` | sessão | Destinos S3 dos backups (sem a chave secreta) e os backups de uma app/banco que estão no bucket |
 | `POST /backup-targets`, `POST /backup-targets/{id}/{delete\|test}` | sessão + CSRF | Cria, remove e testa um destino S3 |
@@ -249,7 +245,6 @@ Receitas Docker: `Template.Docker` (`DockerPreset`: imagem com `{{version}}` ou 
 | `POST /apps/{name}/hook` | sessão + CSRF | `action=create\|regenerate\|off`: gerencia a URL de deploy; o segredo é mostrado uma vez |
 | `GET /api/apps/{name}/jobs`, `GET /apps/{name}/jobs/{id}/runs` | sessão | Tarefas agendadas do app e as últimas execuções de uma delas (código e saída) |
 | `POST /apps/{name}/jobs`, `POST /apps/{name}/jobs/{id}/{run\|toggle\|delete}` | sessão + CSRF | Cria, roda agora, liga/desliga ou remove uma tarefa agendada |
-| `GET /static/*` | — | CSS/JS embutidos |
 
 ## Diretório de dados (`-data`, padrão `/var/lib/brpanel`)
 
