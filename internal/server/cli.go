@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/viniciusdev772/br_panel/internal/cli"
@@ -143,6 +144,9 @@ func (s *Server) handleAPIDatabases(w http.ResponseWriter, r *http.Request) {
 		if info.UsedBy == nil {
 			info.UsedBy = []string{}
 		}
+		e := s.dbm.DescribeEngine(d, time.Now())
+		info.Version, info.EOL, info.EOLDate = strings.TrimSpace(e.Label+" "+e.Version), e.State, e.Date
+		info.Extensions, info.MemoryMB, info.CPUPercent = dbengine.SplitExtensions(d.Extensions), d.MemoryMB, d.CPUPercent
 		out = append(out, info)
 	}
 	writeJSON(w, out)

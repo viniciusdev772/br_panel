@@ -163,9 +163,9 @@ exit 0
 
 func newPGHarness(t *testing.T) (*remoteHarness, string) {
 	t.Helper()
-	old := pgBinGlob
-	pgBinGlob = "/nonexistent/postgresql/*/bin"
-	t.Cleanup(func() { pgBinGlob = old })
+	old := pgLibDir
+	pgLibDir = "/nonexistent/postgresql"
+	t.Cleanup(func() { pgLibDir = old })
 	h := newRemoteHarness(t)
 	box, err := secretbox.Open(t.TempDir())
 	if err != nil {

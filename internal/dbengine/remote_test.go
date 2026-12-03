@@ -122,14 +122,19 @@ func (f *fakeServer) Exec(ctx context.Context, c node.Cmd, out io.Writer) error 
 	return f.Local.Exec(ctx, c, out)
 }
 
-// InstallPackages "installs" fake redis programs.
+// InstallPackages "installs" fake redis (or valkey) programs; packages of other engines install nothing.
 func (f *fakeServer) InstallPackages(_ context.Context, _ io.Writer, names []string) error {
 	f.mu.Lock()
 	f.pkgs = append(f.pkgs, names)
 	f.mu.Unlock()
-	progs := map[string]string{"redis-server": "#!/bin/sh\nexit 0\n", "redis-cli": fakeRedisCLI(f.bin)}
-	if slices.Contains(names, "mongodb-org") {
+	var progs map[string]string
+	switch {
+	case slices.Contains(names, "mongodb-org"):
 		progs = fakeMongoPrograms(f.bin)
+	case len(names) > 0 && names[0] == "valkey-server":
+		progs = map[string]string{"valkey-server": "#!/bin/sh\nexit 0\n", "valkey-cli": fakeRedisCLI(f.bin)}
+	case len(names) > 0 && names[0] == "redis-server":
+		progs = map[string]string{"redis-server": "#!/bin/sh\nexit 0\n", "redis-cli": fakeRedisCLI(f.bin)}
 	}
 	for name, body := range progs {
 		if err := os.WriteFile(filepath.Join(f.bin, name), []byte(body), 0o755); err != nil {
@@ -293,7 +298,8 @@ func TestRemoteCreateRefusals(t *testing.T) {
 	}{
 		"servidor inexistente":  {Redis, CreateOpts{Node: "nada"}, "não existe"},
 		"servidor com injeção":  {Redis, CreateOpts{Node: "srv2; id"}, "inválido"},
-		"versão sem docker":     {Redis, CreateOpts{Node: "srv2", Version: "7"}, "Docker"},
+		"versão sem docker":     {MySQL, CreateOpts{Node: "srv2", Version: "11.8"}, "Docker"},
+		"versão desconhecida":   {Redis, CreateOpts{Node: "srv2", Version: "7"}, "versão inválida"},
 		"execução desconhecida": {Redis, CreateOpts{Node: "srv2", Runtime: "lxc"}, "execução"},
 	} {
 		if _, err := m.CreateWith("cache", c.k, c.o); err == nil || !strings.Contains(err.Error(), c.want) {

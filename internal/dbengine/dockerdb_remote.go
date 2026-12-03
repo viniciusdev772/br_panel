@@ -51,10 +51,13 @@ func (m *Manager) dockerFor(d store.Database) (*docker.Client, error) {
 
 // createRemoteDocker registers a database in a container on another server and provisions it.
 func (m *Manager) createRemoteDocker(name string, k Kind, o CreateOpts) (store.Database, error) {
+	version, exts, err := m.planCreate(k, store.RuntimeDocker, o.Node, o)
+	if err != nil {
+		return store.Database{}, err
+	}
 	image := o.Image
 	if image == "" {
-		var err error
-		if image, err = DockerImage(k, o.Version); err != nil {
+		if image, err = dockerImageFor(k, version, exts); err != nil {
 			return store.Database{}, err
 		}
 	}
@@ -62,7 +65,7 @@ func (m *Manager) createRemoteDocker(name string, k Kind, o CreateOpts) (store.D
 		return store.Database{}, err
 	}
 	d := store.Database{Name: name, Kind: string(k), Username: defaultUser(k), Password: GeneratePassword(),
-		DBName: defaultDB(k), Runtime: store.RuntimeDocker, Image: image, Node: o.Node}
+		DBName: defaultDB(k), Runtime: store.RuntimeDocker, Image: image, Node: o.Node, Version: version, Extensions: exts}
 	dk, err := m.dockerFor(d)
 	if err != nil {
 		return store.Database{}, err

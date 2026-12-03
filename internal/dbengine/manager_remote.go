@@ -57,9 +57,6 @@ func (m *Manager) createRemote(name string, k Kind, o CreateOpts) (store.Databas
 	if o.Runtime != "" && o.Runtime != "systemd" && o.Runtime != store.RuntimeDocker {
 		return store.Database{}, fmt.Errorf("execução inválida: %q (use systemd ou docker)", o.Runtime)
 	}
-	if o.Version != "" && o.Runtime != store.RuntimeDocker {
-		return store.Database{}, errors.New("a versão só vale para bancos em contêiner Docker")
-	}
 	if err := validate.Name(name); err != nil {
 		return store.Database{}, err
 	}
@@ -82,12 +79,16 @@ func (m *Manager) createRemote(name string, k Kind, o CreateOpts) (store.Databas
 	if o.Runtime == store.RuntimeDocker {
 		return m.createRemoteDocker(name, k, o)
 	}
+	version, exts, err := m.planCreate(k, "systemd", o.Node, o)
+	if err != nil {
+		return store.Database{}, err
+	}
 	sp, _ := SpecOf(k)
 	port := m.freePortOn(o.Node, sp.BasePort)
 	if port == 0 {
 		return store.Database{}, errors.New("não há porta livre para o banco nesse servidor")
 	}
-	d := store.Database{Name: name, Kind: string(k), Port: port, Username: defaultUser(k), Password: GeneratePassword(), DBName: defaultDB(k), Node: o.Node}
+	d := store.Database{Name: name, Kind: string(k), Port: port, Username: defaultUser(k), Password: GeneratePassword(), DBName: defaultDB(k), Node: o.Node, Version: version, Extensions: exts}
 	if err := os.MkdirAll(m.backupRoot(name), 0o700); err != nil { // the backups live here
 		return d, err
 	}
@@ -136,18 +137,21 @@ func (m *Manager) remoteProvision(ctx context.Context, inst Instance, log io.Wri
 			return err
 		}
 	}
-	bins, err := e.locateOn(r)
+	if inst, err = m.provisionVersion(ctx, inst); err != nil {
+		return err
+	}
+	bins, err := locateFor(e, r, inst.Database)
 	if err != nil {
 		pk, ok := srv.(node.Packager)
 		if !ok {
 			return fmt.Errorf("%w (e o servidor não instala pacotes)", err)
 		}
 		fmt.Fprintf(log, "%v: instalando no servidor %s\n", err, inst.Node)
-		sp, _ := SpecOf(Kind(inst.Kind))
-		if err := pk.InstallPackages(ctx, log, sp.Packages); err != nil {
+
+		if err := pk.InstallPackages(ctx, log, packagesFor(Kind(inst.Kind), inst.Version)); err != nil {
 			return fmt.Errorf("instalar o banco no servidor %s: %w", inst.Node, err)
 		}
-		if bins, err = e.locateOn(r); err != nil {
+		if bins, err = locateFor(e, r, inst.Database); err != nil {
 			return err
 		}
 	}
@@ -181,7 +185,7 @@ func (i Instance) probeHost() string {
 func (m *Manager) remoteApply(ctx context.Context, inst Instance, e engine, bins any, log io.Writer) error {
 	srv := m.serverFor(inst.Database)
 	u := systemd.Unit{App: inst.Name, Desc: "BR Panel database " + inst.Name, WorkDir: inst.Dir,
-		StartCmd: e.execStart(inst, bins), User: inst.RunUser, Extra: e.extraUnit(),
+		StartCmd: e.execStart(inst, bins), User: inst.RunUser, Extra: e.extraUnit(), MemoryMB: inst.MemoryMB, CPUPercent: inst.CPUPercent,
 		// the engine binds the private address: wait for the interface that owns it
 		UnitExtra: []string{"After=wg-quick@" + node.WGInterface + ".service"}}
 	if err := srv.WriteFile(m.unitFile(inst.Name), []byte(u.Render()), 0o644); err != nil {

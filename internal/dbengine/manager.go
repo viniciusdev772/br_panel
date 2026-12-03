@@ -74,6 +74,8 @@ type Manager struct {
 	// LocalNode is this server for the pooler and point-in-time recovery code (tests replace it);
 	// nil means node.Local{}.
 	LocalNode node.Node
+	// LocalPackages installs packages on this server (nil = apt through node.Local); tests fake it.
+	LocalPackages node.Packager
 }
 
 type installState struct {
@@ -188,7 +190,11 @@ func (m *Manager) InstallState(k Kind) (running bool, errMsg string) {
 
 // Install installs the engine's packages with apt-get in the background. The distribution's own
 // auto-started instance is disabled: the panel runs dedicated instances instead.
-func (m *Manager) Install(k Kind) error {
+func (m *Manager) Install(k Kind) error { return m.InstallWith(k, "") }
+
+// InstallWith installs a version of the engine (PostgreSQL major, "valkey" or "redis"; "" is the
+// default of NormalizeVersion).
+func (m *Manager) InstallWith(k Kind, version string) error {
 	sp, ok := SpecOf(k)
 	if !ok || len(sp.Packages) == 0 {
 		return errors.New("este banco não pode ser instalado automaticamente")
@@ -196,6 +202,16 @@ func (m *Manager) Install(k Kind) error {
 	if _, err := exec.LookPath("apt-get"); err != nil {
 		return errors.New("instalação automática só existe para Debian/Ubuntu (apt-get); instale os pacotes manualmente")
 	}
+	version, err := NormalizeVersion(k, "systemd", version)
+	if err != nil {
+		return err
+	}
+	if k == Redis && version == "" {
+		ctx, cancel := context.WithTimeout(context.Background(), lookTimeout)
+		version = m.resolveRedisVariant(ctx, "")
+		cancel()
+	}
+	pkgs := packagesFor(k, version)
 	m.mu.Lock()
 	if st := m.installs[k]; st != nil && st.running {
 		m.mu.Unlock()
@@ -204,7 +220,7 @@ func (m *Manager) Install(k Kind) error {
 	m.installs[k] = &installState{running: true}
 	m.mu.Unlock()
 	go func() {
-		err := m.runInstall(k, sp)
+		err := m.runInstall(k, sp, pkgs)
 		m.mu.Lock()
 		m.installs[k].running = false
 		if err != nil {
@@ -220,7 +236,7 @@ func (m *Manager) Install(k Kind) error {
 	return nil
 }
 
-func (m *Manager) runInstall(k Kind, sp Spec) error {
+func (m *Manager) runInstall(k Kind, sp Spec, pkgs []string) error {
 	lf, err := os.OpenFile(m.InstallLogPath(k), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o640)
 	if err != nil {
 		return err
@@ -233,6 +249,17 @@ func (m *Manager) runInstall(k Kind, sp Spec) error {
 		if err := node.PrepareMongoRepo(ctx, lf); err != nil {
 			return err
 		}
+	}
+	if node.PackagesOK(pkgs) == nil { // the closed list: the same code the agents run (PGDG source included)
+		pk := m.LocalPackages
+		if pk == nil {
+			pk = node.Local{}
+		}
+		if err := pk.InstallPackages(ctx, lf, pkgs); err != nil {
+			return err
+		}
+		fmt.Fprintln(lf, "\n== instalação concluída ==")
+		return nil
 	}
 	if err := execx.Run(ctx, lf, "apt-get", "update"); err != nil {
 		return err
@@ -295,6 +322,8 @@ type CreateOpts struct {
 	// Node is the server the database runs on: "" or node.LocalName is this one. Only systemd
 	// databases (PostgreSQL, MariaDB, Redis) run on another server.
 	Node string
+	// Extensions are PostgreSQL extension ids turned on at creation (see Extensions()).
+	Extensions []string
 }
 
 // Create registers a database that runs as a systemd service and provisions it in the background.
@@ -312,9 +341,6 @@ func (m *Manager) CreateWith(name string, k Kind, o CreateOpts) (store.Database,
 	}
 	switch o.Runtime {
 	case "", "systemd":
-		if o.Version != "" {
-			return store.Database{}, errors.New("a versão só vale para bancos em contêiner Docker")
-		}
 	case store.RuntimeDocker:
 		return m.createDocker(name, k, o)
 	default:
@@ -327,7 +353,11 @@ func (m *Manager) CreateWith(name string, k Kind, o CreateOpts) (store.Database,
 	if err != nil {
 		return store.Database{}, err
 	}
-	if _, err := e.locate(); err != nil {
+	version, exts, err := m.planCreate(k, o.Runtime, "", o)
+	if err != nil {
+		return store.Database{}, err
+	}
+	if _, err := locateFor(e, localFinder{}, store.Database{Version: version}); err != nil {
 		return store.Database{}, fmt.Errorf("%s não está instalado (%w)", k, err)
 	}
 	set := m.Settings()
@@ -341,7 +371,7 @@ func (m *Manager) CreateWith(name string, k Kind, o CreateOpts) (store.Database,
 		_ = os.Chmod(d, 0o711)
 	}
 	sp, _ := SpecOf(k)
-	d := store.Database{Name: name, Kind: string(k), Port: m.pickPort(sp.BasePort), Username: defaultUser(k), Password: GeneratePassword(), DBName: defaultDB(k)}
+	d := store.Database{Name: name, Kind: string(k), Port: m.pickPort(sp.BasePort), Username: defaultUser(k), Password: GeneratePassword(), DBName: defaultDB(k), Version: version, Extensions: exts}
 	if d.Port == 0 {
 		return d, errors.New("não há porta livre para o banco")
 	}
@@ -379,6 +409,7 @@ func (m *Manager) provision(inst Instance) {
 		m.record("database", inst.Name, "Falha ao provisionar: "+firstLine(err.Error()))
 		return
 	}
+	m.applyInitialExtensions(ctx, inst, lf)
 	fmt.Fprintln(lf, "\n== banco pronto ==")
 	m.Store.SetDatabaseStatus(inst.Name, store.DBReady)
 	m.record("database", inst.Name, "Banco pronto")
@@ -402,7 +433,7 @@ func (m *Manager) doProvision(ctx context.Context, inst Instance, log io.Writer)
 	if err != nil {
 		return err
 	}
-	bins, err := e.locate()
+	bins, err := locateFor(e, localFinder{}, inst.Database)
 	if err != nil {
 		return err
 	}
@@ -451,7 +482,7 @@ func dirEmpty(dir string) (bool, error) {
 
 func (m *Manager) writeUnit(inst Instance, e engine, bins any) error {
 	u := systemd.Unit{App: inst.Name, Desc: "BR Panel database " + inst.Name, WorkDir: inst.Dir,
-		StartCmd: e.execStart(inst, bins), User: inst.RunUser, Extra: e.extraUnit()}
+		StartCmd: e.execStart(inst, bins), User: inst.RunUser, Extra: e.extraUnit(), MemoryMB: inst.MemoryMB, CPUPercent: inst.CPUPercent}
 	if err := os.MkdirAll(filepath.Dir(m.unitFile(inst.Name)), 0o755); err != nil {
 		return err
 	}
@@ -469,12 +500,13 @@ func (m *Manager) get(name string) (Instance, engine, any, error) {
 	if err != nil {
 		return Instance{}, nil, nil, err
 	}
+	d = m.resolveVersion(d)
 	inst := m.Instance(d)
 	var f finder = localFinder{}
 	if inst.Remote() {
 		f = m.runnerFor(inst)
 	}
-	bins, err := e.locateOn(f)
+	bins, err := locateFor(e, f, d)
 	if err != nil {
 		return Instance{}, nil, nil, err
 	}
@@ -703,6 +735,9 @@ func (m *Manager) ConsoleCommand(d store.Database) string {
 	case MongoDB:
 		return fmt.Sprintf("mongosh %q", u)
 	case Redis:
+		if d.Version == VariantValkey || strings.HasPrefix(d.Image, "valkey/") {
+			return fmt.Sprintf("valkey-cli -u %q", u)
+		}
 		return fmt.Sprintf("redis-cli -u %q", u)
 	}
 	host := PrivateHost

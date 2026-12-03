@@ -112,7 +112,7 @@ func waitIdle(t *testing.T, m *Manager, name string) {
 
 func TestIntegrationPostgres(t *testing.T) {
 	m := itManager(t, Postgres)
-	d, err := m.Create("pg", Postgres)
+	d, err := m.CreateWith("pg", Postgres, CreateOpts{Version: installedPG(t)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +220,7 @@ func TestIntegrationPostgres(t *testing.T) {
 
 func TestIntegrationRedis(t *testing.T) {
 	m := itManager(t, Redis)
-	if _, err := m.Create("cache", Redis); err != nil {
+	if _, err := m.CreateWith("cache", Redis, CreateOpts{Version: VariantRedis}); err != nil {
 		t.Fatal(err)
 	}
 	waitReady(t, m, "cache")

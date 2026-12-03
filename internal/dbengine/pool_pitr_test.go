@@ -333,9 +333,9 @@ type localHarness struct {
 // programs on PATH are the ones found.
 func noRealPostgres(t *testing.T) {
 	t.Helper()
-	old := pgBinGlob
-	pgBinGlob = "/nonexistent-brpanel-test/*/bin"
-	t.Cleanup(func() { pgBinGlob = old })
+	old := pgLibDir
+	pgLibDir = "/nonexistent-brpanel-test"
+	t.Cleanup(func() { pgLibDir = old })
 }
 
 func newLocalHarness(t *testing.T, withPgbackrest bool) *localHarness {

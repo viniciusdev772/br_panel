@@ -538,10 +538,13 @@ func (m *Manager) createDocker(name string, k Kind, o CreateOpts) (store.Databas
 	if err := validate.Name(name); err != nil {
 		return store.Database{}, err
 	}
+	version, exts, err := m.planCreate(k, store.RuntimeDocker, "", o)
+	if err != nil {
+		return store.Database{}, err
+	}
 	image := o.Image
 	if image == "" {
-		var err error
-		if image, err = DockerImage(k, o.Version); err != nil {
+		if image, err = dockerImageFor(k, version, exts); err != nil {
 			return store.Database{}, err
 		}
 	}
@@ -559,7 +562,7 @@ func (m *Manager) createDocker(name string, k Kind, o CreateOpts) (store.Databas
 	}
 	sp, _ := SpecOf(k)
 	d := store.Database{Name: name, Kind: string(k), Port: m.pickPort(sp.BasePort), Username: defaultUser(k), Password: GeneratePassword(),
-		DBName: defaultDB(k), Runtime: store.RuntimeDocker, Image: image}
+		DBName: defaultDB(k), Runtime: store.RuntimeDocker, Image: image, Version: version, Extensions: exts}
 	if k == MySQL {
 		d.Username = "root"
 	}

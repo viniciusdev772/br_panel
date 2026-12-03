@@ -17,9 +17,10 @@ import (
 
 type pgEngine struct{}
 
-// pgBinGlob is where the distribution packages put the versioned binaries; tests point it elsewhere
-// so that a PostgreSQL installed on the machine never stands in for their fake programs.
-var pgBinGlob = "/usr/lib/postgresql/*/bin"
+// pgLibDir holds one folder per installed PostgreSQL major (Debian/Ubuntu and PGDG layout); a
+// variable only so the tests can point it at fake binaries (or at nothing, so that a PostgreSQL
+// installed on the machine never stands in for their fake programs on PATH).
+var pgLibDir = "/usr/lib/postgresql"
 
 type pgBins struct{ dir string }
 
@@ -29,7 +30,7 @@ func (e pgEngine) locate() (any, error) { return e.locateOn(localFinder{}) }
 
 func (pgEngine) locateOn(f finder) (any, error) {
 	var dirs []string
-	if m := f.glob(pgBinGlob); len(m) > 0 {
+	if m := f.glob(pgLibDir + "/*/bin"); len(m) > 0 {
 		sort.Slice(m, func(i, j int) bool { return versionKey(m[i]) > versionKey(m[j]) })
 		dirs = m
 	}
@@ -51,14 +52,12 @@ func (pgEngine) locateOn(f finder) (any, error) {
 	return pgBins{}, fmt.Errorf("faltam programas: initdb, postgres, psql, pg_dump, pg_restore")
 }
 
-// versionKey orders /usr/lib/postgresql/<major>/bin paths numerically.
+// versionKey orders <pgLibDir>/<major>/bin paths numerically.
 func versionKey(p string) int {
-	parts := strings.Split(p, "/")
-	for i, s := range parts {
-		if s == "postgresql" && i+1 < len(parts) {
-			n, _ := strconv.Atoi(parts[i+1])
-			return n
-		}
+	parts := strings.Split(strings.TrimRight(p, "/"), "/")
+	if n := len(parts); n >= 2 && parts[n-1] == "bin" {
+		v, _ := strconv.Atoi(parts[n-2])
+		return v
 	}
 	return 0
 }
@@ -125,8 +124,12 @@ func (pgEngine) configure(r runner, inst Instance, _ any) error {
 }
 
 func (pgEngine) execStart(inst Instance, b any) string {
-	return fmt.Sprintf("%s -D %s -c listen_addresses=%s -c port=%d -c unix_socket_directories=%s -c max_connections=100%s",
+	cmd := fmt.Sprintf("%s -D %s -c listen_addresses=%s -c port=%d -c unix_socket_directories=%s -c max_connections=100%s",
 		b.(pgBins).tool("postgres"), inst.DataDir(), strings.Join(inst.BindAddrs(), ","), inst.Port, inst.RunDir(), pgSSLArgs(inst))
+	if libs := preloadLibs(inst); libs != "" { // pg_stat_statements: the library loads at start
+		cmd += " -c shared_preload_libraries=" + libs
+	}
+	return cmd
 }
 
 func (pgEngine) env(inst Instance) []string {

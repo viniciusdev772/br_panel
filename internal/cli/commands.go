@@ -25,7 +25,7 @@ var handlers = map[string]func(*call) error{
 	"apps env": cmdEnv, "apps env-set": cmdEnvSet, "apps env-unset": cmdEnvUnset,
 	"apps domain-add": cmdDomainAdd, "apps domain-remove": cmdDomainRemove, "apps maintenance": cmdMaintenance,
 	"apps auth-add": cmdAuthAdd, "apps auth-remove": cmdAuthRemove, "apps limits": cmdLimits,
-	"dbs list": cmdDBList, "dbs show": cmdDBShow, "dbs create": cmdDBCreate,
+	"dbs list": cmdDBList, "dbs show": cmdDBShow, "dbs create": cmdDBCreate, "dbs extension": cmdDBExtension, "dbs limits": cmdDBLimits,
 	"dbs start": ctl("databases", "start", "Banco ligado."), "dbs stop": ctl("databases", "stop", "Banco desligado."),
 	"dbs restart": ctl("databases", "restart", "Banco reiniciado."), "dbs backup": ctl("databases", "backup", "Backup iniciado; leva alguns instantes."),
 	"dbs regenerate": ctl("databases", "regenerate", "Senha trocada. Faça um novo deploy das apps que usam este banco."),
@@ -808,6 +808,7 @@ func cmdDBShow(x *call) error {
 			return nil
 		}
 		table(x.out, [][]string{{"nome:", d.Name}, {"tipo:", d.Kind}, {"servidor:", dflt(d.Node, "local")}, {"execução:", dash(d.Runtime)}, {"estado:", dash(d.State)}, {"status:", dash(d.Status)},
+			{"versão:", dash(d.Version)}, {"fim de vida:", eolText(d)}, {"extensões:", dash(strings.Join(d.Extensions, ", "))}, {"limites:", limitsText(d)},
 			{"porta:", strconv.Itoa(d.Port)}, {"acesso externo:", yesNo(d.Public)}, {"backup agendado:", dash(d.Schedule)},
 			{"criado em:", d.Created}, {"usado por:", dash(strings.Join(d.UsedBy, ", "))}})
 		fmt.Fprintln(x.out, "Para conectar uma app, use estas referências nas variáveis (brpanel apps env-set APP CHAVE='${{...}}'):")
@@ -819,12 +820,33 @@ func cmdDBShow(x *call) error {
 	return fail(fmt.Sprintf("banco %q não existe", x.pos[0]), "DICA: bancos existentes: "+dash(strings.Join(names, ", ")))
 }
 
+// eolText says whether the engine version is past or near its end of life.
+func eolText(d DBInfo) string {
+	switch d.EOL {
+	case "ended":
+		return "ACABOU em " + d.EOLDate + " (sem correções de segurança; crie um banco com versão mais nova)"
+	case "soon":
+		return "acaba em " + d.EOLDate
+	}
+	return dflt(d.EOLDate, "-")
+}
+
+func limitsText(d DBInfo) string {
+	part := func(n int, unit string) string {
+		if n == 0 {
+			return "sem limite"
+		}
+		return strconv.Itoa(n) + unit
+	}
+	return "memória " + part(d.MemoryMB, " MB") + ", CPU " + part(d.CPUPercent, "%")
+}
+
 func cmdDBCreate(x *call) error {
 	if !x.set("kind") || !x.set("name") {
 		return usageErr(x.cmd, "faltou --kind e/ou --name")
 	}
 	form := url.Values{"kind": {x.s("kind")}, "name": {x.s("name")}}
-	for _, f := range []string{"runtime", "version", "node"} {
+	for _, f := range []string{"runtime", "version", "node", "extensions"} {
 		if x.set(f) {
 			form.Set(f, x.s(f))
 		}
@@ -834,6 +856,52 @@ func cmdDBCreate(x *call) error {
 		return err
 	}
 	x.ok(fmt.Sprintf("banco %q criado; a preparação roda em segundo plano. Acompanhe com: brpanel dbs show %s", x.s("name"), x.s("name")))
+	return nil
+}
+
+func cmdDBExtension(x *call) error {
+	msg, _, err := x.c.act("POST", "/databases/"+url.PathEscape(x.pos[0])+"/extensions", url.Values{"extension": {x.pos[1]}})
+	if err != nil {
+		return err
+	}
+	x.ok(dflt(msg, "extensão sendo ligada."))
+	return nil
+}
+
+func cmdDBLimits(x *call) error {
+	if !x.set("memory-mb") && !x.set("cpu-percent") {
+		return usageErr(x.cmd, "faltou --memory-mb e/ou --cpu-percent")
+	}
+	var dbs []DBInfo
+	if err := x.c.getJSON("/api/databases", &dbs); err != nil {
+		return err
+	}
+	cur := DBInfo{}
+	found := false
+	for _, d := range dbs {
+		if d.Name == x.pos[0] {
+			cur, found = d, true
+		}
+	}
+	if !found {
+		return fail(fmt.Sprintf("banco %q não existe", x.pos[0]), "DICA: veja os bancos com: brpanel dbs list")
+	}
+	mem, cpu := cur.MemoryMB, cur.CPUPercent
+	if n, ok, err := x.num("memory-mb"); err != nil {
+		return err
+	} else if ok {
+		mem = n
+	}
+	if n, ok, err := x.num("cpu-percent"); err != nil {
+		return err
+	} else if ok {
+		cpu = n
+	}
+	msg, _, err := x.c.act("POST", "/databases/"+url.PathEscape(x.pos[0])+"/limits", url.Values{"memory_mb": {strconv.Itoa(mem)}, "cpu_percent": {strconv.Itoa(cpu)}})
+	if err != nil {
+		return err
+	}
+	x.ok(dflt(msg, "limites salvos; o banco reinicia."))
 	return nil
 }
 

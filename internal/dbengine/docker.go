@@ -112,7 +112,7 @@ var dockerKinds = map[Kind]dockerKind{
 		},
 	},
 	Postgres: {
-		defaultVersion: "17",
+		defaultVersion: "18",
 		image:          func(v string) string { return "postgres:" + v },
 		cport:          5432,
 		runAs:          "postgres",
@@ -124,14 +124,26 @@ var dockerKinds = map[Kind]dockerKind{
 		env: func(i Instance) []string {
 			return []string{"POSTGRES_USER=" + i.Username, "POSTGRES_PASSWORD=" + i.Password, "POSTGRES_DB=" + i.DBName, "PGDATA=/var/lib/postgresql/data/pgdata"}
 		},
+		cmd: func(i Instance) []string {
+			if libs := preloadLibs(i); libs != "" { // pg_stat_statements loads at start
+				return []string{"postgres", "-c", "shared_preload_libraries=" + libs}
+			}
+			return nil // the image's own command
+		},
 		health: func(Instance) *docker.Healthcheck {
 			return &docker.Healthcheck{Test: []string{"CMD-SHELL", `pg_isready -h 127.0.0.1 -p 5432 -U "$POSTGRES_USER" -d "$POSTGRES_DB"`},
 				Interval: 5 * time.Second, Timeout: 5 * time.Second, StartPeriod: 10 * time.Second, Retries: 12}
 		},
 	},
 	Redis: {
-		defaultVersion: "7",
+		defaultVersion: VariantValkey,
 		image: func(v string) string {
+			switch v {
+			case VariantValkey: // wire-compatible, BSD-licensed; same REDIS_URL and redis:// scheme
+				return "valkey/valkey:" + valkeyTag
+			case VariantRedis:
+				return "redis:7-alpine"
+			}
 			if strings.Contains(v, "-") {
 				return "redis:" + v
 			}
@@ -337,6 +349,12 @@ func (m *Manager) containerSpec(inst Instance, k dockerKind) docker.ContainerSpe
 		Mounts:      mounts, LogType: "local", LogOpts: map[string]string{"max-size": "10m", "max-file": "3"},
 		Network: DBNetName(inst.Name), Aliases: []string{inst.Name},
 	}
+	if inst.MemoryMB > 0 {
+		spec.Memory = int64(inst.MemoryMB) << 20
+	}
+	if inst.CPUPercent > 0 {
+		spec.NanoCPUs = nanoCPUs(inst.CPUPercent)
+	}
 	if k.env != nil {
 		spec.Env = k.env(inst)
 	}
@@ -358,7 +376,7 @@ func kindOf(inst Instance) (dockerKind, error) {
 	if !ok {
 		return dockerKind{}, fmt.Errorf("%s ainda não está disponível em contêiner", inst.Kind)
 	}
-	return k, nil
+	return valkeyVariant(k, inst), nil
 }
 
 // storeRuntimeDocker is a database that runs in a container.
