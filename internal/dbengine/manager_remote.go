@@ -52,7 +52,7 @@ func (m *Manager) ctl(d store.Database, args ...string) (string, error) {
 	if d.Node != "" {
 		return m.serverFor(d).Ctl(args...)
 	}
-	return systemd.Ctl(args...)
+	return m.localNode().Ctl(args...)
 }
 
 // createRemote registers a database on another server and provisions it in the background.

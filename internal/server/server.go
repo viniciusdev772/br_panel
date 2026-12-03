@@ -320,6 +320,13 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /apps/{name}/rollback", s.protected(s.handleRollback))
 	mux.HandleFunc("POST /apps/{name}/release-delete", s.protected(s.handleReleaseDelete))
 	mux.HandleFunc("POST /apps/{name}/exec", s.protected(s.handleExec))
+	// Bancos: pooler (PgBouncer) e recuperação até uma data e hora (pgBackRest + S3), só PostgreSQL.
+	mux.HandleFunc("POST /databases/{name}/pool", s.protected(s.handleDBPool))
+	mux.HandleFunc("POST /databases/{name}/pitr", s.protected(s.handleDBPITR))
+	mux.HandleFunc("POST /databases/{name}/pitr/restore", s.protected(s.handleDBPITRRestore))
+	mux.HandleFunc("GET /api/v1/databases/{name}/pool", s.protected(s.handleAPIDBPool))
+	mux.HandleFunc("GET /api/v1/databases/{name}/pool/secrets", s.protected(s.handleAPIDBPoolSecrets))
+	mux.HandleFunc("GET /api/v1/databases/{name}/pitr", s.protected(s.handleAPIDBPITR))
 	mux.HandleFunc("POST /databases", s.protected(s.handleDBCreate))
 	mux.HandleFunc("POST /databases/install", s.protected(s.handleDBInstall))
 	mux.HandleFunc("GET /databases/install/status", s.protected(s.handleInstallStatus))

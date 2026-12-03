@@ -19,6 +19,8 @@ var dbPackages = map[string][]string{
 	"postgresql":     {"postgresql"},
 	"mariadb-server": {"mariadb", "mysql"},
 	"redis-server":   {"redis-server", "redis"},
+	"pgbouncer":      {"pgbouncer"},
+	"pgbackrest":     {},
 }
 
 // PackagesOK checks the list InstallPackages and the agent accept: database engines only, never a

@@ -36,6 +36,11 @@ func VarsAt(d store.Database, host string, port int) map[string]string {
 			vars["MONGODB_URI"] = u
 		}
 	}
+	if d.PoolPort > 0 && Kind(d.Kind) == Postgres { // the pooler's own variables; the others stay as they are
+		for k, v := range poolVarsAt(d, host, d.PoolPort) {
+			vars[k] = v
+		}
+	}
 	return vars
 }
 
@@ -157,7 +162,13 @@ func ResolveFor(value string, dbs []store.Database, t Target) (string, []string)
 	out := refRe.ReplaceAllStringFunc(value, func(m string) string {
 		sub := refRe.FindStringSubmatch(m)
 		d, ok := byName[sub[1]]
-		if ok {
+		if ok && sub[2] == "" && isPoolVar(sub[3]) { // sub[2] is the extra user, sub[3] the variable
+			if host, port, ok := t.poolHostPort(d); ok {
+				if v, ok := poolVarsAt(d, host, port)[sub[3]]; ok {
+					return v
+				}
+			}
+		} else if ok {
 			if host, port, ok := t.hostPort(d); ok {
 				if v, ok := varsOf(d, sub[2], host, port)[sub[3]]; ok {
 					return v

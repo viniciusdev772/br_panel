@@ -347,6 +347,26 @@ CREATE TABLE db_access (
 	tls          INTEGER NOT NULL DEFAULT 0,
 	tls_required INTEGER NOT NULL DEFAULT 0
 );
+`, `
+CREATE TABLE db_pool (
+	name    TEXT PRIMARY KEY,
+	port    INTEGER NOT NULL,
+	size    INTEGER NOT NULL DEFAULT 20,
+	status  TEXT NOT NULL DEFAULT 'provisioning',
+	error   TEXT NOT NULL DEFAULT '',
+	created INTEGER NOT NULL
+);
+CREATE TABLE db_pitr (
+	name           TEXT PRIMARY KEY,
+	destination    TEXT NOT NULL,
+	retention_full INTEGER NOT NULL DEFAULT 2,
+	cipher         TEXT NOT NULL,
+	status         TEXT NOT NULL DEFAULT 'provisioning',
+	error          TEXT NOT NULL DEFAULT '',
+	last_full      INTEGER NOT NULL DEFAULT 0,
+	last_diff      INTEGER NOT NULL DEFAULT 0,
+	created        INTEGER NOT NULL
+);
 `}
 
 // Store is the panel's SQLite database: settings and apps.
@@ -782,6 +802,9 @@ type Database struct {
 	Node string
 	// Users are the extra accounts (dbaccess.go); filled by ListDatabases and GetDatabase.
 	Users []DBUser
+	// PoolPort is the port of the PgBouncer in front of it, 0 when there is none. Not a column of
+	// databases: the store fills it from db_pool (dbextras.go).
+	PoolPort int
 }
 
 const dbCols = `name, kind, port, username, password, dbname, public, status, backup_schedule, created_at, runtime, image, node`
@@ -831,11 +854,12 @@ func (s *Store) ListDatabases() []Database {
 			out = append(out, d)
 		}
 	}
-	rows.Close() // one connection: the accounts are read after the rows are done
+	rows.Close() // one connection: the accounts and pools are read after the rows are done
 	users := s.allDBUsers()
 	for i := range out {
 		out[i].Users = users[out[i].Name]
 	}
+	s.fillPools(out)
 	return out
 }
 
@@ -843,6 +867,9 @@ func (s *Store) GetDatabase(name string) (Database, bool) {
 	d, err := scanDB(s.db.QueryRow(`SELECT `+dbCols+` FROM databases WHERE name = ?`, name))
 	if err == nil {
 		d.Users = s.DBUsers(name)
+		ds := []Database{d}
+		s.fillPools(ds)
+		d = ds[0]
 	}
 	return d, err == nil
 }
@@ -878,6 +905,11 @@ func (s *Store) DeleteDatabase(name string) error {
 	}
 	for _, t := range []string{"db_users", "db_access"} {
 		if _, err := tx.Exec(`DELETE FROM `+t+` WHERE db = ?`, name); err != nil {
+			return err
+		}
+	}
+	for _, t := range []string{"db_pool", "db_pitr"} {
+		if _, err := tx.Exec(`DELETE FROM `+t+` WHERE name = ?`, name); err != nil {
 			return err
 		}
 	}
@@ -918,6 +950,10 @@ func (s *Store) UsedPortsOn(node string) map[int]bool {
 		if rows.Scan(&p) == nil {
 			used[p] = true
 		}
+	}
+	rows.Close() // one connection
+	for _, p := range s.poolPortsOn(node) {
+		used[p] = true
 	}
 	return used
 }
