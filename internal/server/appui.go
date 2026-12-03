@@ -151,11 +151,7 @@ func (ui *appUI) handler() http.Handler {
 				return
 			}
 		}
-		body := f.body
-		if f.gz != nil && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
-			h.Set("Content-Encoding", "gzip")
-			body = f.gz
-		}
+		body := f.encode(w, r)
 		h.Set("Content-Length", itoa(len(body)))
 		w.WriteHeader(status)
 		if r.Method != http.MethodHead {

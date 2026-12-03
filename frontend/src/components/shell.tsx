@@ -6,9 +6,9 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { act } from "@/lib/api";
-import { AssistantButton, OPEN_ASSISTANT } from "./assistant";
-import { CommandPalette, PaletteButton } from "./command-palette";
+import { OPEN_ASSISTANT } from "@/lib/events";
 import { Logo } from "./logo";
+import { AssistantButton, LazyOverlays, PaletteButton } from "./overlays";
 import { ThemeToggle } from "./theme-toggle";
 
 // bottom: also on the phone bar (five slots with "Novo projeto"); the rest stays in Ctrl+K and the desktop bar.
@@ -98,7 +98,7 @@ export function Shell({ user, children }: { user?: string; children: ReactNode }
           </Button>
         </span>
       </header>
-      <CommandPalette />
+      <LazyOverlays />
 
       <main className="mx-auto w-full max-w-[1120px] px-4 pt-6 pb-28 sm:px-6 lg:px-10 lg:pt-10 lg:pb-16">{children}</main>
 

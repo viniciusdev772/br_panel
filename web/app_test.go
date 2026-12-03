@@ -13,7 +13,7 @@ import (
 )
 
 // uiSources are the inputs of `make ui`, relative to frontend/. Keep in sync with the Makefile.
-var uiSources = []string{"src", "public", "package.json", "package-lock.json", "next.config.ts", "postcss.config.mjs", "tsconfig.json"}
+var uiSources = []string{"src", "public", "scripts", "package.json", "package-lock.json", "next.config.ts", "postcss.config.mjs", "tsconfig.json"}
 
 // sourceHash reproduces the Makefile's `sha256sum` of every source file, sorted by path, hashed again.
 func sourceHash(root string) (string, error) {
