@@ -307,9 +307,32 @@ func (s *Server) planDocker(a *store.App, plan templates.Plan, mounts *[]store.M
 		return err
 	}
 	spec.Stride = 1
-	if len(dp.Endpoints) > 0 {
+	if len(dp.Endpoints) > 0 || len(dp.Publish) > 0 {
 		// A published host port belongs to one container: no blue/green block beside it.
 		spec.Strategy = store.DockerStrategyRecreate
+	}
+	// The ports of the preset go to the whole world; the template refuses to get here without the
+	// person's explicit confirmation (Field.Confirm, checked by Template.Instantiate), and the
+	// public-ports rules of the app form (no SSH/HTTP/HTTPS ports, at most MaxPublish) still apply.
+	for _, p := range dp.Publish {
+		pp, err := validate.ParsePublish(fmt.Sprintf("%s:%d:%d", validate.PublishPublicIP, p.Host, p.Container),
+			validate.PublishOptions{Public: true, Low: true})
+		if err != nil {
+			return err
+		}
+		spec.Publish = append(spec.Publish, store.PublishedPort{Host: pp.Host, Container: pp.Container, Proto: pp.Proto, HostIP: pp.HostIP})
+	}
+	if len(spec.Publish)+len(dp.Endpoints) > validate.MaxPublish {
+		return fmt.Errorf("no máximo %d portas publicadas por app", validate.MaxPublish)
+	}
+	if err := validate.PublishWith(len(spec.Publish), spec.Strategy, 1, false); err != nil {
+		return err
+	}
+	if dp.TLSDir != "" {
+		if a.Domain == "" || validate.IsAutoDomain(a.Domain) {
+			return errors.New("o certificado no contêiner precisa de um domínio próprio com SSL")
+		}
+		spec.TLSDir, spec.TLSReload = dp.TLSDir, dp.TLSReload
 	}
 	a.Docker = spec
 	for _, m := range dp.Mounts {
@@ -399,6 +422,12 @@ func (s *Server) readTemplateFields(r *http.Request, t templates.Template, form 
 		name := fieldName(f)
 		_, sent := r.PostForm[name]
 		v := strings.TrimSpace(r.PostFormValue(name))
+		if v == "" && f.Key == jmapURLField {
+			// The webmail points at the mail server the panel installed, unless told otherwise.
+			if u := s.mailServerURL(); u != "" {
+				v, sent = u, true
+			}
+		}
 		switch f.KindOf() {
 		case templates.FieldBool:
 			if !sent && !browser {

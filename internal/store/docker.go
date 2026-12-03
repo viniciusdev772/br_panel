@@ -54,6 +54,11 @@ type DockerSpec struct {
 	ComposeService   string          `json:"compose_service,omitempty"`
 	ComposePort      int             `json:"compose_port,omitempty"`
 	Publish          []PublishedPort `json:"publish,omitempty"` // opt-in raw TCP/UDP ports
+	// TLSDir is a folder inside the container where the panel keeps fullchain.pem and privkey.pem
+	// of the app's domain (read-only there); TLSReload says how the app learns of a renewal ("hup").
+	// Set by templates (a mail server terminates TLS itself); never edited by the form.
+	TLSDir    string `json:"tls_dir,omitempty"`
+	TLSReload string `json:"tls_reload,omitempty"`
 }
 
 // PublishedPort is a raw TCP/UDP port a docker app asked to publish on the host.

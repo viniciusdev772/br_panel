@@ -615,6 +615,12 @@ func (s *Server) containers(w http.ResponseWriter, r *http.Request, rest string)
 			return
 		}
 		s.emit("container", "kill", c.id, s.ctrAttrs(c))
+		if sig := strings.ToUpper(strings.TrimPrefix(strings.ToUpper(r.URL.Query().Get("signal")), "SIG")); sig == "HUP" || sig == "USR1" || sig == "USR2" {
+			// A reload signal: the process keeps running (the call stays in Calls() for tests).
+			s.mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		s.stop(c, 137, "die")
 		s.mu.Unlock()
 		w.WriteHeader(http.StatusNoContent)

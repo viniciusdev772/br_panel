@@ -19,15 +19,18 @@ type tplEndpointView struct {
 }
 
 type tplFieldView struct {
-	Key     string   `json:"key"`
-	Name    string   `json:"name"` // form field name
-	Label   string   `json:"label"`
-	Hint    string   `json:"hint,omitempty"`
-	Kind    string   `json:"kind"` // text | password | bool | database
-	Default string   `json:"default,omitempty"`
-	Min     int      `json:"min,omitempty"`
-	DBKinds []string `json:"db_kinds,omitempty"`
-	Options []string `json:"options,omitempty"` // existing databases of an accepted kind
+	Key        string   `json:"key"`
+	Name       string   `json:"name"` // form field name
+	Label      string   `json:"label"`
+	Hint       string   `json:"hint,omitempty"`
+	Kind       string   `json:"kind"` // text | password | bool | database
+	Default    string   `json:"default,omitempty"`
+	Min        int      `json:"min,omitempty"`
+	DBKinds    []string `json:"db_kinds,omitempty"`
+	Options    []string `json:"options,omitempty"`     // existing databases of an accepted kind
+	Optional   bool     `json:"optional,omitempty"`    // blank is fine: nothing is written
+	Confirm    bool     `json:"confirm,omitempty"`     // must be ticked or the install is refused (opens ports to the internet)
+	FromDomain bool     `json:"from_domain,omitempty"` // blank = the main domain without its first label
 }
 
 type tplView struct {
@@ -55,6 +58,7 @@ type tplView struct {
 	Databases      []string          `json:"databases,omitempty"` // kinds created along (container runtime)
 	MemoryMB       int               `json:"memory_mb,omitempty"`
 	Endpoints      []tplEndpointView `json:"endpoints,omitempty"`
+	PublicPorts    []int             `json:"public_ports,omitempty"` // ports opened to the whole internet (needs the Confirm question)
 	Fields         []tplFieldView    `json:"fields,omitempty"`
 }
 
@@ -78,11 +82,20 @@ func (s *Server) templateView(t templates.Template) tplView {
 			v.Databases = append(v.Databases, n.Kind)
 		}
 	}
+	if t.Docker != nil {
+		for _, p := range t.Docker.Publish {
+			v.PublicPorts = append(v.PublicPorts, p.Host)
+		}
+	}
 	for _, e := range t.Endpoints() {
 		v.Endpoints = append(v.Endpoints, tplEndpointView{ID: e.ID, Label: e.Label, Hint: e.Hint, Field: templates.EndpointField(e)})
 	}
 	for _, f := range t.Fields {
-		fv := tplFieldView{Key: f.Key, Name: fieldName(f), Label: f.Label, Hint: f.Hint, Kind: f.KindOf(), Default: f.Default, Min: f.Min, DBKinds: f.DBKinds}
+		fv := tplFieldView{Key: f.Key, Name: fieldName(f), Label: f.Label, Hint: f.Hint, Kind: f.KindOf(), Default: f.Default, Min: f.Min, DBKinds: f.DBKinds,
+			Optional: f.Optional, Confirm: f.Confirm, FromDomain: f.FromDomain}
+		if f.Key == jmapURLField {
+			fv.Default = s.mailServerURL()
+		}
 		if fv.Kind == templates.FieldDatabase {
 			for _, d := range s.store.ListDatabases() {
 				if slices.Contains(f.DBKinds, d.Kind) {

@@ -62,6 +62,21 @@ type DBNeed struct {
 	Var  string // variable of the app that receives the connection URL
 }
 
+// PublishPort is a TCP port of the container published on the same-or-another port of the server.
+type PublishPort struct{ Host, Container int }
+
+// TLSFiles describes where the container reads the certificate of the app's domain.
+type TLSFiles struct {
+	// Dir is an absolute folder inside the container that receives fullchain.pem and privkey.pem
+	// (read-only there, written by the panel, 0600).
+	Dir string
+	// Reload is how the software learns of a renewed certificate: "hup" sends SIGHUP.
+	Reload string
+}
+
+// TLS reload methods.
+const ReloadHUP = "hup"
+
 // DockerPreset is how a template runs as a container: a ready image, or an inline compose file.
 type DockerPreset struct {
 	// Image is the reference to run, pinned by tag; {{version}} is replaced by the chosen version.
@@ -81,6 +96,13 @@ type DockerPreset struct {
 	// MinIO beside its console). Each is published on a loopback host port the panel picks, so
 	// a preset with endpoints always deploys with the recreate strategy and one instance.
 	Endpoints []Endpoint
+	// Publish lists raw TCP ports published on every address of the server (0.0.0.0), such as
+	// the mail ports. Docker ignores the firewall (UFW) for published ports, so the template
+	// must carry a Confirm field and the install is refused without the person ticking it.
+	Publish []PublishPort
+	// TLSFiles asks the panel to keep fullchain.pem and privkey.pem of the app's domain inside
+	// the container, for software that terminates TLS itself (a mail server).
+	TLSFiles *TLSFiles
 
 	// Compose replaces Image: an inline compose file ({{version}} works here too). The variables of
 	// Env reach it through ${NAME} interpolation. ComposeService is the service that gets the port.
@@ -268,6 +290,10 @@ type DockerPlan struct {
 	Mounts         []DockerMount
 	Needs          []PlanNeed
 	Endpoints      []PlanEndpoint
+	// Publish are the raw ports to publish on 0.0.0.0 (already confirmed by the person); TLSDir and
+	// TLSReload carry the preset's TLSFiles.
+	Publish           []PublishPort
+	TLSDir, TLSReload string
 }
 
 // Plan is the app and storage to create.
@@ -345,6 +371,10 @@ func (t Template) instantiateDocker(in Input, version string) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
+	plan.Publish = append([]PublishPort(nil), d.Publish...)
+	if d.TLSFiles != nil {
+		plan.TLSDir, plan.TLSReload = d.TLSFiles.Dir, d.TLSFiles.Reload
+	}
 	for _, n := range d.Needs {
 		name := NeedName(in.Name, n)
 		plan.Needs = append(plan.Needs, PlanNeed{Kind: n.Kind, Name: name, Var: n.Var})
@@ -363,7 +393,7 @@ func (t Template) envWithFields(vars []EnvVar, in Input, extra map[string]string
 	if err != nil {
 		return nil, err
 	}
-	answers, err := fieldLines(t.Fields, in.Fields)
+	answers, err := fieldLinesFor(t.Fields, in.Fields, in.Domain)
 	if err != nil {
 		return nil, err
 	}
@@ -388,6 +418,13 @@ func envLines(vars []EnvVar, domain string, plainHTTP bool, extra map[string]str
 		v = strings.ReplaceAll(v, "{{domain}}", domain)
 		for id, dom := range extra {
 			v = strings.ReplaceAll(v, "{{domain_"+id+"}}", dom)
+		}
+		if strings.Contains(v, "{{secret}}") {
+			b := make([]byte, 24)
+			if _, err := rand.Read(b); err != nil {
+				return nil, err
+			}
+			v = strings.ReplaceAll(v, "{{secret}}", hex.EncodeToString(b))
 		}
 		if e.Secret {
 			b := make([]byte, 32)
@@ -430,12 +467,12 @@ func Validate(t Template) error {
 		return err
 	}
 	if d := t.Docker; d != nil {
-		return validateDocker(t.ID, *d)
+		return validateDocker(t.ID, *d, t.Fields, t.NeedsDomain && t.NeedsHTTPS)
 	}
 	return nil
 }
 
-func validateDocker(id string, d DockerPreset) error {
+func validateDocker(id string, d DockerPreset, tplFields []Field, httpsDomain bool) error {
 	switch {
 	case (d.Image == "") == (d.Compose == ""):
 		return fmt.Errorf("%s: a receita Docker precisa de imagem ou de arquivo compose (só um)", id)
@@ -467,6 +504,42 @@ func validateDocker(id string, d DockerPreset) error {
 	for _, n := range d.Needs {
 		if n.Var == "" || !map[string]bool{"postgres": true, "mysql": true, "mongodb": true, "redis": true}[n.Kind] {
 			return fmt.Errorf("%s: banco necessário inválido: %+v", id, n)
+		}
+	}
+	if len(d.Publish) > 0 {
+		if d.Compose != "" {
+			return fmt.Errorf("%s: portas publicadas só valem para receitas com imagem", id)
+		}
+		confirmed := false
+		for _, f := range tplFields {
+			confirmed = confirmed || f.Confirm
+		}
+		if !confirmed {
+			return fmt.Errorf("%s: portas publicadas para a internet exigem um campo de confirmação (Confirm)", id)
+		}
+		seenHost := map[int]bool{}
+		for _, p := range d.Publish {
+			switch {
+			case p.Host < 1 || p.Host > 65535 || p.Container < 1 || p.Container > 65535:
+				return fmt.Errorf("%s: porta publicada fora do intervalo: %+v", id, p)
+			case p.Host == 22 || p.Host == 80 || p.Host == 443:
+				return fmt.Errorf("%s: a porta %d é do SSH ou do Nginx", id, p.Host)
+			case seenHost[p.Host]:
+				return fmt.Errorf("%s: porta publicada repetida: %d", id, p.Host)
+			}
+			seenHost[p.Host] = true
+		}
+	}
+	if f := d.TLSFiles; f != nil {
+		switch {
+		case !strings.HasPrefix(f.Dir, "/") || strings.Contains(f.Dir, "..") || strings.ContainsAny(f.Dir, " \t\n:"):
+			return fmt.Errorf("%s: pasta do certificado inválida: %q", id, f.Dir)
+		case f.Reload != "" && f.Reload != ReloadHUP:
+			return fmt.Errorf("%s: recarga do certificado desconhecida: %q", id, f.Reload)
+		case !httpsDomain:
+			return fmt.Errorf("%s: o certificado no contêiner exige NeedsDomain e NeedsHTTPS", id)
+		case d.Compose != "":
+			return fmt.Errorf("%s: o certificado no contêiner só vale para receitas com imagem", id)
 		}
 	}
 	ports := map[int]bool{d.Port: true}
