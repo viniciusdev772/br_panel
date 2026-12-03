@@ -72,7 +72,7 @@ function summary(apps: AppInfo[], overview: Overview | null): string {
   let up = 0;
   let bad = 0;
   for (const a of apps) {
-    const v = appStatus(live(a, overview?.res).status, live(a, overview?.res).state);
+    const v = appStatus(live(a, overview?.res).status, live(a, overview?.res).state, a.node ?? "");
     if (v.tone === "success") up++;
     if (v.tone === "danger") bad++;
   }
@@ -165,7 +165,7 @@ function Projects({ apps, res }: { apps: AppInfo[]; res?: Record<string, Resourc
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                     <span className="truncate font-semibold">{a.name}</span>
-                    <Status view={appStatus(l.status, l.state)} />
+                    <Status view={appStatus(l.status, l.state, a.node ?? "")} />
                   </div>
                   <p className="mt-0.5 truncate text-[13px] text-muted">{a.domain || a.url || a.repo.replace(/^https:\/\/github\.com\//, "")}</p>
                 </div>
