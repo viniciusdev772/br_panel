@@ -37,9 +37,13 @@ func (c clusterReg) RedeemInvite(hash string) (string, error) { return c.st.Rede
 func (c clusterReg) Joined(name, fp, ip string, h node.Hello) error {
 	now := time.Now()
 	err := c.st.AddNode(store.Node{Name: name, CertFP: fp, PublicIP: ip, Hostname: h.Hostname, OS: h.OS, Arch: h.Arch, Version: h.Version, Created: now, LastSeen: now})
-	if err == nil {
-		c.st.AddEvent("app", name, "Servidor ligado ao painel")
+	if err != nil {
+		return err
 	}
+	c.st.AddEvent("app", name, "Servidor ligado ao painel")
+	// Its address in the private network is reserved now; the network itself is set up once the
+	// tunnel opens (Hub.OnConnect), since only then can the panel talk to the agent.
+	_, err = c.st.AssignWGIP(name)
 	return err
 }
 
@@ -70,6 +74,7 @@ func (s *Server) startHub(ctx context.Context) error {
 			Roots:  []string{s.cfg.DataDir, set.UnitDir},
 			Binary: agentBinary,
 			Locked: s.auth.Locked, Fail: s.auth.Fail,
+			OnConnect: s.onAgentConnect,
 		}
 	}
 	port := s.settings().ClusterPortN()
@@ -134,6 +139,7 @@ type serverView struct {
 	Arch     string             `json:"arch,omitempty"`
 	Version  string             `json:"version,omitempty"`
 	LastSeen time.Time          `json:"last_seen,omitzero"`
+	WGIP     string             `json:"wg_ip,omitempty"` // address in the private network ("" until it was set up)
 	Host     *sysinfo.HostStats `json:"host,omitempty"`
 }
 
@@ -154,6 +160,9 @@ func (s *Server) handleAPIServers(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, n := range s.store.ListNodes() {
 		v := serverView{Name: n.Name, PublicIP: n.PublicIP, Hostname: n.Hostname, OS: n.OS, Arch: n.Arch, Version: n.Version, LastSeen: n.LastSeen}
+		if n.WGPubKey != "" {
+			v.WGIP = n.WGIP
+		}
 		if s.hub != nil && s.hub.Online(n.Name) {
 			v.Online = true
 			h := s.hub.Node(n.Name).Host(s.cfg.DataDir)
@@ -224,12 +233,17 @@ func (s *Server) newInvite(r *http.Request, name string) (inv invite, code int, 
 func (s *Server) handleServerDelete(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	msg := "Servidor removido. O agente dele parou de ter acesso."
-	if err := s.store.DeleteNode(name); err != nil {
+	old, _ := s.store.GetNode(name)
+	if apps, dbs := s.store.NodeApps(name); len(apps)+len(dbs) > 0 {
+		// Their units keep running there; forgetting the server would leave them out of reach.
+		msg = "Falha: o servidor ainda tem aplicações ou bancos (" + strings.Join(append(apps, dbs...), ", ") + "). Exclua-os antes de remover o servidor."
+	} else if err := s.store.DeleteNode(name); err != nil {
 		msg = "Falha: servidor não encontrado."
 	} else {
 		if s.hub != nil {
 			s.hub.Disconnect(name)
 		}
+		s.forgetWireGuard(old)
 		s.store.AddEvent("app", name, "Servidor removido do painel")
 	}
 	http.Redirect(w, r, "/app/servers/?msg="+url.QueryEscape(msg), http.StatusSeeOther)

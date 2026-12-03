@@ -57,11 +57,15 @@ func (Local) Exists(path string) bool {
 	return err == nil
 }
 
-// Listening implements Node: it polls 127.0.0.1:port until it accepts a connection.
-func (Local) Listening(ctx context.Context, port int, timeout time.Duration) bool {
+// Listening implements Node: it polls host:port until it accepts a connection.
+func (Local) Listening(ctx context.Context, host string, port int, timeout time.Duration) bool {
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	addr := net.JoinHostPort(host, fmt.Sprint(port))
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		if c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), time.Second); err == nil {
+		if c, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
 			c.Close()
 			return true
 		}

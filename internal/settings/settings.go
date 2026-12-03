@@ -78,6 +78,9 @@ type Settings struct {
 	// ClusterPort is the TCP port the agents of the other servers dial (docs/adr/0010). Empty =
 	// DefaultClusterPort; the listener only opens once the first server is invited.
 	ClusterPort string
+	// WGPort is the UDP port of the private WireGuard network on this server, where the other
+	// servers connect (docs/adr/0010). Empty = DefaultWGPort.
+	WGPort string
 }
 
 // DefaultClusterPort is where the agents of the other servers connect.
@@ -86,6 +89,14 @@ const DefaultClusterPort = 7443
 // ClusterPortN is the port of the agents' listener.
 func (s Settings) ClusterPortN() int {
 	return intSetting(s.ClusterPort, DefaultClusterPort, clusterPortRange)
+}
+
+// DefaultWGPort is the usual WireGuard port.
+const DefaultWGPort = 51820
+
+// WGPortN is the UDP port of the private network on this server.
+func (s Settings) WGPortN() int {
+	return intSetting(s.WGPort, DefaultWGPort, wgPortRange)
 }
 
 // Defaults of the Docker settings (also what an empty stored value means).
@@ -135,13 +146,14 @@ func (s *Settings) Fields() map[string]*string {
 		"docker_health_timeout": &s.DockerHealthTimeout, "docker_drain_seconds": &s.DockerDrainSeconds, "docker_pids_limit": &s.DockerPidsLimit,
 		"docker_max_builds": &s.DockerMaxBuilds, "docker_prune": &s.DockerPrune, "docker_prune_hours": &s.DockerPruneHours,
 		"docker_host_subnet": &s.DockerHostSubnet, "docker_block_metadata": &s.DockerBlockMetadata,
-		"cluster_port": &s.ClusterPort,
+		"cluster_port": &s.ClusterPort, "wg_port": &s.WGPort,
 	}
 }
 
 // Bounds of the numeric Docker settings.
 var (
 	clusterPortRange = [2]int{1024, 65535}
+	wgPortRange      = [2]int{1024, 65535}
 	keepRange        = [2]int{1, 20}
 	healthRange      = [2]int{10, 900}
 	drainRange       = [2]int{0, 600}
@@ -376,6 +388,11 @@ func validateDocker(s Settings) error {
 	if s.ClusterPort != "" {
 		if n, err := strconv.Atoi(s.ClusterPort); err != nil || n < clusterPortRange[0] || n > clusterPortRange[1] {
 			return fmt.Errorf("porta dos outros servidores: informe um número de %d a %d", clusterPortRange[0], clusterPortRange[1])
+		}
+	}
+	if s.WGPort != "" {
+		if n, err := strconv.Atoi(s.WGPort); err != nil || n < wgPortRange[0] || n > wgPortRange[1] {
+			return fmt.Errorf("porta da rede privada (WireGuard): informe um número de %d a %d", wgPortRange[0], wgPortRange[1])
 		}
 	}
 	if !slices.Contains([]string{"", "off", "daily", "weekly"}, s.DockerPrune) {

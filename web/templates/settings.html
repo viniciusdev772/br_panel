@@ -94,6 +94,7 @@
       {{template "field" dict "name" "unit_dir" "label" "Diretório das units systemd" "value" .Set.UnitDir}}
       {{template "field" dict "name" "db_user" "label" "Usuário do sistema dos bancos de dados" "value" .Set.DBUser "hint" "Criado automaticamente ao adicionar o primeiro banco. Roda PostgreSQL, MySQL, MongoDB e Redis sem privilégios."}}
       {{template "field" dict "name" "cluster_port" "label" "Porta dos outros servidores" "value" .Set.ClusterPort "hint" "Onde os agentes das outras VPS se ligam (TCP, padrão 7443). Só abre depois do primeiro convite; mudar exige reiniciar o painel."}}
+      {{template "field" dict "name" "wg_port" "label" "Porta da rede privada (WireGuard)" "value" .Set.WGPort "hint" "UDP, padrão 51820. Os outros servidores se ligam a esta por uma rede cifrada (10.77.0.0/24); abra-a no firewall. Vale na próxima vez que um servidor se conectar."}}
     </details>
   </div></div>
   {{end}}

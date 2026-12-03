@@ -17,7 +17,44 @@ const (
 	PathListening = "/v1/listening"
 	PathHost      = "/v1/host"
 	PathHello     = "/v1/hello"
+
+	// PathExec runs a command as the apps' user and streams its output (see Remote.Exec).
+	PathExec      = "/v1/exec"
+	PathMkdir     = "/v1/file/mkdir"
+	PathRemoveAll = "/v1/file/removeall"
+	PathUser      = "/v1/user"
+	PathProject   = "/v1/project"
+	PathWireGuard = "/v1/wireguard"
 )
+
+// ExecErrTrailer is the HTTP trailer that carries the result of a command run through PathExec,
+// after its output: ExecOK or the error text. A missing trailer means the stream was cut.
+const (
+	ExecErrTrailer = "X-Exec-Error"
+	ExecOK         = "ok"
+)
+
+// Mkdir is the body of PathMkdir.
+type Mkdir struct {
+	Path  string `json:"path"`
+	Owner string `json:"owner,omitempty"`
+}
+
+// UserReq is the body of PathUser.
+type UserReq struct {
+	Name string `json:"name"`
+}
+
+// ProjectReq is the body of PathProject.
+type ProjectReq struct {
+	Src  string `json:"src"`
+	Root string `json:"root,omitempty"`
+}
+
+// WGReply is the answer of PathWireGuard.
+type WGReply struct {
+	PublicKey string `json:"public_key"`
+}
 
 // Args is the body of the systemctl routes.
 type Args struct {
@@ -37,10 +74,11 @@ type File struct {
 	Perm uint32 `json:"perm,omitempty"`
 }
 
-// Port is the body of the listening route.
+// Port is the body of the listening route. Host "" means 127.0.0.1.
 type Port struct {
-	Port      int   `json:"port"`
-	TimeoutMS int64 `json:"timeout_ms"`
+	Host      string `json:"host,omitempty"`
+	Port      int    `json:"port"`
+	TimeoutMS int64  `json:"timeout_ms"`
 }
 
 // HostReq is the body of the host route.

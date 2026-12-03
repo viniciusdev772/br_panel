@@ -43,8 +43,24 @@ func (f *fakeServer) UnitsInfo([]string) systemd.ServiceInfo { return systemd.Se
 func (f *fakeServer) Journal(units []string, n int) string {
 	return fmt.Sprintf("journal %v %d", units, n)
 }
-func (f *fakeServer) Host(string) sysinfo.HostStats                      { return sysinfo.HostStats{} }
-func (f *fakeServer) Listening(context.Context, int, time.Duration) bool { return true }
+func (f *fakeServer) Host(string) sysinfo.HostStats { return sysinfo.HostStats{} }
+func (f *fakeServer) Listening(_ context.Context, host string, port int, _ time.Duration) bool {
+	f.log(fmt.Sprintf("listening %s:%d", host, port))
+	return true
+}
+func (f *fakeServer) MkdirAll(p, owner string) error { f.log("mkdir " + p + " " + owner); return nil }
+func (f *fakeServer) RemoveAll(p string) error       { f.log("removeall " + p); return nil }
+func (f *fakeServer) EnsureUser(n string) error      { f.log("user " + n); return nil }
+func (f *fakeServer) Exec(_ context.Context, c node.Cmd, _ io.Writer) error {
+	f.log("exec " + c.Name + " " + strings.Join(c.Args, " "))
+	return nil
+}
+func (f *fakeServer) Project(string, string) (node.ProjectInfo, error) {
+	return node.ProjectInfo{}, nil
+}
+func (f *fakeServer) WireGuard(context.Context, node.WGConfig) (string, error) {
+	return "", nil
+}
 func (f *fakeServer) WriteFile(p string, b []byte, _ fs.FileMode) error {
 	f.mu.Lock()
 	f.files[p] = string(b)

@@ -1,6 +1,6 @@
 //go:build linux
 
-package deploy
+package node
 
 import (
 	"os"
@@ -9,10 +9,10 @@ import (
 	"syscall"
 )
 
-// killTree sends SIGKILL to every descendant of root (found through /proc, whatever session or
+// KillTree sends SIGKILL to every descendant of root (found through /proc, whatever session or
 // process group it is in) and then to root itself. The descendants are collected first, so a
 // process that dies cannot reparent the rest out of the search.
-func killTree(root int) {
+func KillTree(root int) {
 	children := map[int][]int{}
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
