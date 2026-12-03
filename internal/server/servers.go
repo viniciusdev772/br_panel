@@ -236,7 +236,7 @@ func (s *Server) handleServerDelete(w http.ResponseWriter, r *http.Request) {
 	old, _ := s.store.GetNode(name)
 	if apps, dbs := s.store.NodeApps(name); len(apps)+len(dbs) > 0 {
 		// Their units keep running there; forgetting the server would leave them out of reach.
-		msg = "Falha: o servidor ainda tem aplicações ou bancos (" + strings.Join(append(apps, dbs...), ", ") + "). Exclua-os antes de remover o servidor."
+		msg = "Falha: o servidor ainda tem aplicações ou bancos (" + strings.Join(append(apps, dbs...), ", ") + "). Use \"Esvaziar\" para movê-las para outro servidor ou exclua-as antes de remover este."
 	} else if err := s.store.DeleteNode(name); err != nil {
 		msg = "Falha: servidor não encontrado."
 	} else {
