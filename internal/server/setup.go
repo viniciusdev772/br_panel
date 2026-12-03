@@ -145,7 +145,7 @@ func readSettingsForm(r *http.Request, cur settings.Settings, setup bool) settin
 		}
 	}
 	if !setup {
-		for k, dst := range map[string]*string{"nginx_dir": &set.NginxDir, "acme_root": &set.AcmeRoot, "cert_dir": &set.CertDir, "unit_dir": &set.UnitDir, "db_user": &set.DBUser, "cluster_port": &set.ClusterPort, "wg_port": &set.WGPort} {
+		for k, dst := range map[string]*string{"nginx_dir": &set.NginxDir, "acme_root": &set.AcmeRoot, "cert_dir": &set.CertDir, "unit_dir": &set.UnitDir, "db_user": &set.DBUser, "cluster_port": &set.ClusterPort, "wg_port": &set.WGPort, "wg_mode": &set.WGMode, "wg_firewall": &set.WGFirewall} {
 			if r.PostForm.Has(k) {
 				*dst = v(k)
 			}
@@ -241,6 +241,9 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if set.NodeVersion != cur.NodeVersion && nodeenv.Available() {
 		s.node.Start() // installs the new version in the background and relinks node/npm
+	}
+	if set.WGModeN() != cur.WGModeN() || set.WGPortN() != cur.WGPortN() {
+		s.resyncNetwork() // the shape of the private network changed: every server gets its new peers
 	}
 	if passwordChanged { // end every session, including attackers', then keep this one
 		s.auth.RevokeAll()

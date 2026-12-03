@@ -80,6 +80,7 @@ func (c WGConfig) Validate() error {
 		return errors.New("servidores demais na rede privada")
 	}
 	seen := map[string]bool{}
+	var routed []netip.Prefix // two peers must never claim the same address
 	for _, peer := range c.Peers {
 		if !WGKeyOK(peer.PublicKey) {
 			return errors.New("chave pública de servidor inválida")
@@ -88,7 +89,7 @@ func (c WGConfig) Validate() error {
 			return errors.New("chave pública repetida na rede privada")
 		}
 		seen[peer.PublicKey] = true
-		if len(peer.AllowedIPs) == 0 || len(peer.AllowedIPs) > 4 {
+		if len(peer.AllowedIPs) == 0 || len(peer.AllowedIPs) > 254 {
 			return errors.New("endereços permitidos inválidos")
 		}
 		for _, a := range peer.AllowedIPs {
@@ -96,6 +97,12 @@ func (c WGConfig) Validate() error {
 			if err != nil || ap != ap.Masked() || ap.Bits() < WGNetwork.Bits() || !WGNetwork.Contains(ap.Addr()) {
 				return fmt.Errorf("endereço permitido fora da rede privada: %q", a)
 			}
+			for _, o := range routed {
+				if o.Overlaps(ap) {
+					return fmt.Errorf("endereço permitido repetido entre servidores: %q", a)
+				}
+			}
+			routed = append(routed, ap)
 		}
 		if peer.Keepalive < 0 || peer.Keepalive > 120 {
 			return errors.New("intervalo de keepalive inválido")

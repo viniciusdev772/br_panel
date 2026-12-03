@@ -81,6 +81,7 @@ type Hub struct {
 	mu       sync.Mutex
 	sessions map[string]*tunnel
 	remotes  map[string]*node.Remote
+	rtt      map[string]time.Duration // last heartbeat round trip per server
 }
 
 type tunnel struct {
@@ -270,9 +271,11 @@ func (h *Hub) heartbeat(name string, sess *yamux.Session, ip string) {
 	defer t.Stop()
 	for {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		start := time.Now()
 		hello, err := r.Hello(ctx)
 		cancel()
 		if err == nil {
+			h.setRTT(name, time.Since(start))
 			misses = 0
 			h.Reg.Seen(name, ip, hello)
 		} else if misses++; misses >= heartbeatMiss {
@@ -286,6 +289,22 @@ func (h *Hub) heartbeat(name string, sess *yamux.Session, ip string) {
 		case <-t.C:
 		}
 	}
+}
+
+func (h *Hub) setRTT(name string, d time.Duration) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.rtt == nil {
+		h.rtt = map[string]time.Duration{}
+	}
+	h.rtt[name] = d
+}
+
+// RTT is the round trip of the server's last heartbeat through the tunnel (0 = none yet).
+func (h *Hub) RTT(name string) time.Duration {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.rtt[name]
 }
 
 // Online reports whether the server's agent has a tunnel open right now.
