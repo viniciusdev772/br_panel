@@ -122,11 +122,15 @@ export function MailRecords({ app, mail, onChanged, onRecheck }: { app: AppDetai
               <span role="cell" className="font-mono font-semibold">
                 {r.type}
               </span>
-              <span role="cell" className="flex min-w-0 items-start gap-1">
-                <code className="min-w-0 flex-1 break-all select-all">{r.name}</code>
-                <CopyIcon value={r.name} label={`Copiar o nome ${r.name}`} />
+              <span role="cell" className="flex min-w-0 flex-col">
+                <span className="mt-1 text-[11px] font-semibold text-muted sm:hidden">Nome</span>
+                <span className="flex items-start gap-1">
+                  <code className="min-w-0 flex-1 break-all select-all">{r.name}</code>
+                  <CopyIcon value={r.name} label={`Copiar o nome ${r.name}`} />
+                </span>
               </span>
               <span role="cell" className="flex min-w-0 flex-col gap-1">
+                <span className="text-[11px] font-semibold text-muted sm:hidden">Valor</span>
                 <span className="flex items-start gap-1">
                   <code className="min-w-0 flex-1 break-all select-all">{valueOf(r)}</code>
                   <CopyIcon value={r.type === "SRV" ? `${r.priority ?? 0} ${r.value}` : r.value} label={`Copiar o valor do registro ${r.type}`} />

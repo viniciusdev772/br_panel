@@ -266,7 +266,7 @@ function PTRRequest({ mail, check }: { mail: MailView; check: MailCheck }) {
     <div className="flex flex-col gap-2">
       <p className="text-[13px] font-semibold">Texto pronto para pedir ao provedor{check.provider ? ` (${check.provider.name})` : ""}</p>
       <CopyBox value={text} />
-      {check.provider?.ptr_link && (
+      {check.provider?.ptr_link && !check.items.some((i) => i.id === "ptr" && i.link === check.provider?.ptr_link) && (
         <a href={check.provider.ptr_link} target="_blank" rel="noopener noreferrer" className="inline-flex w-fit items-center gap-1 text-[13px] font-medium text-accent no-underline hover:underline">
           Abrir o lugar do provedor para pedir
           <ExternalLink className="size-3.5" aria-hidden="true" />

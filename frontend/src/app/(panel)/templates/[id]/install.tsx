@@ -172,8 +172,8 @@ function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
               return (
                 <TextField key={f.name} name={f.name} type={pass ? "password" : "text"} value={fieldValue(f)} onChange={(v) => setAnswer(f.name, v)} autoComplete={pass ? "new-password" : "off"} minLength={f.min || undefined}>
                   <Label>{f.label}</Label>
-                  <Input placeholder={pass ? "Deixe em branco para o painel criar uma" : undefined} />
-                  <Description>{pass && !/em branco/i.test(f.hint ?? "") ? `Em branco, o painel gera uma senha forte e a mostra no projeto.${f.hint ? " " + f.hint : ""}` : f.hint}</Description>
+                  <Input placeholder={pass && !f.optional ? "Deixe em branco para o painel criar uma" : undefined} />
+                  <Description>{pass && !f.optional && !/em branco/i.test(f.hint ?? "") ? `Em branco, o painel gera uma senha forte e a mostra no projeto.${f.hint ? " " + f.hint : ""}` : f.hint}</Description>
                 </TextField>
               );
   };
@@ -336,10 +336,7 @@ function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
                       <Checkbox.Control>
                         <Checkbox.Indicator />
                       </Checkbox.Control>
-                      <Label>
-                        {f.label}
-                        {tpl.public_ports?.length ? ` (portas ${tpl.public_ports.join(", ")})` : ""}
-                      </Label>
+                      <Label>{f.label}</Label>
                     </Checkbox.Content>
                   </Checkbox>
                 </Alert.Content>
