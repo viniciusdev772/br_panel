@@ -264,6 +264,9 @@ func (d *Deployer) envPairs(a store.App) ([][2]string, error) {
 		return nil, err
 	}
 	dbs := d.Store.ListDatabases()
+	if err := d.exposeRefs(a); err != nil {
+		return nil, err
+	}
 	target := dbengine.TargetForNode(a.Node, d.Store.ListNodes())
 	var unknown []string
 	for i := range kv {

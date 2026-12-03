@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"io"
 	"net"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/viniciusdev772/br_panel/internal/agent"
+	"github.com/viniciusdev772/br_panel/internal/dbengine"
 	"github.com/viniciusdev772/br_panel/internal/githubapp"
 	"github.com/viniciusdev772/br_panel/internal/node"
 	"github.com/viniciusdev772/br_panel/internal/settings"
@@ -229,6 +231,59 @@ func TestRemoteAppRefusesDatabaseItCannotReach(t *testing.T) {
 	env, err := d.buildEnv(local, false)
 	if err != nil || !slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "DATABASE_URL=postgres") }) {
 		t.Fatalf("neste servidor a referência continua resolvida: %v %v", err, env)
+	}
+}
+
+// Once the server is in the private network, the database of the panel's server is opened to it:
+// a forwarder on 10.77.0.1 (the panel's address there) hands the connection to loopback, and the
+// reference resolves to that address.
+func TestRemoteAppReachesTheDatabaseOfThePanelServer(t *testing.T) {
+	d, st, _, _ := remoteDeployer(t)
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	set := d.Settings()
+	m := dbengine.New(st, d.Paths.Data, d.Settings)
+	m.Proxyd = "/usr/lib/systemd/systemd-socket-proxyd"
+	d.DBs = m
+	if err := st.CreateDatabase(store.Database{Name: "pg", Kind: "postgres", Port: 5432, Username: "u", Password: "senha-de-exemplo", DBName: "app"}); err != nil {
+		t.Fatal(err)
+	}
+	remote := store.App{Name: "api", Port: 3001, Node: "srv2", Env: "DATABASE_URL=${{pg.URL}}"}
+
+	// Not in the private network yet: still refused, naming the reference.
+	if _, err := d.buildEnv(remote, false); err == nil || !strings.Contains(err.Error(), "rede privada") {
+		t.Fatalf("sem WireGuard: %v", err)
+	}
+	if _, err := st.AssignWGIP("srv2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetNodeWGKey("srv2", base64.StdEncoding.EncodeToString(make([]byte, 32))); err != nil {
+		t.Fatal(err)
+	}
+	env, err := d.buildEnv(remote, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "DATABASE_URL=postgresql://u:senha-de-exemplo@10.77.0.1:5432/app"
+	if !slices.Contains(env, want) {
+		t.Fatalf("a referência deveria apontar para o endereço do painel na rede privada: %v", env)
+	}
+	if _, err := os.Stat(filepath.Join(set.UnitDir, "brpanelfwdw-pg.socket")); err != nil {
+		t.Errorf("o repasse na rede privada deveria existir: %v", err)
+	}
+	// An app of this server keeps loopback and opens nothing.
+	if err := st.CreateDatabase(store.Database{Name: "so-aqui", Kind: "redis", Port: 6380, Password: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	local := store.App{Name: "web", Port: 3002, Env: "R=${{so-aqui.URL}}"}
+	if _, err := d.buildEnv(local, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(set.UnitDir, "brpanelfwdw-so-aqui.socket")); err == nil {
+		t.Error("app deste servidor não abre o banco para a rede privada")
 	}
 }
 
