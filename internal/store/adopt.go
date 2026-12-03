@@ -25,3 +25,20 @@ func (s *Store) NameTaken(name string) bool {
 	_, ok := s.GetDatabase(name)
 	return ok
 }
+
+// RevokeInvites deletes the pending invitations made for the server called node and reports how
+// many there were; the commands already handed out stop working at once.
+func (s *Store) RevokeInvites(node string) int {
+	res, err := s.db.Exec(`DELETE FROM node_invites WHERE node = ?`, node)
+	if err != nil {
+		return 0
+	}
+	n, _ := res.RowsAffected()
+	return int(n)
+}
+
+// RevokeInviteHash deletes one invitation by the hash of its token (an installation that failed
+// revokes the invitation it created, so no usable command is left behind).
+func (s *Store) RevokeInviteHash(hash string) {
+	_, _ = s.db.Exec(`DELETE FROM node_invites WHERE hash = ?`, hash)
+}

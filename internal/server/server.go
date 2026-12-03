@@ -77,6 +77,7 @@ type Server struct {
 	hubMu    sync.Mutex             // guards hub and hubOn
 	hub      *cluster.Hub           // the other servers; nil until the first invitation (docs/adr/0010)
 	hubOn    bool                   // the agents' listener is open
+	agentDL  *agentFetcher          // agent programs per processor (agentdl.go); built on first use
 	remote   remoteCache            // last state of the apps on other servers (overview)
 	runCtx   context.Context        // lives as long as Run: background work started by a request uses it
 	detectIP func() (string, error) // the interface IPv4 when public; tests replace it
@@ -353,6 +354,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/databases/{name}/access", s.protected(s.handleAPIDBAccess))
 	mux.HandleFunc("GET /api/v1/databases/{name}/stats", s.protected(s.handleAPIDBStats))
 	mux.HandleFunc("POST /servers/invite", s.protected(s.handleServerInvite))
+	mux.HandleFunc("POST /servers/invites/{name}/revoke", s.protected(s.handleInviteRevoke))
 	mux.HandleFunc("POST /servers/ssh/check", s.protected(s.handleSSHCheck))
 	mux.HandleFunc("POST /servers/ssh/install", s.protected(s.handleSSHInstall))
 	mux.HandleFunc("POST /servers/{name}/delete", s.protected(s.handleServerDelete))

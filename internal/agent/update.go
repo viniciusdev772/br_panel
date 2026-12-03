@@ -26,6 +26,12 @@ var restartDelay = time.Second
 // swaps target atomically (rename, which is safe for a running program) and calls restart shortly
 // after returning. A wrong checksum or a failed download leaves the current program untouched.
 func UpdateFunc(cfg Config, target string, restart func()) func(ctx context.Context, sha string) error {
+	return UpdateFuncGuarded(cfg, target, restart, nil)
+}
+
+// UpdateFuncGuarded is UpdateFunc that keeps the old program as <target>.prev and calls arm after
+// the swap (see rollback.go); when arm fails the old program is put back and the update fails.
+func UpdateFuncGuarded(cfg Config, target string, restart func(), arm func() error) func(ctx context.Context, sha string) error {
 	return func(ctx context.Context, sha string) error {
 		want, err := hex.DecodeString(sha)
 		if err != nil || len(want) != sha256.Size {
@@ -68,8 +74,21 @@ func UpdateFunc(cfg Config, target string, restart func()) func(ctx context.Cont
 		if err := os.Chmod(tmp.Name(), 0o755); err != nil {
 			return err
 		}
+		hadOld := false
+		if _, err := os.Stat(target); err == nil {
+			if err := keepPrev(target); err != nil {
+				return fmt.Errorf("guardando o agente atual para rollback: %w", err)
+			}
+			hadOld = true
+		}
 		if err := os.Rename(tmp.Name(), target); err != nil {
 			return err
+		}
+		if arm != nil && hadOld {
+			if err := arm(); err != nil {
+				_ = os.Rename(target+".prev", target) // no safety net: do not leave the new one in place
+				return err
+			}
 		}
 		if restart != nil {
 			time.AfterFunc(restartDelay, restart)

@@ -35,6 +35,8 @@ const inviteLife = time.Hour
 type clusterReg struct {
 	st          *store.Store
 	panelDomain func() string // the panel's own domain, which no app may take (adoption)
+	dataDir     string        // the panel's data folder, which no storage entry may touch
+	unitDir     func() string // folder of the generated systemd units (adopted units are not rewritten)
 }
 
 func (c clusterReg) RedeemInvite(hash string) (string, error) { return c.st.RedeemInvite(hash) }
@@ -86,9 +88,9 @@ func (s *Server) startHub(ctx context.Context) error {
 		}
 		set := s.settings()
 		s.hub = &cluster.Hub{
-			ID: id, Reg: clusterReg{st: s.store, panelDomain: func() string { return s.settings().PanelDomain }}, Version: cli.Version,
+			ID: id, Reg: clusterReg{st: s.store, dataDir: s.cfg.DataDir, panelDomain: func() string { return s.settings().PanelDomain }, unitDir: func() string { return s.settings().UnitDir }}, Version: cli.Version,
 			Roots:  []string{s.cfg.DataDir, set.UnitDir},
-			Binary: agentBinary,
+			Binary: s.agentFetcher().Binary,
 			Locked: s.auth.Locked, Fail: s.auth.Fail,
 			OnConnect: s.onAgentConnect,
 		}
@@ -109,19 +111,6 @@ func (s *Server) startHub(ctx context.Context) error {
 		s.hubMu.Unlock()
 	}()
 	return nil
-}
-
-// agentBinary is the program sent to a new server: this very executable when the processor
-// matches (agent and panel are the same binary, so they never disagree on the protocol).
-func agentBinary(arch string) (io.ReadCloser, error) {
-	if arch != runtime.GOARCH {
-		return nil, fmt.Errorf("o painel roda em %s e só envia o agente para %s; para %s, instale o binário brpanel-linux-%s da release como /usr/local/bin/brpanel-agent", runtime.GOARCH, runtime.GOARCH, arch, arch)
-	}
-	exe, err := os.Executable()
-	if err != nil {
-		return nil, err
-	}
-	return os.Open(exe)
 }
 
 // panelHost is the address new servers use to reach this one: the public IP in the settings, the
