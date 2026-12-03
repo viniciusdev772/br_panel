@@ -363,6 +363,9 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /apps/{name}/{action}", s.protected(s.handleAction))
 	// interface nova: assistente "Novo projeto" (só leitura; cria pela mesma POST /apps)
 	mux.HandleFunc("GET /api/v1/new-project", s.protected(s.handleNewProjectInfo))
+	// interface nova: página do projeto (só leitura; os valores das variáveis só em /secrets)
+	mux.HandleFunc("GET /api/v1/apps/{name}", s.protected(s.handleAPIAppDetail))
+	mux.HandleFunc("GET /api/v1/apps/{name}/secrets", s.protected(s.handleAPIAppSecrets))
 	mux.Handle("GET /app/", s.app.handler()) // public static files: every screen asks /api/v1/session first
 	mux.HandleFunc("GET /api/v1/session", s.handleSession)
 	mux.HandleFunc("GET /api/v1/events", s.protected(s.handleEvents))
