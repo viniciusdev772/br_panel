@@ -6,6 +6,7 @@ import { useState } from "react";
 import { FormError } from "@/components/form-error";
 import { act, errorText, getJSON } from "@/lib/api";
 import { bytes } from "@/lib/format";
+import { ScheduleField } from "./schedule";
 import { Confirm, Done, Section, useRun, type Backup, type DBDetail } from "../shared";
 
 type Remote = { file: string; size: number; time: string; local: boolean };
@@ -39,31 +40,13 @@ export function BackupsTab({ db, refresh }: { db: DBDetail; refresh: () => unkno
       <Done message={done} />
 
       <Section title="Backup automático" help="O painel faz a cópia sozinho, sem você lembrar.">
-        <Select
-          className="max-w-[260px]"
-          aria-label="Frequência do backup automático"
+        <ScheduleField
+          key={db.schedule}
+          label="Frequência do backup automático"
           value={db.schedule}
-          onChange={(v) => run("schedule", () => act(`${base}/schedule`, { schedule: String(v) }), "Agendamento salvo.")}
-        >
-          <Select.Trigger>
-            <Select.Value />
-            <Select.Indicator />
-          </Select.Trigger>
-          <Select.Popover>
-            <ListBox>
-              {[
-                ["off", "Desligado"],
-                ["daily", "Todo dia"],
-                ["weekly", "Toda semana"],
-              ].map(([id, label]) => (
-                <ListBox.Item key={id} id={id} textValue={label}>
-                  {label}
-                  <ListBox.ItemIndicator />
-                </ListBox.Item>
-              ))}
-            </ListBox>
-          </Select.Popover>
-        </Select>
+          pending={busy === "schedule"}
+          onSave={(v) => run("schedule", () => act(`${base}/schedule`, { schedule: v }), "Agendamento salvo.")}
+        />
       </Section>
 
       <Destination db={db} base={base} run={run} />

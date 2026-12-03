@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -305,8 +304,8 @@ func (s *Server) handleDBAction(w http.ResponseWriter, r *http.Request) {
 		flash("Restauração iniciada: os dados atuais serão substituídos.", "backups")
 	case "schedule":
 		v := r.PostFormValue("schedule")
-		if v != "off" && v != "daily" && v != "weekly" {
-			fail(errors.New("agendamento inválido"), "backups")
+		if _, err := validate.BackupSchedule(v); err != nil {
+			fail(err, "backups")
 			return
 		}
 		if err := s.store.SetDatabaseSchedule(d.Name, v); err != nil {

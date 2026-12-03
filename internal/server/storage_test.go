@@ -77,6 +77,15 @@ func TestAppStorageRoutes(t *testing.T) {
 	if w := do(h, "POST", "/apps/web/volume-schedule", url.Values{"csrf": {csrf}, "schedule": {"hourly"}}, c); !strings.Contains(w.Header().Get("Location"), "Falha") {
 		t.Errorf("agendamento inválido deveria falhar: %s", w.Header().Get("Location"))
 	}
+	if w := do(h, "POST", "/apps/web/volume-schedule", url.Values{"csrf": {csrf}, "schedule": {"daily@3:00"}}, c); !strings.Contains(w.Header().Get("Location"), "Falha") {
+		t.Errorf("hora mal formada deveria falhar: %s", w.Header().Get("Location"))
+	}
+	if w := do(h, "POST", "/apps/web/volume-schedule", url.Values{"csrf": {csrf}, "schedule": {"daily@03:00"}}, c); w.Code != http.StatusSeeOther {
+		t.Errorf("agendar com hora: %d", w.Code)
+	}
+	if got := s.store.VolumeBackup("web"); got != "daily@03:00" {
+		t.Errorf("agendamento com hora = %q", got)
+	}
 	if w := do(h, "POST", "/apps/web/volume-schedule", url.Values{"csrf": {csrf}, "schedule": {"daily"}}, c); w.Code != http.StatusSeeOther {
 		t.Errorf("agendar: %d", w.Code)
 	}

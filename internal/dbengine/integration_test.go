@@ -190,10 +190,10 @@ func TestIntegrationPostgres(t *testing.T) {
 	if err := waitTCP(ctx, fmt.Sprintf("127.0.0.1:%d", nd.Port), 30*time.Second); err != nil {
 		t.Fatal(err)
 	}
-	if out, _ := exec.Command("ss", "-ltn").Output(); !strings.Contains(string(out), fmt.Sprintf("0.0.0.0:%d", nd.Port)) {
+	if !listensOnAllIPv4(nd.Port) {
 		unit, _ := os.ReadFile(m.unitFile("pg"))
 		ps, _ := exec.Command("sh", "-c", "ps -eo pid,args | grep '[p]ostgres -D'").Output()
-		t.Errorf("deveria escutar em 0.0.0.0:%d\n%s\nunit:\n%s\nps:\n%s", nd.Port, out, unit, ps)
+		t.Errorf("deveria escutar em 0.0.0.0:%d\nunit:\n%s\nps:\n%s", nd.Port, unit, ps)
 	}
 	hba, _ := os.ReadFile(filepath.Join(m.Instance(nd).DataDir(), "pg_hba.conf"))
 	if !strings.Contains(string(hba), "0.0.0.0/0") {

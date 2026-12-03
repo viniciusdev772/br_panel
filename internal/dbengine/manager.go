@@ -833,12 +833,14 @@ func (m *Manager) RunScheduler(ctx context.Context) {
 
 func (m *Manager) scheduledBackups(now time.Time) {
 	for _, d := range m.Store.ListDatabases() {
-		interval := map[string]time.Duration{"daily": 24 * time.Hour, "weekly": 7 * 24 * time.Hour}[d.BackupSchedule]
-		if interval == 0 || d.Status != store.DBReady || m.State(d) != "active" {
+		if d.BackupSchedule == "" || d.BackupSchedule == "off" || d.Status != store.DBReady || m.State(d) != "active" {
 			continue
 		}
-		b := m.Backups(d.Name)
-		if len(b) > 0 && now.Sub(b[0].Time) < interval-time.Hour {
+		var last time.Time
+		if b := m.Backups(d.Name); len(b) > 0 {
+			last = b[0].Time
+		}
+		if !validate.BackupDue(d.BackupSchedule, last, now) {
 			continue
 		}
 		_ = m.Backup(d.Name, "agendado")
