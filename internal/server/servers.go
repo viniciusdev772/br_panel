@@ -52,6 +52,14 @@ func (c clusterReg) Known(fp string) (string, bool) {
 	return n.Name, ok
 }
 
+func (c clusterReg) Renewed(name, oldFP, newFP string) error {
+	err := c.st.RenewNode(name, oldFP, newFP)
+	if err == nil {
+		c.st.AddEvent("app", name, "Certificado do agente renovado")
+	}
+	return err
+}
+
 func (c clusterReg) Seen(name, ip string, h node.Hello) {
 	c.st.TouchNode(name, ip, h.Hostname, h.Version, time.Now())
 }

@@ -184,6 +184,14 @@ func readPair(certPath, keyPath string) (*x509.Certificate, ed25519.PrivateKey, 
 // SignAgent signs a client certificate for the server called name from its certificate request,
 // after checking the request's own signature (the agent proves it holds the private key).
 func (id *Identity) SignAgent(name string, csrDER []byte) ([]byte, error) {
+	return id.SignAgentFor(name, csrDER, 0)
+}
+
+// SignAgentFor is SignAgent with an explicit validity (zero means ClientCertLife).
+func (id *Identity) SignAgentFor(name string, csrDER []byte, life time.Duration) ([]byte, error) {
+	if life <= 0 {
+		life = ClientCertLife
+	}
 	csr, err := x509.ParseCertificateRequest(csrDER)
 	if err != nil {
 		return nil, fmt.Errorf("pedido de certificado inválido: %w", err)
@@ -197,7 +205,7 @@ func (id *Identity) SignAgent(name string, csrDER []byte) ([]byte, error) {
 	now := time.Now()
 	tpl := &x509.Certificate{
 		SerialNumber: serial(), Subject: pkix.Name{CommonName: name},
-		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(ClientCertLife),
+		NotBefore: now.Add(-min(time.Hour, life/100)), NotAfter: now.Add(life),
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 	}
 	return x509.CreateCertificate(rand.Reader, tpl, id.ca, csr.PublicKey, id.caKey)

@@ -34,6 +34,9 @@ type Registry interface {
 	Known(fp string) (string, bool)
 	// Seen records a successful heartbeat.
 	Seen(name, ip string, hello node.Hello)
+	// Renewed swaps the fingerprint of the server called name from oldFP to newFP in one step; it
+	// fails when oldFP is no longer the current one (a concurrent renewal or a removal).
+	Renewed(name, oldFP, newFP string) error
 }
 
 // JoinRequest is what an agent sends with its invitation.
@@ -72,6 +75,8 @@ type Hub struct {
 	// OnConnect runs, in a goroutine of its own, every time a server's tunnel opens: the panel sets
 	// up the private network then (the agent's address and key may have changed while it was away).
 	OnConnect func(name string)
+	// CertLife is how long a certificate signed here lasts; zero means ClientCertLife. Tests shorten it.
+	CertLife time.Duration
 
 	mu       sync.Mutex
 	sessions map[string]*tunnel
@@ -120,6 +125,7 @@ func (h *Hub) Handler() http.Handler {
 	mux.HandleFunc("GET /agent/install.sh", h.handleScript)
 	mux.HandleFunc("GET /agent/brpanel-agent", h.handleBinary)
 	mux.HandleFunc("POST /join", h.handleJoin)
+	mux.HandleFunc("POST "+PathRenew, h.handleRenew)
 	mux.HandleFunc("GET /tunnel", h.handleTunnel)
 	return mux
 }
@@ -155,7 +161,7 @@ func (h *Hub) handleJoin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Convite inválido, já usado ou vencido. Gere outro no painel.", http.StatusForbidden)
 		return
 	}
-	cert, err := h.ID.SignAgent(name, req.CSR)
+	cert, err := h.ID.SignAgentFor(name, req.CSR, h.CertLife)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return

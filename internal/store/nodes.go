@@ -152,6 +152,19 @@ func (s *Store) TouchNode(name, ip, hostname, version string, seen time.Time) {
 		ip, ip, hostname, version, seen.Unix(), name)
 }
 
+// RenewNode replaces the certificate fingerprint of a server in one statement: it only succeeds
+// while oldFP is still the current one, so a removed server or a concurrent renewal cannot win.
+func (s *Store) RenewNode(name, oldFP, newFP string) error {
+	res, err := s.db.Exec(`UPDATE nodes SET cert_fp = ? WHERE name = ? AND cert_fp = ?`, newFP, name, oldFP)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
 // NodeByFP finds the server whose agent holds the certificate with this fingerprint.
 func (s *Store) NodeByFP(fp string) (Node, bool) {
 	return s.nodeWhere(`cert_fp = ?`, fp)
