@@ -275,12 +275,6 @@ func (s *Server) handleDBAction(w http.ResponseWriter, r *http.Request) {
 			msg += " Faça um novo deploy de: " + strings.Join(used, ", ") + "."
 		}
 		flash(msg, "conectar")
-	case "public":
-		if err := s.dbm.SetPublic(d.Name, r.PostFormValue("public") == "on"); err != nil {
-			fail(err, "configuracoes")
-			return
-		}
-		flash("Acesso externo atualizado.", "configuracoes")
 	case "forward-on":
 		if err := s.dbm.EnableForward(d.Name); err != nil {
 			fail(err, "configuracoes")

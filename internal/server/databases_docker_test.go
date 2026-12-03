@@ -119,7 +119,7 @@ func TestCreateDockerDatabaseThroughTheForm(t *testing.T) {
 
 	// public toggle recreates the container with the new publish address
 	creates := len(fake.CallsTo("POST /containers/create"))
-	pub := url.Values{"csrf": {csrf}, "public": {"on"}}
+	pub := url.Values{"csrf": {csrf}, "public": {"on"}, "any_ip": {"on"}}
 	if w := do(h, "POST", "/databases/cache/public", pub, c); w.Code != http.StatusSeeOther || strings.Contains(w.Header().Get("Location"), "Falha") {
 		t.Fatalf("público: %d %s", w.Code, w.Header().Get("Location"))
 	}
