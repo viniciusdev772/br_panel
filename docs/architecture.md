@@ -174,6 +174,8 @@ Receitas Docker: `Template.Docker` (`DockerPreset`: imagem com `{{version}}` ou 
 | `GET /apps/{name}/metrics?range=1h\|6h\|24h` | sessão | JSON de CPU/RAM e status |
 | `GET /api/overview` | sessão | JSON do canvas (host, recursos, atividade) |
 | `GET /app/…` | — (cada tela pede a sessão) | Interface nova (`web/app/`, ADR 0009): HTML com CSP por hash, `_next/static` com cache imutável, `apps/<nome>` servido pela página-modelo `apps/_` |
+| `GET /api/v1/apps/{name}` | sessão | Interface nova: detalhe do projeto (como acessar, pastas, cópias, destinos, versões, tarefas, domínios com SSL, URL de CI), sem valores de variáveis |
+| `GET /api/v1/apps/{name}/secrets` | sessão | Texto das variáveis e logins secretos; `Cache-Control: no-store`, só ao mostrar |
 | `GET /api/v1/database-kinds` | sessão | Interface nova: tipos de banco com estado de instalação, Docker e nome sugerido |
 | `GET /api/v1/databases/{name}` | sessão | Interface nova: detalhe do banco sem segredos (conexão, backups, repasse, destinos) |
 | `GET /api/v1/databases/{name}/secrets` | sessão | Senha, URLs de conexão e console; `Cache-Control: no-store`, chamado só ao mostrar ou copiar |
