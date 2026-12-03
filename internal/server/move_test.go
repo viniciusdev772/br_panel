@@ -71,7 +71,7 @@ func TestDrainMovesWhatCanMoveAndExplainsTheRest(t *testing.T) {
 		}
 	}
 	mk(store.App{Name: "web", Port: 3101})
-	mk(store.App{Name: "dk", Port: 3102, Runtime: store.RuntimeDocker, Docker: store.DockerSpec{Source: "image", Image: "nginx:alpine"}})
+	mk(store.App{Name: "dk", Port: 3102, Runtime: store.RuntimeDocker, Docker: store.DockerSpec{Source: "compose", ComposeInline: "services: {}"}})
 	mk(store.App{Name: "vol", Port: 3103})
 	if _, err := s.store.AddMount(store.Mount{App: "vol", Name: "dados", Kind: store.MountVolume, Target: "data"}); err != nil {
 		t.Fatal(err)

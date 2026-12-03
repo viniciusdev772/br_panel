@@ -45,9 +45,9 @@ func TestAppServerField(t *testing.T) {
 		return f
 	}
 	for name, extra := range map[string]url.Values{
-		"servidor inexistente":       {"node": {"srv9"}},
-		"servidor com injeção":       {"node": {"srv2;rm -rf /"}},
-		"docker construído em outro": {"node": {"srv2"}, "runtime": {"docker"}, "docker_form": {"1"}, "docker_source": {"dockerfile"}},
+		"servidor inexistente":    {"node": {"srv9"}},
+		"servidor com injeção":    {"node": {"srv2;rm -rf /"}},
+		"docker compose em outro": {"node": {"srv2"}, "runtime": {"docker"}, "docker_form": {"1"}, "docker_source": {"compose"}},
 	} {
 		if w := do(h, "POST", "/apps", form(extra), c); w.Code != http.StatusUnprocessableEntity {
 			t.Errorf("%s: deveria ser recusado: %d", name, w.Code)

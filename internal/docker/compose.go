@@ -51,6 +51,10 @@ func (s ComposeSpec) validate() error {
 	return s.validateArgs()
 }
 
+// Validate reports whether the spec is acceptable (project name, absolute paths, a known
+// subcommand with allowlisted flags): the agent of another server asks it before it answers.
+func (s ComposeSpec) Validate() error { return s.validate() }
+
 // composeSubcommands are the subcommands the panel runs; anything else is refused.
 var composeSubcommands = map[string]bool{
 	"up": true, "down": true, "stop": true, "start": true, "restart": true, "ps": true, "logs": true,
@@ -131,6 +135,13 @@ func (c *Client) ComposeRun(ctx context.Context, log io.Writer, spec ComposeSpec
 	if err := spec.validate(); err != nil {
 		return err
 	}
+	if c.Remote() {
+		r := c.remoteCLI()
+		if r == nil {
+			return ErrRemoteCLI
+		}
+		return r.Compose(ctx, log, spec)
+	}
 	cfgDir, cleanup, err := c.tempConfig(spec.Auth)
 	if err != nil {
 		return err
@@ -148,14 +159,26 @@ func (c *Client) ComposeConfig(ctx context.Context, log io.Writer, spec ComposeS
 	if err := spec.validate(); err != nil {
 		return nil, err
 	}
-	cfgDir, cleanup, err := c.tempConfig(nil)
-	if err != nil {
-		return nil, err
-	}
-	defer cleanup()
 	var out bytes.Buffer
-	if err := execx.RunOpts(ctx, log, execx.Opts{Dir: spec.Dir, Env: c.cliEnv(cfgDir), Capture: &out}, c.binary(), spec.argv(false)...); err != nil {
-		return nil, err
+	if c.Remote() {
+		r := c.remoteCLI()
+		if r == nil {
+			return nil, ErrRemoteCLI
+		}
+		b, err := r.ComposeOut(ctx, log, spec, "config")
+		if err != nil {
+			return nil, err
+		}
+		out.Write(b)
+	} else {
+		cfgDir, cleanup, err := c.tempConfig(nil)
+		if err != nil {
+			return nil, err
+		}
+		defer cleanup()
+		if err := execx.RunOpts(ctx, log, execx.Opts{Dir: spec.Dir, Env: c.cliEnv(cfgDir), Capture: &out}, c.binary(), spec.argv(false)...); err != nil {
+			return nil, err
+		}
 	}
 	var model map[string]any
 	if err := json.Unmarshal(out.Bytes(), &model); err != nil {
@@ -166,6 +189,14 @@ func (c *Client) ComposeConfig(ctx context.Context, log io.Writer, spec ComposeS
 
 // ComposeVersion returns `docker compose version --short` ("5.7.1", "2.24.6").
 func (c *Client) ComposeVersion(ctx context.Context) (string, error) {
+	if c.Remote() {
+		r := c.remoteCLI()
+		if r == nil {
+			return "", ErrRemoteCLI
+		}
+		v, err := r.Version(ctx, "compose")
+		return strings.TrimPrefix(v, "v"), err
+	}
 	v, err := c.cliOutput(ctx, "compose", "version", "--short")
 	if err != nil {
 		return "", err
@@ -175,6 +206,13 @@ func (c *Client) ComposeVersion(ctx context.Context) (string, error) {
 
 // BuildxVersion returns the first line of `docker buildx version` ("" and an error when absent).
 func (c *Client) BuildxVersion(ctx context.Context) (string, error) {
+	if c.Remote() {
+		r := c.remoteCLI()
+		if r == nil {
+			return "", ErrRemoteCLI
+		}
+		return r.Version(ctx, "buildx")
+	}
 	v, err := c.cliOutput(ctx, "buildx", "version")
 	if err != nil {
 		return "", err
@@ -251,6 +289,17 @@ func (c *Client) ComposePS(ctx context.Context, log io.Writer, spec ComposeSpec)
 	if err := spec.validate(); err != nil {
 		return nil, err
 	}
+	if c.Remote() {
+		r := c.remoteCLI()
+		if r == nil {
+			return nil, ErrRemoteCLI
+		}
+		b, err := r.ComposeOut(ctx, log, spec, "ps")
+		if err != nil {
+			return nil, err
+		}
+		return parseComposePS(b)
+	}
 	cfgDir, cleanup, err := c.tempConfig(nil)
 	if err != nil {
 		return nil, err
@@ -260,25 +309,7 @@ func (c *Client) ComposePS(ctx context.Context, log io.Writer, spec ComposeSpec)
 	if err := execx.RunOpts(ctx, log, execx.Opts{Dir: spec.Dir, Env: c.cliEnv(cfgDir), Capture: &out}, c.binary(), spec.argv(false)...); err != nil {
 		return nil, err
 	}
-	raw := bytes.TrimSpace(out.Bytes())
-	var list []ComposePSEntry
-	if len(raw) > 0 && raw[0] == '[' {
-		if err := json.Unmarshal(raw, &list); err != nil {
-			return nil, fmt.Errorf("saída inválida de `docker compose ps`: %w", err)
-		}
-		return list, nil
-	}
-	for _, line := range bytes.Split(raw, []byte("\n")) { // older releases print one object per line
-		if len(bytes.TrimSpace(line)) == 0 {
-			continue
-		}
-		var e ComposePSEntry
-		if err := json.Unmarshal(line, &e); err != nil {
-			return nil, fmt.Errorf("saída inválida de `docker compose ps`: %w", err)
-		}
-		list = append(list, e)
-	}
-	return list, nil
+	return parseComposePS(out.Bytes())
 }
 
 // ComposeLogs writes the last lines of every service to log (used to explain a failed start).

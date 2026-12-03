@@ -16,12 +16,7 @@ const generatedDockerfile = "Dockerfile.brpanel"
 
 // autoReadFiles are the checkout files the generator reads. The repository is hostile and the
 // panel reads as root, so none of them may be a symbolic link.
-var autoReadFiles = []string{
-	"package.json", "pnpm-lock.yaml", "yarn.lock", "bun.lockb", "bun.lock", "package-lock.json", "npm-shrinkwrap.json",
-	".yarnrc.yml", ".nvmrc", ".node-version", "go.mod", "go.work", "Cargo.toml", "Cargo.lock", "requirements.txt",
-	"pyproject.toml", "Pipfile", ".python-version", "runtime.txt", "Gemfile", "Gemfile.lock", ".ruby-version",
-	"composer.json", "composer.lock", "Procfile", "brpanel.json", ".dockerignore",
-}
+var autoReadFiles = detect.AutoReadFiles
 
 // dockerOptions are the generator options of an app.
 func (d *Deployer) dockerOptions(a store.App) detect.DockerfileOptions {

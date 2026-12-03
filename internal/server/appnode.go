@@ -43,9 +43,15 @@ func (s *Server) checkAppNode(a store.App, old *store.App) error {
 		return fmt.Errorf("o servidor %q não existe; veja a lista em Servidores", a.Node)
 	}
 	if a.IsDocker() {
-		// The containers run through the agent's Docker proxy: no apps user is needed, but only the
-		// ready-made image source works (see deploy/docker_remote.go).
-		return s.dep.CheckRemoteDocker(a)
+		// The containers run through the agent's Docker proxy. An image needs no apps user; a
+		// build clones the repository there, as that user (see deploy/docker_remote.go).
+		if err := s.dep.CheckRemoteDocker(a); err != nil {
+			return err
+		}
+		if a.Docker.NeedsRepo() && s.settings().AppUser == "" {
+			return errors.New("construir a imagem em outro servidor exige o usuário das apps (Configurações → usuário das aplicações)")
+		}
+		return nil
 	}
 	if s.settings().AppUser == "" {
 		return errors.New("publicar em outro servidor exige o usuário das apps (Configurações → usuário das aplicações)")

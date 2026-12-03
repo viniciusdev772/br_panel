@@ -24,6 +24,47 @@ func publishBindings(a store.App, k int) []docker.PortBinding {
 	return out
 }
 
+// publishBindingsFor is publishBindings for the server the app runs on. On another server a port
+// that is not public (the default) is bound to that server's address in the private network, not
+// to loopback: the panel's server and the apps of other servers reach it there and the internet
+// does not. Without that address yet (the server is not in the private network) it stays on
+// loopback. The public option (0.0.0.0) is the same everywhere.
+func (d *Deployer) publishBindingsFor(a store.App, k int) []docker.PortBinding {
+	out := publishBindings(a, k)
+	if !a.Remote() {
+		return out
+	}
+	ip, err := d.wgIP(a)
+	if err != nil {
+		return out
+	}
+	for i := range out {
+		if !out[i].Public && out[i].HostIP == "127.0.0.1" {
+			out[i].HostIP = ip
+		}
+	}
+	return out
+}
+
+// logPublishFor is logPublish with the right words for a server in the private network.
+func (d *Deployer) logPublishFor(log io.Writer, a store.App) {
+	if !a.Remote() {
+		logPublish(log, a)
+		return
+	}
+	ip, err := d.wgIP(a)
+	for _, p := range a.Docker.Publish {
+		switch {
+		case p.Public():
+			fmt.Fprintf(log, "AVISO: a porta %d/%s de %s fica aberta para o mundo (0.0.0.0). O Docker publica antes do firewall: `ufw deny %d` não a protege; use a cadeia DOCKER-USER ou publique só na rede privada.\n", p.Host, p.Protocol(), a.Node, p.Host)
+		case err == nil:
+			fmt.Fprintf(log, "porta %d/%s publicada só na rede privada de %s (%s:%d)\n", p.Host, p.Protocol(), a.Node, ip, p.Host)
+		default:
+			fmt.Fprintf(log, "porta %d/%s publicada só em 127.0.0.1 de %s (o servidor ainda não está na rede privada)\n", p.Host, p.Protocol(), a.Node)
+		}
+	}
+}
+
 // composePublish converts the app's opt-in list for the compose sanitizer.
 func composePublish(a store.App) []docker.PublishedPort {
 	var out []docker.PublishedPort

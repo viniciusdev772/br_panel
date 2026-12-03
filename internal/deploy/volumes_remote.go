@@ -250,7 +250,7 @@ func (d *Deployer) movesStorage(app string) (vols, binds []store.Mount) {
 // copyVolume streams one volume from one server to the other through the panel, which only
 // connects the two ends: nothing is stored here. The data lands in the staging folder of the
 // destination; both servers' SHA-256 of the stream must agree before it is accepted.
-func copyVolume(ctx context.Context, from, to node.Storage, dir string, owner node.Owner) error {
+func copyVolume(ctx context.Context, from, to node.Storage, dir string, owner node.Owner, numeric bool) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	pr, pw := io.Pipe()
@@ -259,10 +259,10 @@ func copyVolume(ctx context.Context, from, to node.Storage, dir string, owner no
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		srcSum, srcErr = from.VolumeArchive(ctx, node.VolumeArchiveReq{Dir: dir}, pw)
+		srcSum, srcErr = from.VolumeArchive(ctx, node.VolumeArchiveReq{Dir: dir, Numeric: numeric}, pw)
 		_ = pw.CloseWithError(srcErr) // nil is a clean end of stream
 	}()
-	dstSum, dstErr := to.VolumeExtract(ctx, node.VolumeExtractReq{Dir: dir, Owner: owner}, pr)
+	dstSum, dstErr := to.VolumeExtract(ctx, node.VolumeExtractReq{Dir: dir, Owner: owner, Numeric: numeric}, pr)
 	// Unblocks the sender when the receiver gave up early.
 	_ = pr.CloseWithError(errors.Join(dstErr, io.ErrClosedPipe))
 	<-done
@@ -340,7 +340,9 @@ func (d *Deployer) moveStorage(ctx context.Context, old, cur store.App, log io.W
 	for _, mo := range vols {
 		dir := d.Paths.VolumeDir(old.Name, mo.Name)
 		fmt.Fprintf(log, "copiando a pasta guardada %s de %s para %s\n", mo.Name, serverLabel(old.Node), serverLabel(cur.Node))
-		if err := copyVolume(ctx, from, to, dir, owner); err != nil {
+		// A container's files keep the numeric owners of its image user, the same on every
+		// server; a systemd app's go to the app account of the destination, whose uid may differ.
+		if err := copyVolume(ctx, from, to, dir, owner, old.IsDocker()); err != nil {
 			return fail(fmt.Errorf("pasta guardada %q: %w", mo.Name, err))
 		}
 	}

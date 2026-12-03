@@ -26,6 +26,9 @@ type dockerRuntime struct {
 	listMu sync.Mutex
 	lists  map[string]*listEntry // by server name ("" = this one)
 
+	guardMu sync.Mutex      // guards guarded
+	guarded map[string]bool // servers whose metadata block rule was installed in this run
+
 	buildMu  sync.Mutex // guards buildSem, created at the first build with the size of the setting
 	buildSem chan struct{}
 	// diskFree reports the free and total bytes of the filesystem of a folder (a hook for tests).
@@ -205,10 +208,12 @@ func (d *Deployer) prepareSetup(ctx context.Context, dk *docker.Client, a store.
 		return su, fmt.Errorf("criar a rede do app: %w", err)
 	}
 	var err error
-	if !a.Remote() { // databases stay on this server (docker_remote.go refuses the references first)
-		if su.dbc, err = d.dockerDBContext(ctx, a, log); err != nil {
+	if a.Remote() { // databases are reached at their address in the private network
+		if su.dbc, err = d.remoteDBContext(a); err != nil {
 			return su, err
 		}
+	} else if su.dbc, err = d.dockerDBContext(ctx, a, log); err != nil {
+		return su, err
 	}
 	if su.mounts, err = d.prepareDockerMounts(ctx, a, art.Owner); err != nil {
 		return su, err
@@ -225,7 +230,7 @@ func (d *Deployer) startSet(ctx context.Context, log io.Writer, dk *docker.Clien
 	}
 	var out []cand
 	if slices.Contains(ks, 0) {
-		logPublish(log, a)
+		d.logPublishFor(log, a)
 	}
 	fail := func(err error) ([]cand, error) {
 		removeContainers(dk, 0, ids(out)...)
