@@ -1,7 +1,7 @@
 "use client";
 
 import { Button, Dropdown, Label, Skeleton, Tabs } from "@heroui/react";
-import { ArrowLeft, ChevronDown, Play, RotateCw, Square } from "lucide-react";
+import { ArrowLeft, ArrowRightLeft, ChevronDown, Play, RotateCw, Square, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
@@ -11,8 +11,9 @@ import { Status, dbStatus } from "@/components/status";
 import { act, errorText, getJSON } from "@/lib/api";
 import { bytes, percent } from "@/lib/format";
 import { useLive } from "@/lib/live";
-import { Confirm, type DBDetail } from "../shared";
+import { Confirm, eolText, type DBDetail } from "../shared";
 import { AdvancedTab } from "./advanced";
+import { MoveDialog } from "./move";
 import { BackupsTab } from "./backups";
 import { ConnectTab } from "./connect";
 import { DataTab } from "./data";
@@ -67,7 +68,7 @@ export function DatabaseView() {
           <p className="text-[13px] text-muted">{data.node ? `Servidor: ${data.node}` : "Este servidor"}</p>
           <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
             <Status view={status} />
-            {data.busy && <span className="text-[13px] text-warning">{data.busy} em andamento…</span>}
+            {data.busy && <span className="text-[13px] text-warning">{data.busy === "move" ? "Mudança de servidor" : data.busy} em andamento…</span>}
             {live?.cpu != null && <span className="num text-[13px] text-muted">CPU {percent(live.cpu)}</span>}
             {live?.mem != null && <span className="num text-[13px] text-muted">RAM {bytes(live.mem)}</span>}
           </div>
@@ -75,7 +76,13 @@ export function DatabaseView() {
         {ready && <Manage db={data} onDone={() => mutate()} />}
       </header>
 
-      {data.status === "provisioning" && <p className="rounded-[10px] bg-surface-secondary p-3 text-[13px]">Preparando o banco. Leva alguns segundos; a primeira vez do PostgreSQL e do MariaDB é a mais demorada.</p>}
+      {data.eol && (
+        <p role="alert" className={`flex items-start gap-2 rounded-[10px] bg-surface-secondary p-3 text-[13px] ${data.eol === "ended" ? "text-danger" : "text-warning"}`}>
+          <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          <span>{eolText(data.eol, data.eol_date)}</span>
+        </p>
+      )}
+      {data.status === "provisioning" &&<p className="rounded-[10px] bg-surface-secondary p-3 text-[13px]">Preparando o banco. Leva alguns segundos; a primeira vez do PostgreSQL e do MariaDB é a mais demorada.</p>}
       {data.status === "failed" && (
         <p className="rounded-[10px] bg-surface-secondary p-3 text-[13px] text-danger">
           Não foi possível preparar este banco. Veja o motivo em Logs → Preparação; depois exclua o banco e crie de novo.
@@ -133,6 +140,7 @@ function Manage({ db, onDone }: { db: DBDetail; onDone: () => void }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirmStop, setConfirmStop] = useState(false);
+  const [moving, setMoving] = useState(false);
   const running = db.state === "active" || db.state === "running";
 
   const control = async (action: "start" | "stop" | "restart") => {
@@ -159,9 +167,10 @@ function Manage({ db, onDone }: { db: DBDetail; onDone: () => void }) {
           <Dropdown.Menu
             onAction={(key) => {
               if (key === "stop") setConfirmStop(true);
+              else if (key === "move") setMoving(true);
               else void control(key as "start" | "restart");
             }}
-            disabledKeys={running ? ["start"] : ["stop", "restart"]}
+            disabledKeys={[...(running ? ["start"] : ["stop", "restart"]), ...(db.busy ? ["move"] : [])]}
           >
             <Dropdown.Item id="start" textValue="Iniciar">
               <Play className="size-4" aria-hidden="true" />
@@ -171,6 +180,10 @@ function Manage({ db, onDone }: { db: DBDetail; onDone: () => void }) {
               <RotateCw className="size-4" aria-hidden="true" />
               <Label>Reiniciar</Label>
             </Dropdown.Item>
+            <Dropdown.Item id="move" textValue="Mudar de servidor">
+              <ArrowRightLeft className="size-4" aria-hidden="true" />
+              <Label>Mudar de servidor</Label>
+            </Dropdown.Item>
             <Dropdown.Item id="stop" textValue="Parar" variant="danger">
               <Square className="size-4" aria-hidden="true" />
               <Label>Parar</Label>
@@ -179,6 +192,7 @@ function Manage({ db, onDone }: { db: DBDetail; onDone: () => void }) {
         </Dropdown.Popover>
       </Dropdown>
       <FormError message={error} />
+      <MoveDialog db={db} open={moving} onClose={() => setMoving(false)} onDone={onDone} />
       <Confirm open={confirmStop} onClose={() => setConfirmStop(false)} title={`Parar ${db.name}?`} confirmLabel="Parar banco" onConfirm={async () => {
           await act(`/databases/${encodeURIComponent(db.name)}/stop`);
           onDone();

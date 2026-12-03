@@ -1,16 +1,20 @@
 "use client";
 
-import { Button, Switch } from "@heroui/react";
-import { KeyRound, Link2, Trash2, TriangleAlert } from "lucide-react";
+import { Button } from "@heroui/react";
+import { KeyRound, Link2, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { FormError } from "@/components/form-error";
 import { act } from "@/lib/api";
 import { Confirm, Done, Section, useRun, type DBDetail } from "../shared";
+import { AccessSection } from "./access";
+import { ExtensionsSection } from "./extensions";
+import { LimitsSection } from "./limits";
+import { MoveSection } from "./move";
+import { PoolSection } from "./pool";
 
 export function AdvancedTab({ db, refresh }: { db: DBDetail; refresh: () => unknown }) {
   const base = `/databases/${encodeURIComponent(db.name)}`;
   const { busy, error, done, run } = useRun(refresh);
-  const [pub, setPub] = useState(db.public);
   const [regen, setRegen] = useState(false);
   const [del, setDel] = useState(false);
 
@@ -19,32 +23,10 @@ export function AdvancedTab({ db, refresh }: { db: DBDetail; refresh: () => unkn
       <FormError message={error} />
       <Done message={done} />
 
-      <Section title="Acesso de fora do servidor" help={`Por padrão o banco só aceita conexões feitas dentro deste servidor (127.0.0.1), que é o mais seguro. Ligar abre a porta ${db.port} para a internet.`}>
-        <div className="flex flex-col gap-4">
-          <Switch isSelected={pub} onChange={setPub}>
-            <Switch.Content>
-              <Switch.Control>
-                <Switch.Thumb />
-              </Switch.Control>
-              Permitir conexões de fora
-            </Switch.Content>
-          </Switch>
-          {pub && (
-            <p className="flex max-w-[620px] items-start gap-2 rounded-[10px] bg-surface-secondary p-3 text-[13px]">
-              <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
-              <span>
-                Qualquer pessoa que descobrir o endereço poderá tentar a senha. Libere a porta {db.port} no firewall só para quem precisa e mantenha a senha forte.
-                {db.runtime === "docker" && " Em contêiner o Docker ignora o firewall comum (UFW) para portas publicadas: restrinja por IP com uma regra na cadeia DOCKER-USER."}
-              </span>
-            </p>
-          )}
-          <div>
-            <Button variant="secondary" isDisabled={pub === db.public} isPending={busy === "public"} onPress={() => run("public", () => act(`${base}/public`, { public: pub }), "Acesso atualizado.")}>
-              Salvar
-            </Button>
-          </div>
-        </div>
-      </Section>
+      <ExtensionsSection db={db} refresh={refresh} />
+      <AccessSection db={db} refresh={refresh} />
+      <PoolSection db={db} refresh={refresh} />
+      <LimitsSection db={db} refresh={refresh} />
 
       {db.forward.possible && (
         <Section
@@ -69,6 +51,8 @@ export function AdvancedTab({ db, refresh }: { db: DBDetail; refresh: () => unkn
         </Section>
       )}
 
+      <MoveSection db={db} refresh={refresh} />
+
       <Section
         title="Trocar a senha"
         help="Gera uma senha nova. Quem usa a antiga deixa de conseguir entrar até ser atualizado. Projetos do painel pegam a nova no próximo publicar."
@@ -84,8 +68,8 @@ export function AdvancedTab({ db, refresh }: { db: DBDetail; refresh: () => unkn
         <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-[13px]">
           <dt className="text-muted">Tipo</dt>
           <dd>
-            {db.label}
-            {db.version ? ` ${db.version}` : ""}
+            {db.engine_label ?? db.label}
+            {db.engine_version ? ` ${db.engine_version}` : db.version ? ` ${db.version}` : ""}
             {db.runtime === "docker" ? " (contêiner)" : ""}
           </dd>
           <dt className="text-muted">Porta</dt>

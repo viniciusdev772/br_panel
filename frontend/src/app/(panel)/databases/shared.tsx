@@ -25,9 +25,58 @@ export type Kind = {
   version?: string;
   suggested_name: string;
   packages?: string[];
+  versions?: VersionOpt[]; // choices for a service on a server
+  docker_versions?: VersionOpt[]; // choices for a container
+  extensions?: DBExtension[]; // PostgreSQL only
+  valkey_available?: boolean; // Redis only: the server offers the Valkey package
 };
 
+/** One version of an engine. `eol` is "ended" or "soon" (fixed table in the panel). */
+export type VersionOpt = { value: string; label: string; default: boolean; installed: boolean; eol_date?: string; eol?: "ended" | "soon" };
+
+export type DBExtension = { id: string; label: string; description: string; needs_restart: boolean };
+
 export type KindsResponse = { kinds: Kind[]; docker_ready: boolean };
+
+/** GET /api/v1/databases/{name}/access */
+export type AccessInfo = {
+  public: boolean;
+  allowed_ips: string[];
+  any_ip: boolean;
+  legacy: boolean; // public before the list existed: open to every address
+  tls: boolean;
+  tls_supported: boolean;
+  tls_required: boolean;
+  firewall: boolean;
+};
+
+/** GET /api/v1/databases/{name}/pool */
+export type PoolInfo = {
+  possible: boolean;
+  reason?: string;
+  enabled: boolean;
+  status?: string; // provisioning | ready | failed
+  error?: string;
+  state?: string;
+  port?: number;
+  size?: number;
+  host?: string;
+  container_host?: string;
+  mode: string;
+  busy: boolean;
+};
+
+/** eolText is the warning for a version that no longer gets security fixes, or "" when there is none. */
+export function eolText(eol: string | undefined, date: string | undefined): string {
+  if (eol === "ended") return `Esta versão não recebe mais correções de segurança${date ? ` desde ${fmtDate(date)}` : ""}. Crie um banco numa versão nova e restaure um backup.`;
+  if (eol === "soon") return `Esta versão deixa de receber correções de segurança${date ? ` em ${fmtDate(date)}` : " em breve"}. Planeje criar um banco numa versão nova e restaurar um backup.`;
+  return "";
+}
+
+function fmtDate(d: string): string {
+  const t = new Date(d.length === 10 ? `${d}T12:00:00` : d);
+  return Number.isNaN(t.getTime()) ? d : t.toLocaleDateString("pt-BR", { dateStyle: "long" });
+}
 
 export type Conn = { label: string; value?: string; secret: boolean };
 
@@ -61,6 +110,14 @@ export type DBDetail = {
   backups: Backup[];
   backup_target: string;
   targets: { name: string; bucket: string }[];
+  engine_label?: string;
+  engine_version?: string;
+  eol?: "ended" | "soon";
+  eol_date?: string;
+  extensions?: string[]; // turned on
+  extensions_available?: DBExtension[]; // PostgreSQL only
+  memory_mb?: number;
+  cpu_percent?: number;
 };
 
 export type Secrets = { password: string; connections: Conn[]; console: string };
