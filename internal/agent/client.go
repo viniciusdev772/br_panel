@@ -162,6 +162,12 @@ func backoff(attempt int) time.Duration {
 
 // Run keeps the tunnel to the panel open and serves h over it until ctx ends.
 func Run(ctx context.Context, dir string, h func(Config) http.Handler) error {
+	return RunWith(ctx, dir, h, nil)
+}
+
+// RunWith is Run that also calls healthy once a tunnel has stayed up for ConfirmAfter: the sign
+// that a program just installed by an update works (see ConfirmUpdate).
+func RunWith(ctx context.Context, dir string, h func(Config) http.Handler, healthy func()) error {
 	cfg, _, err := Load(dir)
 	if err != nil {
 		return err
@@ -174,7 +180,7 @@ func Run(ctx context.Context, dir string, h func(Config) http.Handler) error {
 		if lerr != nil {
 			err = lerr
 		} else {
-			err = serveOnce(ctx, dir, cfg, cert, handler)
+			err = serveOnce(ctx, dir, cfg, cert, handler, healthy)
 		}
 		if ctx.Err() != nil {
 			return nil
@@ -198,7 +204,7 @@ func Run(ctx context.Context, dir string, h func(Config) http.Handler) error {
 var errRemoved = errors.New("este servidor foi removido do painel; rode o comando de convite de novo para religar")
 
 // serveOnce dials the panel, upgrades to the tunnel and serves until it drops.
-func serveOnce(ctx context.Context, dir string, cfg Config, cert tls.Certificate, h http.Handler) error {
+func serveOnce(ctx context.Context, dir string, cfg Config, cert tls.Certificate, h http.Handler, healthy func()) error {
 	d := &tls.Dialer{NetDialer: &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}, Config: pinned(cfg.Pin, cert)}
 	raw, err := d.DialContext(ctx, "tcp", cfg.Panel)
 	if err != nil {
@@ -237,6 +243,16 @@ func serveOnce(ctx context.Context, dir string, cfg Config, cert tls.Certificate
 	wctx, wcancel := context.WithCancel(ctx)
 	srv := &http.Server{Handler: h, ReadHeaderTimeout: 30 * time.Second, ErrorLog: log.New(io.Discard, "", 0)}
 	go watchRenewal(wctx, dir, func() { _ = sess.Close() })
+	if healthy != nil {
+		go func() {
+			select {
+			case <-time.After(confirmAfter):
+				healthy()
+			case <-wctx.Done():
+			case <-sess.CloseChan():
+			}
+		}()
+	}
 	go func() {
 		select {
 		case <-ctx.Done():

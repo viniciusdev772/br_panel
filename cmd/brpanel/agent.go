@@ -121,7 +121,8 @@ func installAgentService() error {
 func agentRun(stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	err := agent.Run(ctx, agentDir, func(cfg agent.Config) http.Handler {
+	run := func(name string, args ...string) error { return exec.Command(name, args...).Run() }
+	err := agent.RunWith(ctx, agentDir, func(cfg agent.Config) http.Handler {
 		for _, r := range cfg.Roots { // the panel's folders must exist here too
 			_ = os.MkdirAll(r, 0o711)
 		}
@@ -131,8 +132,8 @@ func agentRun(stderr io.Writer) int {
 			_ = exec.Command("systemctl", "restart", "brpanel-agent.service").Run()
 		}
 		return agent.Handler(node.Local{}, agent.Policy{Roots: cfg.Roots, Hello: hello(cfg.Name), PanelHost: host,
-			Update: agent.UpdateFunc(cfg, agentBinary, restart)})
-	})
+			Update: agent.UpdateFuncGuarded(cfg, agentBinary, restart, func() error { return agent.ArmRollback(agentBinary, agent.RollbackAfter, run) })})
+	}, func() { agent.ConfirmUpdate(agentBinary, run) })
 	if err != nil {
 		fmt.Fprintln(stderr, "ERRO:", err)
 		return 1
