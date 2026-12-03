@@ -1,7 +1,7 @@
 "use client";
 
-import { AlertDialog, Button, Card, Skeleton } from "@heroui/react";
-import { CircleCheck, CircleDashed, Plus, Trash2, WifiOff } from "lucide-react";
+import { AlertDialog, Button, Card, Skeleton, Spinner } from "@heroui/react";
+import { CircleCheck, CircleDashed, Plus, Trash2, TriangleAlert, WifiOff } from "lucide-react";
 import { useState } from "react";
 import useSWR from "swr";
 import { AddServer } from "@/components/add-server";
@@ -110,6 +110,7 @@ function ServerCard({ s, onRemoved }: { s: ServerView; onRemoved: () => void }) 
             consegue ver nem mudar nada até ele voltar.
           </p>
         )}
+        {!s.local && s.update_available && <UpdateAgent s={s} onDone={onRemoved} />}
         {s.wg_ip && (
           <p className="text-[12px] text-muted">
             Endereço privado: <code>{s.wg_ip}</code>
@@ -122,6 +123,61 @@ function ServerCard({ s, onRemoved }: { s: ServerView; onRemoved: () => void }) 
         </Card.Footer>
       )}
     </Card>
+  );
+}
+
+/** UpdateAgent warns that the agent is older than the panel and offers the update (up to 5 minutes). */
+function UpdateAgent({ s, onDone }: { s: ServerView; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [done, setDone] = useState("");
+  const update = async () => {
+    setBusy(true);
+    setError("");
+    setDone("");
+    try {
+      const r = await act(`/servers/${encodeURIComponent(s.name)}/update`);
+      setDone(r.message || "Servidor atualizado.");
+      onDone();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex flex-col gap-2 rounded-[10px] bg-surface-secondary p-3 text-[13px]" aria-live="polite">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <span className="flex items-center gap-2">
+          <TriangleAlert className="size-4 shrink-0 text-warning" aria-hidden="true" />
+          <span>
+            <strong>Agente desatualizado</strong>
+            {s.version ? <span className="text-muted"> · versão {s.version}</span> : null}
+          </span>
+        </span>
+        {!done && (
+          <Button size="sm" variant="secondary" onPress={update} isPending={busy} isDisabled={!s.online}>
+            {({ isPending }) => (
+              <>
+                {isPending ? <Spinner size="sm" color="current" /> : null}
+                {isPending ? "Atualizando…" : "Atualizar"}
+              </>
+            )}
+          </Button>
+        )}
+      </div>
+      {busy && (
+        <>
+          <div className="h-1 overflow-hidden rounded-full bg-default" role="progressbar" aria-label="Atualizando o agente">
+            <div className="h-full w-1/3 animate-pulse rounded-full bg-accent motion-reduce:animate-none" />
+          </div>
+          <p className="text-muted">Pode levar até 5 minutos. O servidor reconecta sozinho no fim; os projetos dele continuam rodando.</p>
+        </>
+      )}
+      {!s.online && !busy && !done && <p className="text-muted">Sem contato agora: atualize quando o servidor voltar.</p>}
+      {done && <p className="text-success">{done}</p>}
+      <FormError message={error} />
+    </div>
   );
 }
 

@@ -1,4 +1,4 @@
-import { CircleCheck, CircleDashed, CirclePause, CircleX, LoaderCircle, type LucideIcon } from "lucide-react";
+import { CircleCheck, CircleDashed, CirclePause, CircleX, LoaderCircle, WifiOff, type LucideIcon } from "lucide-react";
 
 // State is always icon + text + color (DESIGN.md): the green of "No ar" is close to the brand green.
 
@@ -13,8 +13,8 @@ const toneClass: Record<Tone, string> = {
   muted: "text-muted",
 };
 
-/** appStatus reads the deploy status and the service state of a project. */
-export function appStatus(status: string, state: string): StatusView {
+/** appStatus reads the deploy status and the service state of a project; node is the server it runs on ("" = this one), where "unknown" means no contact, not stopped. */
+export function appStatus(status: string, state: string, node = ""): StatusView {
   if (status === "deploying") return { label: "Publicando…", tone: "warning", icon: LoaderCircle, spin: true };
   if (status === "failed") return { label: "Falhou", tone: "danger", icon: CircleX };
   if (state === "active" || state === "running") return { label: "No ar", tone: "success", icon: CircleCheck };
@@ -22,6 +22,7 @@ export function appStatus(status: string, state: string): StatusView {
     return { label: "Iniciando…", tone: "warning", icon: LoaderCircle, spin: true };
   if (state === "failed") return { label: "Parou com erro", tone: "danger", icon: CircleX };
   if (status === "idle" || status === "") return { label: "Ainda não publicado", tone: "muted", icon: CircleDashed };
+  if (node && state === "unknown") return { label: "Sem contato com o servidor", tone: "warning", icon: WifiOff };
   if (state === "" || state === "unknown") return { label: "Estado desconhecido", tone: "muted", icon: CircleDashed };
   return { label: "Parado", tone: "muted", icon: CirclePause };
 }

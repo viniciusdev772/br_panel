@@ -43,6 +43,21 @@ export function Project() {
   const { data: app, error, mutate } = useSWR(valid ? `/api/v1/apps/${encodeURIComponent(name)}` : null, getJSON<AppDetail>, { refreshInterval: 10000 });
   const { overview } = useLive();
   const [tab, setTab] = useState("geral");
+  const [placed, setPlaced] = useState("");
+
+  // "Vai rodar em servidor X…": left by the new-project wizard when the server was chosen by the panel.
+  useEffect(() => {
+    try {
+      const k = `brp-placed:${name}`;
+      const m = sessionStorage.getItem(k);
+      if (m) {
+        setPlaced(m);
+        sessionStorage.removeItem(k);
+      }
+    } catch {
+      // storage blocked
+    }
+  }, [name]);
 
   // The address may carry the tab (#variaveis): the Início links and the classic page use it.
   useEffect(() => {
@@ -78,7 +93,7 @@ export function Project() {
   }
 
   const live = overview?.res[name];
-  const status = app ? appStatus(live?.status ?? app.status, live?.state ?? app.state) : null;
+  const status = app ? appStatus(live?.status ?? app.status, live?.state ?? app.state, app.node ?? "") : null;
   const showProgress = !!app && (app.status !== "deployed" || sawDeploy.current);
 
   return (
@@ -107,6 +122,11 @@ export function Project() {
                 {app.node ? `Servidor: ${app.node}` : "Este servidor"}
                 {app.runtime === "docker" ? " · contêiner" : ""}
               </p>
+              {app.node && (live?.state ?? app.state) === "unknown" && (
+                <p className="max-w-[560px] text-[13px] text-muted">
+                  O painel não consegue falar com o servidor {app.node} agora. O projeto provavelmente continua rodando lá; só não dá para ver o estado nem mudar nada até o servidor voltar.
+                </p>
+              )}
             </div>
           ) : (
             <Skeleton className="mt-2 h-5 w-48 rounded-md" />
@@ -126,6 +146,7 @@ export function Project() {
         <Skeleton className="h-72 rounded-[14px]" />
       ) : (
         <>
+          {placed && <p className="rounded-[10px] bg-surface-secondary p-3 text-[13px]" role="status">{placed}</p>}
           {showProgress && <DeployProgress app={app} onChange={() => void mutate()} />}
 
           <Tabs selectedKey={tab} onSelectionChange={(k) => pick(String(k))}>
