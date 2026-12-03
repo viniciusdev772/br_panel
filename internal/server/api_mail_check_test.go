@@ -21,11 +21,11 @@ type emptyDNS struct{}
 
 func nxd(n string) error { return &net.DNSError{Err: "no such host", Name: n, IsNotFound: true} }
 
-func (emptyDNS) LookupTXT(_ context.Context, n string) ([]string, error) { return nil, nxd(n) }
-func (emptyDNS) LookupMX(_ context.Context, n string) ([]*net.MX, error) { return nil, nxd(n) }
+func (emptyDNS) LookupTXT(_ context.Context, n string) ([]string, error)  { return nil, nxd(n) }
+func (emptyDNS) LookupMX(_ context.Context, n string) ([]*net.MX, error)  { return nil, nxd(n) }
 func (emptyDNS) LookupHost(_ context.Context, n string) ([]string, error) { return nil, nxd(n) }
 func (emptyDNS) LookupAddr(_ context.Context, n string) ([]string, error) { return nil, nxd(n) }
-func (emptyDNS) LookupCNAME(_ context.Context, n string) (string, error) { return "", nxd(n) }
+func (emptyDNS) LookupCNAME(_ context.Context, n string) (string, error)  { return "", nxd(n) }
 func (emptyDNS) LookupSRV(_ context.Context, _, _, n string) (string, []*net.SRV, error) {
 	return "", nil, nxd(n)
 }
