@@ -112,7 +112,7 @@ export function Shell({ user, children }: { user?: string; children: ReactNode }
           className="flex flex-1 flex-col items-center justify-center gap-1 text-[12px] font-medium text-accent no-underline"
         >
           <Plus className="size-5" aria-hidden="true" />
-          Novo projeto
+          Novo
         </Link>
       </nav>
     </div>

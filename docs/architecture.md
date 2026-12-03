@@ -174,6 +174,11 @@ Receitas Docker: `Template.Docker` (`DockerPreset`: imagem com `{{version}}` ou 
 | `GET /apps/{name}/metrics?range=1h\|6h\|24h` | sessão | JSON de CPU/RAM e status |
 | `GET /api/overview` | sessão | JSON do canvas (host, recursos, atividade) |
 | `GET /app/…` | — (cada tela pede a sessão) | Interface nova (`web/app/`, ADR 0009): HTML com CSP por hash, `_next/static` com cache imutável, `apps/<nome>` servido pela página-modelo `apps/_` |
+| `GET /api/v1/database-kinds` | sessão | Interface nova: tipos de banco com estado de instalação, Docker e nome sugerido |
+| `GET /api/v1/databases/{name}` | sessão | Interface nova: detalhe do banco sem segredos (conexão, backups, repasse, destinos) |
+| `GET /api/v1/databases/{name}/secrets` | sessão | Senha, URLs de conexão e console; `Cache-Control: no-store`, chamado só ao mostrar ou copiar |
+| `GET /api/v1/settings` | sessão | Interface nova: valores não secretos das Configurações, flags `has_*`, `CheckSystem`, estado do GitHub e assuntos de aviso. Nenhum segredo |
+| `GET /api/v1/templates` | sessão | Interface nova: catálogo completo dos modelos (perguntas, endereços extras, versões, bancos existentes) |
 | `GET /api/v1/new-project` | sessão | Interface nova, assistente "Novo projeto" (`/app/new/`): GitHub App configurado?, base do endereço automático (`<ip>.sslip.io`, vazia sem IP público) e nomes já usados por apps e bancos. A criação continua em `POST /apps` |
 | `GET /api/v1/servers` | sessão | Este servidor e os outros, com estado (ligado/sem contato) e uso de CPU, memória e disco; convites pendentes |
 | `POST /servers/invite` (`name`) | sessão+CSRF | Convite de uso único (1 h) e o comando `curl … --pinnedpubkey … \| sudo sh -s -- brj_…`; abre a porta dos agentes na primeira vez |
