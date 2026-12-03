@@ -22,6 +22,7 @@ import (
 type Remote struct {
 	name string
 	hc   *http.Client
+	dial func(ctx context.Context) (net.Conn, error)
 }
 
 // NewRemote returns the Node for the server called name, reached by dial.
@@ -31,7 +32,7 @@ func NewRemote(name string, dial func(ctx context.Context) (net.Conn, error)) *R
 		MaxIdleConnsPerHost: 4,
 		IdleConnTimeout:     time.Minute,
 	}
-	return &Remote{name: name, hc: &http.Client{Transport: tr}}
+	return &Remote{name: name, dial: dial, hc: &http.Client{Transport: tr}}
 }
 
 // Name implements Node.

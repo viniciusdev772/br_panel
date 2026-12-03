@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/viniciusdev772/br_panel/internal/deploy"
 	"github.com/viniciusdev772/br_panel/internal/node"
 	"github.com/viniciusdev772/br_panel/internal/store"
 	"github.com/viniciusdev772/br_panel/internal/validate"
@@ -44,7 +43,9 @@ func (s *Server) checkAppNode(a store.App, old *store.App) error {
 		return fmt.Errorf("o servidor %q não existe; veja a lista em Servidores", a.Node)
 	}
 	if a.IsDocker() {
-		return deploy.ErrRemoteDocker
+		// The containers run through the agent's Docker proxy: no apps user is needed, but only the
+		// ready-made image source works (see deploy/docker_remote.go).
+		return s.dep.CheckRemoteDocker(a)
 	}
 	if s.settings().AppUser == "" {
 		return errors.New("publicar em outro servidor exige o usuário das apps (Configurações → usuário das aplicações)")

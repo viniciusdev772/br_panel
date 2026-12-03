@@ -126,6 +126,9 @@ type Deployer struct {
 	// Docker yields the Engine API client for the socket in the settings. New sets it; tests assign
 	// a client that points at dockertest. Nothing in the systemd runtime calls it.
 	Docker func() *docker.Client
+	// DockerAt yields the Docker client of the server called name, through its agent (nil = not
+	// known). server.New sets it; docker apps on another server fail without it.
+	DockerAt func(name string) *docker.Client
 	// DBs prepares the host networks that let containers reach systemd databases
 	// (dockerDBContext); set by server.New, nil in tests that never start a container.
 	DBs *dbengine.Manager
@@ -475,6 +478,9 @@ func (d *Deployer) deploy(ctx context.Context, a store.App, log io.Writer, opts 
 	a.Replicas = max(a.Replicas, 1)
 	if opts.rollbackTo > 0 { // never touches the network, the checkout or the build
 		return d.rollback(ctx, a, opts.rollbackTo, log)
+	}
+	if a.Remote() && a.IsDocker() {
+		return d.deployRemoteDocker(ctx, a, log, opts)
 	}
 	if a.Remote() {
 		return d.deployRemote(ctx, a, log, opts)

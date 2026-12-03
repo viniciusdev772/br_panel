@@ -1,0 +1,444 @@
+package agent
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/viniciusdev772/br_panel/internal/node"
+	"github.com/viniciusdev772/br_panel/internal/validate"
+)
+
+// The Docker Engine API of this server, for the panel (docs/adr/0010, 0008). The daemon's socket
+// is root on the machine, so the agent never forwards it as is: only the calls the panel makes are
+// accepted (docker.Client), and what can escape the container model is refused in the body of
+// "create": privileged mode, host namespaces, bind mounts, devices, unconfined profiles, sysctls.
+// Containers the panel did not label are never touched. /build, /commit, /plugins, /swarm,
+// /images/load and the like do not exist here.
+
+const defaultDockerSocket = "/var/run/docker.sock"
+
+const (
+	labelManaged  = "brpanel.managed" // set on every container the panel creates
+	maxDockerBody = 1 << 20
+)
+
+type dkKind int
+
+const (
+	dkPlain   dkKind = iota // forwarded as is
+	dkCreate                // containers/create: the body is judged
+	dkCtr                   // a container: it must be the panel's
+	dkExec                  // an exec instance: its container must be the panel's
+	dkPull                  // images/create: pull only
+	dkNetNew                // networks/create
+	dkNetMut                // connect, disconnect, delete a network: a panel one
+	dkNetConn               // connect/disconnect: the network and the container
+	dkExecNew               // containers/{id}/exec: a container of the panel, not privileged
+	dkNoBody                // POST that carries no body worth reading
+)
+
+type dkRoute struct {
+	method string
+	re     *regexp.Regexp
+	kind   dkKind
+}
+
+const (
+	segID  = `([A-Za-z0-9][A-Za-z0-9_.-]{0,127})`
+	segImg = `([A-Za-z0-9][A-Za-z0-9_.:/@+-]{0,254})`
+)
+
+func rt(method, pattern string, kind dkKind) dkRoute {
+	return dkRoute{method, regexp.MustCompile("^" + pattern + "$"), kind}
+}
+
+var dockerRoutes = []dkRoute{
+	rt("GET", `/_ping`, dkPlain), rt("HEAD", `/_ping`, dkPlain),
+	rt("GET", `/version`, dkPlain), rt("GET", `/info`, dkPlain),
+	rt("GET", `/system/df`, dkPlain), rt("GET", `/events`, dkPlain),
+	rt("GET", `/containers/json`, dkPlain),
+	rt("POST", `/containers/create`, dkCreate),
+	rt("GET", `/containers/`+segID+`/(json|logs|stats|top)`, dkCtr),
+	rt("POST", `/containers/`+segID+`/(start|stop|restart|kill|wait|update|rename)`, dkCtr),
+	rt("POST", `/containers/`+segID+`/exec`, dkExecNew),
+	rt("DELETE", `/containers/`+segID, dkCtr),
+	rt("GET", `/exec/`+segID+`/json`, dkExec),
+	rt("POST", `/exec/`+segID+`/(start|resize)`, dkExec),
+	rt("GET", `/images/json`, dkPlain),
+	rt("GET", `/images/`+segImg+`/json`, dkPlain),
+	rt("POST", `/images/create`, dkPull),
+	rt("POST", `/images/`+segImg+`/tag`, dkPlain),
+	rt("DELETE", `/images/`+segImg, dkPlain),
+	rt("GET", `/networks`, dkPlain),
+	rt("GET", `/networks/`+segID, dkPlain),
+	rt("POST", `/networks/create`, dkNetNew),
+	rt("POST", `/networks/`+segID+`/(connect|disconnect)`, dkNetConn),
+	rt("DELETE", `/networks/`+segID, dkNetMut),
+	rt("GET", `/volumes`, dkPlain), rt("GET", `/volumes/`+segID, dkPlain),
+	rt("DELETE", `/volumes/`+segID, dkPlain),
+	rt("POST", `/build/prune`, dkNoBody), // the build cache only; there is no /build
+}
+
+var versionRe = regexp.MustCompile(`^/v[0-9]+\.[0-9]+`)
+
+// dockerProxy forwards approved requests to the local daemon.
+type dockerProxy struct {
+	sock string
+	hc   *http.Client
+	rp   *httputil.ReverseProxy
+}
+
+func newDockerProxy(sock string) *dockerProxy {
+	if sock == "" {
+		sock = defaultDockerSocket
+	}
+	tr := &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "unix", sock)
+		},
+		DisableCompression: true,
+		MaxIdleConns:       8,
+		IdleConnTimeout:    30 * time.Second,
+	}
+	p := &dockerProxy{sock: sock, hc: &http.Client{Transport: tr}}
+	p.rp = &httputil.ReverseProxy{
+		Transport:     tr,
+		FlushInterval: -1, // logs, events and pulls are streams
+		Director:      func(r *http.Request) { r.URL.Scheme, r.URL.Host = "http", "docker" },
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			if r.Context().Err() == nil {
+				http.Error(w, "o agente não alcançou o Docker: "+err.Error(), http.StatusBadGateway)
+			}
+		},
+	}
+	return p
+}
+
+// registerDocker adds the Docker proxy and the container probe to the agent's routes.
+func registerDocker(mux *http.ServeMux, p Policy) {
+	dp := newDockerProxy(p.DockerSocket)
+	mux.Handle(node.ProxyPrefixSlash, http.StripPrefix(node.ProxyPrefix, dp))
+	mux.HandleFunc("POST "+node.PathDockerProbe, func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
+		var in node.ProbeReq
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			http.Error(w, "pedido inválido", http.StatusForbidden)
+			return
+		}
+		if err := in.Validate(); err != nil {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
+		dial := p.ProbeDial
+		if dial == nil {
+			var nd net.Dialer
+			dial = nd.DialContext
+		}
+		ok, why := node.Probe(r.Context(), dial, in)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(node.ProbeReply{OK: ok, Why: why})
+	})
+}
+
+func deny(w http.ResponseWriter, format string, a ...any) {
+	http.Error(w, "o agente recusou: "+fmt.Sprintf(format, a...), http.StatusForbidden)
+}
+
+func (p *dockerProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	raw := r.URL.Path
+	if raw != path.Clean(raw) || strings.Contains(raw, "%") || r.URL.RawPath != "" && r.URL.RawPath != raw {
+		deny(w, "caminho inválido")
+		return
+	}
+	api := versionRe.FindString(raw)
+	rest := strings.TrimPrefix(raw, api)
+	var route *dkRoute
+	var m []string
+	for i := range dockerRoutes {
+		if dockerRoutes[i].method != r.Method {
+			continue
+		}
+		if mm := dockerRoutes[i].re.FindStringSubmatch(rest); mm != nil {
+			route, m = &dockerRoutes[i], mm
+			break
+		}
+	}
+	if route == nil {
+		deny(w, "%s %s não é uma chamada do painel", r.Method, rest)
+		return
+	}
+	if err := p.judge(w, r, route, m); err != nil {
+		deny(w, "%v", err)
+		return
+	}
+	r.URL.Path, r.URL.RawPath = raw, ""
+	r.RequestURI = ""
+	r.Header.Del("X-Forwarded-For")
+	r.Header.Del("X-Forwarded-Host")
+	p.rp.ServeHTTP(w, r)
+}
+
+// readJSON reads the (bounded) body into v and puts it back so the proxy can forward it.
+func readJSON(r *http.Request, v any) error {
+	b, err := io.ReadAll(io.LimitReader(r.Body, maxDockerBody+1))
+	if err != nil || len(b) > maxDockerBody {
+		return errors.New("corpo grande demais")
+	}
+	r.Body = io.NopCloser(bytes.NewReader(b))
+	r.ContentLength = int64(len(b))
+	dec := json.NewDecoder(bytes.NewReader(b))
+	if err := dec.Decode(v); err != nil {
+		return errors.New("corpo inválido")
+	}
+	return nil
+}
+
+func (p *dockerProxy) judge(w http.ResponseWriter, r *http.Request, rt *dkRoute, m []string) error {
+	if r.Body == nil {
+		r.Body = http.NoBody
+	}
+	switch rt.kind {
+	case dkPlain:
+		if r.Method == http.MethodPost || r.Method == http.MethodDelete {
+			r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
+		}
+		return nil
+	case dkNoBody:
+		r.Body = http.NoBody
+		r.ContentLength = 0
+		return nil
+	case dkCtr:
+		return p.managed(r.Context(), m[1])
+	case dkExec:
+		return p.execManaged(r.Context(), m[1])
+	case dkExecNew:
+		if err := p.managed(r.Context(), m[1]); err != nil {
+			return err
+		}
+		var body map[string]any
+		if err := readJSON(r, &body); err != nil {
+			return err
+		}
+		if v, _ := body["Privileged"].(bool); v {
+			return errors.New("exec privilegiado não é permitido")
+		}
+		return nil
+	case dkPull:
+		r.Body = http.NoBody
+		q := r.URL.Query()
+		for k := range q {
+			if !slices.Contains([]string{"fromImage", "tag", "platform"}, k) {
+				return fmt.Errorf("parâmetro %q não é permitido ao baixar imagens", k)
+			}
+		}
+		from := q.Get("fromImage")
+		if from == "" {
+			return errors.New("informe a imagem")
+		}
+		if err := validate.ImageRef(from, ""); err != nil {
+			return err
+		}
+		return nil
+	case dkNetNew:
+		var body map[string]any
+		if err := readJSON(r, &body); err != nil {
+			return err
+		}
+		return netCreateOK(body)
+	case dkNetMut:
+		return netNameOK(m[1])
+	case dkNetConn:
+		if err := netNameOK(m[1]); err != nil {
+			return err
+		}
+		var body struct {
+			Container      string         `json:"Container"`
+			EndpointConfig map[string]any `json:"EndpointConfig"`
+			Force          bool           `json:"Force"`
+		}
+		if err := readJSON(r, &body); err != nil {
+			return err
+		}
+		for k := range body.EndpointConfig {
+			if k != "Aliases" {
+				return fmt.Errorf("EndpointConfig.%s não é permitido", k)
+			}
+		}
+		return p.managed(r.Context(), body.Container)
+	case dkCreate:
+		var body map[string]any
+		if err := readJSON(r, &body); err != nil {
+			return err
+		}
+		return createOK(body)
+	}
+	return errors.New("chamada não permitida")
+}
+
+// managed accepts a container only when it carries the panel's label.
+func (p *dockerProxy) managed(ctx context.Context, id string) error {
+	if id == "" || !regexp.MustCompile("^"+segID+"$").MatchString(id) {
+		return fmt.Errorf("contêiner inválido: %q", id)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker/containers/"+url.PathEscape(id)+"/json", nil)
+	resp, err := p.hc.Do(req)
+	if err != nil {
+		return fmt.Errorf("o agente não alcançou o Docker: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return nil // the daemon answers 404 itself; nothing to protect
+	}
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("não consegui consultar o contêiner (HTTP %d)", resp.StatusCode)
+	}
+	var v struct {
+		Config struct {
+			Labels map[string]string `json:"Labels"`
+		} `json:"Config"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&v); err != nil {
+		return errors.New("resposta inesperada do Docker")
+	}
+	if v.Config.Labels[labelManaged] != "1" {
+		return fmt.Errorf("o contêiner %q não é do BR Panel", id)
+	}
+	return nil
+}
+
+// execManaged accepts an exec instance whose container is the panel's.
+func (p *dockerProxy) execManaged(ctx context.Context, id string) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker/exec/"+url.PathEscape(id)+"/json", nil)
+	resp, err := p.hc.Do(req)
+	if err != nil {
+		return fmt.Errorf("o agente não alcançou o Docker: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return nil
+	}
+	var v struct {
+		ContainerID string `json:"ContainerID"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&v) != nil {
+		return errors.New("não consegui consultar o exec")
+	}
+	return p.managed(ctx, v.ContainerID)
+}
+
+func netNameOK(name string) error {
+	if !strings.HasPrefix(name, "brpanel-") {
+		return fmt.Errorf("a rede %q não é do BR Panel", name)
+	}
+	return nil
+}
+
+func netCreateOK(b map[string]any) error {
+	allowed := []string{"Name", "Driver", "CheckDuplicate", "Internal", "Labels", "IPAM"}
+	for k := range b {
+		if !slices.Contains(allowed, k) {
+			return fmt.Errorf("rede: o campo %s não é permitido", k)
+		}
+	}
+	name, _ := b["Name"].(string)
+	if err := netNameOK(name); err != nil {
+		return err
+	}
+	if d, _ := b["Driver"].(string); d != "" && d != "bridge" {
+		return fmt.Errorf("rede: o driver %q não é permitido", d)
+	}
+	return nil
+}
+
+// createOK judges the body of containers/create. It is an allow-list: the fields docker.ContainerSpec
+// writes, with the dangerous values refused. Anything else (a new field, a host namespace) fails.
+func createOK(b map[string]any) error {
+	top := []string{"Image", "Cmd", "Entrypoint", "Env", "User", "WorkingDir", "Labels", "StopSignal", "StopTimeout",
+		"Healthcheck", "ExposedPorts", "HostConfig", "NetworkingConfig"}
+	for k := range b {
+		if !slices.Contains(top, k) {
+			return fmt.Errorf("create: o campo %s não é permitido", k)
+		}
+	}
+	img, _ := b["Image"].(string)
+	if err := releaseImageOK(img); err != nil {
+		return err
+	}
+	labels, _ := b["Labels"].(map[string]any)
+	if labels[labelManaged] != "1" {
+		return errors.New("create: o contêiner precisa ter o rótulo " + labelManaged + "=1")
+	}
+	hc, _ := b["HostConfig"].(map[string]any)
+	hostKeys := []string{"PortBindings", "RestartPolicy", "Memory", "MemorySwap", "NanoCpus", "PidsLimit", "CapAdd", "CapDrop",
+		"SecurityOpt", "Init", "ReadonlyRootfs", "Tmpfs", "Mounts", "Ulimits", "ExtraHosts", "AutoRemove", "LogConfig", "NetworkMode"}
+	for k := range hc {
+		if !slices.Contains(hostKeys, k) {
+			return fmt.Errorf("create: HostConfig.%s não é permitido em outro servidor", k)
+		}
+	}
+	if add, ok := hc["CapAdd"].([]any); ok {
+		var names []string
+		for _, a := range add {
+			s, _ := a.(string)
+			names = append(names, s)
+		}
+		if _, err := validate.Caps(names); err != nil {
+			return err
+		}
+	}
+	if so, ok := hc["SecurityOpt"].([]any); ok {
+		for _, s := range so {
+			if s != "no-new-privileges:true" {
+				return fmt.Errorf("create: SecurityOpt %v não é permitido", s)
+			}
+		}
+	}
+	if nm, _ := hc["NetworkMode"].(string); nm != "" && nm != "none" && !strings.HasPrefix(nm, "brpanel-") {
+		return fmt.Errorf("create: a rede %q não é do BR Panel", nm)
+	}
+	if ms, ok := hc["Mounts"].([]any); ok {
+		for _, x := range ms {
+			mo, _ := x.(map[string]any)
+			typ, _ := mo["Type"].(string)
+			if typ != "tmpfs" && typ != "volume" {
+				return errors.New("create: pastas do servidor (bind) não são permitidas em outro servidor")
+			}
+			for k := range mo {
+				if !slices.Contains([]string{"Type", "Source", "Target", "ReadOnly"}, k) {
+					return fmt.Errorf("create: Mounts.%s não é permitido", k)
+				}
+			}
+		}
+	}
+	if pb, ok := hc["PortBindings"].(map[string]any); ok {
+		for _, v := range pb {
+			list, _ := v.([]any)
+			for _, e := range list {
+				em, _ := e.(map[string]any)
+				for k := range em {
+					if k != "HostIp" && k != "HostPort" {
+						return fmt.Errorf("create: PortBindings.%s não é permitido", k)
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
