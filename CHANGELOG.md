@@ -6,6 +6,7 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 
 ### Adicionado
 - **Assistente "Novo projeto" na interface nova** (`/app/new/`): do GitHub, com detecção do framework, variáveis do código já com os nomes e endereço temporário, domínio próprio ou "decidir depois"; e **tela de progresso da publicação** em `/app/apps/<nome>/` (Baixando o código → Instalando → Construindo → No ar, com log ao vivo, motivo da falha em linguagem simples e "Tentar de novo"). A detecção passa a informar o framework de projetos Node.js.
+- **Backup com hora marcada**: bancos e pastas guardadas aceitam "Todo dia às HH:MM" e "Toda semana, <dia> às HH:MM" (hora do servidor), além dos antigos diário e semanal (`daily@03:00`, `weekly@mon@03:30` nas rotas `POST /databases/{name}/schedule` e `/apps/{name}/volume-schedule`). A tela nova de bancos ganhou o seletor de frequência, dia e hora.
 - **Página completa do projeto na interface nova** (`/app/apps/<nome>/`): cabeçalho com Abrir site, Publicar de novo e Gerenciar, servidor onde roda, e as abas Visão geral (uso ao vivo, gráfico de 1h/6h/24h, Como acessar), Publicações (versões, "Voltar para esta versão" em Docker, log), Variáveis (valores escondidos até pedir), Domínios, Arquivos, Logs e Configurações (Avançado, URL de publicação para CI, console, tarefas agendadas, excluir digitando o nome). Novos `GET /api/v1/apps/{name}` e `/secrets`. O Início abre projetos e bancos nas páginas novas.
 - **Apps em outros servidores com CPU e memória**: o gráfico e o ajuste automático de cópias passam a enxergá-las; servidor sem contato deixa um buraco no gráfico em vez de zero, aparece como "desconhecido" na visão geral e não atrasa mais a tela.
 - **Servidor "Automático"** ao criar app (`node=auto`): o painel escolhe o servidor com mais memória livre (Docker fica sempre neste servidor).
@@ -34,6 +35,7 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 - **Tela de instalação de templates em passos** (Nome, Endereços, Como rodar): mostra quais portas o app tem e para que serve cada uma, rótulos próprios por template ("Domínio do console") e o "depois de instalar" antes de clicar em Instalar. A imagem aparece com a versão padrão em vez de `{{version}}`.
 
 ### Corrigido
+- **Teste de integração do PostgreSQL** dependia do `ss` (iproute2) para conferir a escuta em `0.0.0.0` e falhava em máquinas sem ele; agora lê `/proc/net/tcp`.
 - **Templates em Docker que não subiam**: o MinIO falhava com `401 UNAUTHORIZED` porque a MinIO retirou as imagens da edição comunitária do quay.io e do Docker Hub; o template agora usa o fork da comunidade `pgsty/minio` (RELEASE.2026-08-04). n8n, Adminer e Ghost paravam ao iniciar em servidores com IPv6 desligado (tentavam escutar em `::`); agora escutam em `0.0.0.0`. Todos os 13 templates foram rodados num Docker real com o endurecimento do painel. Um app MinIO já criado precisa trocar a imagem para `pgsty/minio:RELEASE.2026-08-04T00-00-00Z` (ou ser reinstalado).
 
 ### Mudado
