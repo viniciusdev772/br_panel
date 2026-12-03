@@ -15,7 +15,7 @@ Ele foi pensado para quem tem um servidor (uma VPS) e quer cuidar dele sem virar
 - Publicar de novo em menos tempo: o painel guarda o que já baixou e não repete trabalho quando nada mudou.
 - Acompanhar quanto de processador e de memória cada projeto usa, em gráficos das últimas 24 horas.
 - Instalar programas prontos com um clique, como serviço do sistema ou contêiner Docker: n8n, Uptime Kuma, Gitea, Vaultwarden, Grafana, File Browser, IT Tools, Adminer, pgweb, MinIO, Umami, WordPress e Ghost.
-- Criar bancos de dados (PostgreSQL, MySQL, MongoDB e Redis) e ligá-los aos seus projetos; os quatro também em contêiner Docker, sem instalar nada no servidor.
+- Criar bancos de dados (PostgreSQL, MySQL, MongoDB e Redis) e ligá-los aos seus projetos; os quatro também em contêiner Docker, sem instalar nada no servidor. Escolha a versão (PostgreSQL 14 a 18, Valkey ou Redis), ligue extensões (pgvector, PostGIS…), crie usuários extras, clone um banco, libere o acesso externo só para certos IPs, use pooler de conexões (PgBouncer) e recupere um PostgreSQL até uma data e hora.
 - Guardar arquivos importantes e fazer cópias de segurança, manuais ou agendadas.
 - Aguentar mais visitantes: o painel liga várias cópias do projeto e reparte o movimento entre elas.
 - Instalar o Docker em Configurações > Docker e guardar o login de registros de imagens privados.
@@ -25,7 +25,7 @@ Ele foi pensado para quem tem um servidor (uma VPS) e quer cuidar dele sem virar
 - Rodar uma pilha Docker Compose como um app: o painel confere o arquivo contra uma lista do que é permitido, roda a cópia conferida e publica só o serviço de entrada atrás do domínio, com volumes em Armazenamento, versões e rollback.
 - Publicar portas TCP/UDP cruas (SMTP, MQTT, TURN) de um app Docker, só em 127.0.0.1 por padrão e abertas ao mundo apenas com confirmação explícita (o Docker ignora o UFW nelas).
 - Instalar o Docker em Configurações > Docker e guardar o login de registros de imagens privados (a base para apps em contêiner, opcional); ver contêineres, imagens, volumes e redes, as portas abertas para a internet e limpar o Docker sem perder as versões dos apps.
-- Ligar outras VPS ao painel e publicar um projeto num servidor escolhido: o código é baixado e construído lá, e o endereço com cadeado continua no servidor principal, que fala com os outros por uma rede privada cifrada (WireGuard).
+- Ligar outras VPS ao painel e publicar um projeto num servidor escolhido: o código é baixado e construído lá, e o endereço com cadeado continua no servidor principal, que fala com os outros por uma rede privada cifrada (WireGuard). Os outros servidores têm os mesmos recursos do principal (apps systemd e Docker, modelos, pastas guardadas e bancos), e dá para mover uma app ou um banco de um servidor para outro.
 - Controlar tudo também pelo celular, pelo computador ou por uma ferramenta de inteligência artificial.
 
 Cada item está explicado, com imagens, em [Funcionalidades](docs/funcionalidades.md).

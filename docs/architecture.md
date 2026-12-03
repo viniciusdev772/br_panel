@@ -46,11 +46,11 @@ graph LR
   deploy --> cron & cloudflare & nodeenv & detect & nginx & githubapp & settings & store & systemd & validate & execx & dbengine & volume
   deploy --> docker
   deploy --> node
-  node --> execx & systemd & sysinfo & detect
+  node --> execx & systemd & sysinfo & detect & volume & nodeenv & buildcache
   server --> cluster & node
   cluster --> node
-  agent --> cluster & node & validate
-  cmd --> agent
+  agent --> cluster & node & validate & docker & detect
+  cmd --> agent & secretbox
   dbengine --> settings & store & systemd & validate & execx & docker
   monitor --> store & sysinfo & systemd
   monitor --> docker
@@ -84,7 +84,7 @@ O que depende de *como o app roda* fica atrás da interface `backend` (`build`, 
 Portas: `App.Port` é o início da reserva; `Slots()` portas por app (réplicas, ou o máximo do autoscale; apps Docker blue/green reservam o dobro). `port_off` e `active_n` guardam o bloco vivo, `InstancePort(k)` dá a porta de cada instância e `ReservedRanges()` alimenta `PortConflict`, `PickPortRange` e `UsedPorts`. As portas são **por servidor**: `UsedPortsOn(node)`, `PickPortRangeOn(node, …)` e `PortConflict` só comparam apps e bancos do mesmo servidor.
 
 ### App em outro servidor (`deploy/remote.go`, [ADR 0010](adr/0010-varios-servidores.md))
-`App.Node` (coluna `apps.node`, `""` = este servidor) escolhe a máquina; `Deployer.Servers` (posto por `server` a partir do `cluster.Hub`) devolve o `node.Node` dela, ou um servidor "sem contato" quando não há túnel. Só apps systemd: Docker, templates e armazenamento (pastas guardadas, arquivos) ficam recusados por enquanto. Bancos systemd (PostgreSQL, MariaDB, Redis) também podem rodar em outro servidor (`databases.node`): `Manager.Servers` devolve o `node.Node`, o motor é instalado pela rota tipada `/v1/packages`, `initdb`/configuração/clientes rodam por `Exec` como o usuário dos bancos, o banco escuta no IP WireGuard e os backups continuam em arquivos no painel (`dbengine/remote.go`, `dbengine/manager_remote.go`, ADR 0010). `deployRemote`: `EnsureUser` (usuário das apps, obrigatório) → `MkdirAll` da pasta da app → `git clone/fetch` por `Exec` como o usuário das apps (o token do GitHub vai só ao git, por `GIT_CONFIG_*` no ambiente, dentro do túnel) → `Project` (pasta do monorepo sem atalhos + detecção e programas que faltam **lá**) → build `sh -c` por `Exec`, sem o cache compartilhado nem o atalho do lockfile → env + units gravados lá (`HOST` = IP WireGuard do servidor quando há domínio) → `systemctl` lá → vhost Nginx **aqui** com upstreams `10.77.0.N:porta` (`Deployer.site`). A verificação de porta depois do deploy (`verifyRemotePorts`) pergunta ao servidor se a instância responde e confere se este servidor a alcança pela rede privada. Tarefas agendadas de uma app remota também rodam lá por `Exec`.
+`App.Node` (coluna `apps.node`, `""` = este servidor) escolhe a máquina; `Deployer.Servers` (posto por `server` a partir do `cluster.Hub`) devolve o `node.Node` dela, ou um servidor "sem contato" quando não há túnel. Funcionam apps systemd, Docker (imagem, Dockerfile e automática; o compose segue só neste servidor), modelos (menos os que criam banco junto) e armazenamento (pastas guardadas, arquivos montados, via `node.Storage`, `deploy/volumes_remote.go`). Bancos (PostgreSQL, MariaDB, Redis e MongoDB, systemd ou contêiner) também podem rodar em outro servidor (`databases.node`; muda por `POST /databases/{name}/move`, `server/dbmove.go`, `dbengine/move.go`): `Manager.Servers` devolve o `node.Node`, o motor é instalado pela rota tipada `/v1/packages`, `initdb`/configuração/clientes rodam por `Exec` como o usuário dos bancos, o banco escuta no IP WireGuard e os backups continuam em arquivos no painel (`dbengine/remote.go`, `dbengine/manager_remote.go`, ADR 0010). `deployRemote`: `EnsureUser` (usuário das apps, obrigatório) → `MkdirAll` da pasta da app → `git clone/fetch` por `Exec` como o usuário das apps (o token do GitHub vai só ao git, por `GIT_CONFIG_*` no ambiente, dentro do túnel) → `Project` (pasta do monorepo sem atalhos + detecção e programas que faltam **lá**) → build `sh -c` por `Exec` com o cache de pacotes do próprio servidor (`/v1/cache`) e o atalho do lockfile, instalando Node/Python/Go antes por `/v1/runtime` quando faltam → env + units gravados lá (`HOST` = IP WireGuard do servidor quando há domínio) → `systemctl` lá → vhost Nginx **aqui** com upstreams `10.77.0.N:porta` (`Deployer.site`). A verificação de porta depois do deploy (`verifyRemotePorts`) pergunta ao servidor se a instância responde e confere se este servidor a alcança pela rede privada. Tarefas agendadas de uma app remota também rodam lá por `Exec`.
 
 ### Rede privada entre servidores (`server/wireguard.go`, `node/wireguard.go`)
 Estrela: este servidor é o centro em `10.77.0.1/24`, escutando na porta UDP `wg_port` (padrão 51820); cada outro servidor recebe `10.77.0.N` ao entrar (`Store.AssignWGIP`, colunas `nodes.wg_ip`/`wg_pubkey`) e só conhece o centro, com `PersistentKeepalive` (funciona atrás de NAT, como o agente) e `AllowedIPs = 10.77.0.0/24`. Quando o túnel de um agente abre (`Hub.OnConnect`), `syncWireGuard` pede a chave pública deste servidor, configura o outro pelo agente (`PathWireGuard`; o destino vai como `:porta` e o agente completa com o endereço por onde alcança o painel) e reescreve os pares daqui; remover o servidor o tira da lista. Em cada máquina `node.Local.WireGuard` instala `wireguard-tools` com apt quando falta, gera a chave com `wg genkey` em `/etc/wireguard/brpanel.key` (0600, nunca sai da máquina), grava `/etc/wireguard/brpanel.conf` (0600) e ativa `wg-quick@brpanel`; se só os pares mudaram, troca com `wg syncconf` sem derrubar os túneis.
@@ -179,31 +179,33 @@ Receitas Docker: `Template.Docker` (`DockerPreset`: imagem com `{{version}}` ou 
 | `GET /api/v1/database-kinds` | sessão | tipos de banco com estado de instalação, Docker e nome sugerido |
 | `GET /api/v1/databases/{name}` | sessão | detalhe do banco sem segredos (conexão, backups, repasse, destinos) |
 | `GET /api/v1/databases/{name}/secrets` | sessão | Senha, URLs de conexão e console; `Cache-Control: no-store`, chamado só ao mostrar ou copiar |
-| `GET /api/v1/settings` | sessão | valores não secretos das Configurações, flags `has_*`, `CheckSystem`, estado do GitHub e assuntos de aviso. Nenhum segredo |
+| `GET /api/v1/settings` | sessão | valores não secretos das Configurações (inclui `wg_mode`, `wg_port`, `wg_firewall`), flags `has_*`, `CheckSystem`, estado do GitHub e assuntos de aviso. Nenhum segredo |
 | `GET /api/v1/docker/settings` | sessão | ajustes `docker_*` guardados e os valores efetivos |
 | `GET /api/v1/docker/daemon?mirror=1&pool=1` | sessão | Prévia do que seria acrescentado ao `daemon.json` (só leitura) |
 | `GET /api/v1/github` | sessão | Estado do domínio, SSL e GitHub App, sem chave nem segredo |
 | `GET /api/v1/cli-catalog` | sessão | Comandos da CLI (de `cli.Catalog`) e o prompt para agentes de IA |
 | `GET /api/v1/templates` | sessão | catálogo completo dos modelos (perguntas, endereços extras, versões, bancos existentes) |
 | `GET /api/v1/new-project` | sessão | Assistente "Novo projeto" (`/new/`): GitHub App configurado?, base do endereço automático (`<ip>.sslip.io`, vazia sem IP público) e nomes já usados por apps e bancos. A criação continua em `POST /apps` |
-| `GET /api/v1/servers` | sessão | Este servidor e os outros, com estado (ligado/sem contato) e uso de CPU, memória e disco; convites pendentes |
+| `GET /api/v1/servers` | sessão | Este servidor e os outros, com estado (ligado/sem contato) e uso de CPU, memória e disco; convites pendentes; `wg_mode`, latência do túnel, handshake do WireGuard por par (`direct`/`hub`) e estado do firewall (`firewall{applied,backend,ports,warning,error}`) |
+| `POST /servers/invites/{name}/revoke` | sessão+CSRF | Revoga os convites pendentes do servidor |
 | `POST /servers/invite` (`name`) | sessão+CSRF | Convite de uso único (1 h) e o comando `curl … --pinnedpubkey … \| sudo sh -s -- brj_…`; abre a porta dos agentes na primeira vez |
 | `POST /servers/{name}/delete` | sessão+CSRF | Esquece o servidor: o certificado do agente deixa de valer, o túnel fecha e ele sai da rede WireGuard; recusado enquanto houver apps ou bancos nele |
-| `POST /servers/ssh/check` | sessão+CSRF | Adicionar por SSH, passo 1: lê a impressão digital do host sem credenciais; com ela confirmada, autentica e descreve o sistema (systemd, processador, root/sudo) |
-| `POST /servers/ssh/install` | sessão+CSRF | Cria o convite e instala o agente por SSH; progresso em texto em fluxo, última linha `[ok]` ou `[erro]`. Senha e chave nunca gravadas |
+| `POST /servers/ssh/check` | sessão+CSRF | Adicionar por SSH, passo 1: lê a impressão digital do host sem credenciais; com ela confirmada, autentica e descreve o sistema (systemd, processador, root/sudo). Chave protegida: `key_passphrase`; sem a frase responde 422 com `need_passphrase` |
+| `POST /servers/ssh/install` | sessão+CSRF | Cria o convite e instala o agente por SSH; progresso em texto em fluxo, última linha `[ok]` ou `[erro]`. Senha, chave e `key_passphrase` nunca gravadas; falha revoga o convite criado |
 | `POST /servers/{name}/update` | sessão+CSRF | Atualiza o agente do servidor para a versão do painel pelo túnel (SHA-256 conferido; até 5 min) |
 | `POST /servers/{name}/drain` (`to` opcional) | sessão+CSRF | Move em sequência as apps móveis do servidor para outros e informa o que ficou e por quê |
-| `POST /apps/{name}/move` (`node`) | sessão+CSRF | Muda a app systemd de servidor: sobe no novo, troca o Nginx, limpa o antigo; falha volta tudo |
-| `POST /adopt` (porta dos agentes) | convite | Adota as apps de um BR Panel existente (`brpanel cluster join`); conflitos devolvem 409 sem gastar o convite |
+| `POST /apps/{name}/move` (`node`) | sessão+CSRF | Muda a app de servidor (systemd, Docker, de modelo, com pasta guardada; compose não): sobe no novo, troca o Nginx, limpa o antigo; com pasta guardada copia a pasta (SHA-256) e só apaga a origem no sucesso; falha volta tudo |
+| `POST /databases/{name}/move` (`node`; vazio = este servidor) | sessão+CSRF | Muda o banco de servidor: copia os dados, republica as apps que o usam e só então apaga o antigo; falha antes da troca deixa o antigo como estava |
+| `POST /adopt` (porta dos agentes) | convite | Adota um BR Panel existente (`brpanel cluster join`): apps systemd e Docker, modelos, bancos, pastas guardadas, tarefas, domínios extras, senha de acesso, manutenção e destinos de backup (`AdoptRequest`); `dry_run:true` devolve `{name, roots}` sem gastar o convite; conflitos devolvem 409 sem gastar o convite |
 | `POST /renew` (porta dos agentes) | certificado cliente válido e registrado | Renova o certificado do agente (chave nova gerada no servidor) |
-| Porta dos agentes (`cluster_port`, padrão 7443, TLS 1.3) | convite / certificado cliente | `GET /agent/install.sh`, `GET /agent/brpanel-agent?arch=`, `POST /join` (convite + CSR), `GET /tunnel` (upgrade para yamux; só com certificado da CA e impressão digital conhecida) |
-| UDP `wg_port` (padrão 51820) | chave WireGuard | Rede privada `10.77.0.0/24` em estrela com centro neste servidor; pelo túnel o painel também usa as rotas do agente `/v1/exec` (fluxo + trailer `X-Exec-Error`), `/v1/file/mkdir`, `/v1/file/removeall`, `/v1/user`, `/v1/project`, `/v1/wireguard` |
+| Porta dos agentes (`cluster_port`, padrão 7443, TLS 1.3) | convite / certificado cliente | `GET /agent/install.sh`, `GET /agent/brpanel-agent?arch=` (outra arquitetura: baixa `brpanel-linux-<arch>` da release, SHA-256 conferido, em cache), `POST /join` (convite + CSR), `GET /tunnel` (upgrade para yamux; só com certificado da CA e impressão digital conhecida) |
+| UDP `wg_port` (padrão 51820) | chave WireGuard | Rede privada `10.77.0.0/24` em estrela com centro neste servidor; pelo túnel o painel também usa as rotas do agente `/v1/exec` (fluxo + trailer `X-Exec-Error`), `/v1/file/mkdir`, `/v1/file/removeall`, `/v1/user`, `/v1/project`, `/v1/wireguard` (modo estrela ou malha), `/v1/wireguard/status` (handshakes e tráfego), `/v1/firewall` (política só de números), `/v1/ports` (portas em escuta), `/v1/packages` (lista fechada), `/v1/runtime` (`node`, `python`, `go`), `/v1/cache` (`ensure`, `info`, `prune`, `clear`), `/v1/volume/prepare`, `/v1/volume/swap`, `/v1/volume/archive` (tar.gz + trailers `X-Volume-Sum`/`X-Volume-Error`), `/v1/volume/extract`, `/v1/mount/file`, `/v1/mount/point`, `/v1/mount/bind`, `/v1/docker/prepare`, `/v1/docker/build`, `/v1/docker/compose`, `/v1/docker/compose/out`, `/v1/docker/version`, `/v1/docker/install`, `/v1/docker/probe`, `/v1/agent/update` (com rollback em 90 s) e o proxy `/docker/…`. Units aceitas pelo agente (`unitRe`): `brpanel-*`, `brpanelr<k>-*`, `brpaneldb-*`, `brpaneldbfw-*` e `brpanelfwd-*.service|socket`; o repasse `brpanelfwdw-<banco>` é do servidor principal e não passa pelo agente |
 | `GET /api/v1/session` | — | painel configurado?, sessão aberta?, usuário e token CSRF |
 | `GET /api/v1/events[?app=NOME]` | sessão | fluxo SSE com `overview` (só quando muda, um laço para todas as abas, até 32 fluxos) e `log` do deploy da app |
 | `GET /api/apps`, `GET /api/apps/{name}`, `GET /api/databases` | sessão | JSON das aplicações e bancos (sem senhas de banco nem hashes); usados pela CLI |
 | `GET /cli/guide.txt` | sessão | Guia em texto puro para agentes de IA |
 | `POST /ai/chat` | sessão + CSRF (nunca por token ou socket da CLI) | Roda o assistente: recebe a conversa (`payload` JSON) e devolve eventos em linhas JSON (`text`, `call`, `result`, `confirm`, `state`, `error`). Ações que alteram o servidor esperam a aprovação (`approve`) |
-| `POST /templates/{id}` | sessão+CSRF ou token | Instala o template como aplicação nova (nome, domínio, versão, `runtime` systemd ou docker) e inicia o deploy; templates com banco criam o banco em contêiner antes |
+| `POST /templates/{id}` | sessão+CSRF ou token | Instala o template como aplicação nova (nome, domínio, versão, `runtime` systemd ou docker, `node` = servidor; modelos que criam banco só em "Este servidor") e inicia o deploy; templates com banco criam o banco em contêiner antes |
 | `GET /api/templates` | sessão ou token | JSON do catálogo (usado pela CLI) |
 | `GET /api/tokens` | sessão ou token | JSON dos tokens de acesso (nome, criação, último uso; nunca segredo nem hash) |
 | `POST /cli/tokens`, `POST /cli/tokens/{id}/revoke` | sessão+CSRF ou token | Criar (o segredo aparece uma vez) e revogar token de acesso remoto |
@@ -214,7 +216,14 @@ Receitas Docker: `Template.Docker` (`DockerPreset`: imagem com `{{version}}` ou 
 | `POST /databases`, `POST /databases/install` | sessão+CSRF | Criar/instalar banco |
 | `GET /databases/{name}/{log\|metrics\|data}` | sessão | Logs, métricas e navegador de dados |
 | `GET /databases/{name}/backups/{file}` | sessão | Download de backup (nome validado) |
-| `POST /databases/{name}/{start\|stop\|restart\|backup\|restore\|backup-delete\|schedule\|regenerate\|public\|delete}` | sessão+CSRF | Ações |
+| `POST /databases/{name}/{start\|stop\|restart\|backup\|restore\|backup-delete\|schedule\|regenerate\|delete}` | sessão+CSRF | Ações |
+| `POST /databases/{name}/public` (`public`, `allowed_ips`, `any_ip=on`, `tls`, `tls_required`) | sessão+CSRF | Acesso externo: exige lista de IPs ou "qualquer IP" explícito (substitui a antiga ação `public`); firewall nft por banco e `pg_hba` |
+| `POST /databases/{name}/clone` (`new_name`, `backup`) | sessão+CSRF | Clona o banco a partir de um backup novo ou de um existente |
+| `POST /databases/{name}/users`, `/users/{user}/delete`, `/users/{user}/password` | sessão+CSRF | Usuários extras (`user`, `access` leitura\|escrita, `database`); a senha nova vai em `token` |
+| `POST /databases/{name}/extensions` (`extension`), `POST /databases/{name}/limits` (`memory_mb`, `cpu_percent`) | sessão+CSRF | Extensão do PostgreSQL e limites de memória e CPU |
+| `POST /databases/{name}/pool` (`enabled=on\|off`) | sessão+CSRF | Pooler PgBouncer (PostgreSQL) |
+| `POST /databases/{name}/pitr` (`enabled`, `destination`, `retention` 1–30), `POST /databases/{name}/pitr/restore` (`target`, `mode=new\|replace`, `new_name`, `confirm`) | sessão+CSRF | Recuperação até uma data e hora com pgBackRest (PostgreSQL systemd) |
+| `GET /api/v1/databases/{name}/users`, `/users/{user}/secrets`, `/access`, `/stats`, `/pool`, `/pool/secrets`, `/pitr` | sessão | Usuários extras, senha de um usuário (`no-store`), acesso externo, estatísticas (guardadas 10 s), pooler (sem segredo), URL do pooler com senha (`no-store`) e janela de recuperação |
 | `POST /apps/{name}/env` | sessão+CSRF | Salvar variáveis (valida referências a bancos) |
 | `GET /api/apps/{name}/releases` | sessão | Versões de um app Docker (`cli.ReleaseInfo`) |
 | `POST /apps/{name}/rollback` | sessão+CSRF | Reativa uma versão anterior (campo `seq`), sem build |
@@ -228,8 +237,8 @@ Receitas Docker: `Template.Docker` (`DockerPreset`: imagem com `{{version}}` ou 
 | `GET /api/docker/containers\|images\|volumes\|networks\|df\|exposure` | sessão | Listas do Docker em DTOs de lista branca (`cli.Docker*`, sem env/cmd/rótulos); 503 com `{error}` sem Docker; `df` guardado 1 min (`?refresh=1`) |
 | `POST /docker/prune` | sessão+CSRF | Limpeza feita pelo painel; `scope` (repetível) = `images\|all-images\|cache\|containers\|volumes\|all`, volumes exigem `confirm`; recusa durante deploy |
 | `POST /docker/{kind}/{id}/{action}` | sessão+CSRF | `kind` ∈ containers, images, volumes, networks; `action` remove (e stop/start nos contêineres); objetos do painel são recusados |
-| `GET /api/cache` | sessão | JSON do cache de builds (total e por ferramenta) |
-| `POST /cache/prune`, `POST /cache/clear` | sessão + CSRF | Limpa os itens sem uso há N dias (`days`, padrão 30) ou esvazia o cache; recusam com deploy em andamento |
+| `GET /api/cache` | sessão | JSON do cache de builds (total e por ferramenta) e `servers[]` com o cache de cada servidor ligado (`node`, `dir`, `total`, `items`, `error`) |
+| `POST /cache/prune`, `POST /cache/clear` | sessão + CSRF | Limpa os itens sem uso há N dias (`days`, padrão 30) ou esvazia o cache, também nos outros servidores ("Outros servidores: …" na mensagem); recusam com deploy em andamento |
 | `POST /github/domain` | sessão + CSRF | Cria o registro DNS na Cloudflare, salva o domínio do painel e o publica |
 | `POST /github/publish` | sessão + CSRF | Repete a publicação (Nginx + SSL) do painel no domínio salvo |
 | `GET /github/app/new` | sessão | Página mínima do Go (`githubflow.go`, CSP própria por hash) que envia o manifest do App ao GitHub; o retorno também é uma página mínima |
