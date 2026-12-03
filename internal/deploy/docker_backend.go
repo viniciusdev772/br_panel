@@ -408,6 +408,10 @@ func (b dockerBackend) activate(ctx context.Context, rc *runCtx, art artifact) e
 		}
 		return perr
 	}
+	// The Nginx step above has just issued (or found) the certificate: hand it to the container.
+	if _, err := d.syncTLS(ctx, a, dk, ids(cs), log, true); err != nil {
+		fmt.Fprintf(log, "AVISO: o certificado não foi entregue ao contêiner (%v); o painel tenta de novo depois.\n", err)
+	}
 
 	if bluegreen && len(old) > 0 {
 		drain := a.Docker.DrainSeconds

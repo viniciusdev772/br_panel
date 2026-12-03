@@ -19,7 +19,9 @@ import (
 // is exact: a volume is <data>/volumes/<app>/<name>, a mounted file <data>/files/<app>/<id>, and a
 // mount point is inside the app's checkout or an absolute place outside the protected folders.
 
-var fileIDRe = regexp.MustCompile(`^[0-9]{1,18}$`)
+// fileIDRe accepts the id of a "file" mount and the two certificate files the panel keeps for apps
+// that terminate TLS themselves (deploy.Paths.TLSFile).
+var fileIDRe = regexp.MustCompile(`^([0-9]{1,18}|tls-fullchain\.pem|tls-privkey\.pem)$`)
 
 // dataRel returns path relative to the data folder it is in (never the systemd folder).
 func (p Policy) dataRel(path string) (string, bool) {
