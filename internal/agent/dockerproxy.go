@@ -103,9 +103,10 @@ type dockerProxy struct {
 	sock string
 	hc   *http.Client
 	rp   *httputil.ReverseProxy
+	pol  Policy // who may be bound into a container
 }
 
-func newDockerProxy(sock string) *dockerProxy {
+func newDockerProxy(sock string, pol Policy) *dockerProxy {
 	if sock == "" {
 		sock = defaultDockerSocket
 	}
@@ -117,7 +118,7 @@ func newDockerProxy(sock string) *dockerProxy {
 		MaxIdleConns:       8,
 		IdleConnTimeout:    30 * time.Second,
 	}
-	p := &dockerProxy{sock: sock, hc: &http.Client{Transport: tr}}
+	p := &dockerProxy{sock: sock, pol: pol, hc: &http.Client{Transport: tr}}
 	p.rp = &httputil.ReverseProxy{
 		Transport:     tr,
 		FlushInterval: -1, // logs, events and pulls are streams
@@ -133,7 +134,7 @@ func newDockerProxy(sock string) *dockerProxy {
 
 // registerDocker adds the Docker proxy and the container probe to the agent's routes.
 func registerDocker(mux *http.ServeMux, p Policy) {
-	dp := newDockerProxy(p.DockerSocket)
+	dp := newDockerProxy(p.DockerSocket, p)
 	mux.Handle(node.ProxyPrefixSlash, http.StripPrefix(node.ProxyPrefix, dp))
 	mux.HandleFunc("POST "+node.PathDockerProbe, func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
@@ -372,7 +373,7 @@ func (p *dockerProxy) judge(w http.ResponseWriter, r *http.Request, rt *dkRoute,
 		if err := readJSON(r, &body); err != nil {
 			return err
 		}
-		return createOK(body)
+		return createOK(body, p.pol)
 	}
 	return errors.New("chamada não permitida")
 }
@@ -458,7 +459,7 @@ func netCreateOK(b map[string]any) error {
 
 // createOK judges the body of containers/create. It is an allow-list: the fields docker.ContainerSpec
 // writes, with the dangerous values refused. Anything else (a new field, a host namespace) fails.
-func createOK(b map[string]any) error {
+func createOK(b map[string]any, pol Policy) error {
 	top := []string{"Image", "Cmd", "Entrypoint", "Env", "User", "WorkingDir", "Labels", "StopSignal", "StopTimeout",
 		"Healthcheck", "ExposedPorts", "HostConfig", "NetworkingConfig"}
 	for k := range b {
@@ -527,12 +528,17 @@ func createOK(b map[string]any) error {
 		for _, x := range ms {
 			mo, _ := x.(map[string]any)
 			typ, _ := mo["Type"].(string)
-			if typ != "tmpfs" && typ != "volume" {
-				return errors.New("create: pastas do servidor (bind) não são permitidas em outro servidor")
+			if typ != "tmpfs" && typ != "volume" && typ != "bind" {
+				return fmt.Errorf("create: montagem do tipo %q não é permitida", typ)
 			}
 			for k := range mo {
-				if !slices.Contains([]string{"Type", "Source", "Target", "ReadOnly"}, k) {
+				if !slices.Contains([]string{"Type", "Source", "Target", "ReadOnly", "BindOptions"}, k) {
 					return fmt.Errorf("create: Mounts.%s não é permitido", k)
+				}
+			}
+			if typ == "bind" {
+				if err := pol.bindMountOK(mo); err != nil {
+					return fmt.Errorf("create: %w", err)
 				}
 			}
 		}

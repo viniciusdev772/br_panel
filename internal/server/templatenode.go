@@ -22,8 +22,5 @@ func (s *Server) checkTemplateNode(a store.App, plan templates.Plan) error {
 		// loopback: an app on another server would never reach them.
 		return errors.New("este modelo cria um banco de dados junto, e o banco em contêiner ainda só roda em \"Este servidor\": instale este modelo em \"Este servidor\"")
 	}
-	if len(plan.Mounts) > 0 || (plan.Docker != nil && len(plan.Docker.Mounts) > 0) {
-		return errors.New("este modelo guarda dados numa pasta guardada, que ainda não é criada em outro servidor; instale-o em \"Este servidor\"")
-	}
-	return nil
+	return nil // folders it keeps are made on that server (deploy/volumes_remote.go)
 }

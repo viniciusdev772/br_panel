@@ -22,7 +22,9 @@ import (
 // An app on another server (store.App.Node, docs/adr/0010) is cloned, detected and built on that
 // server through its agent, and runs there as the same systemd units. Nginx and the certificates
 // stay on the panel's server, which reaches the instances at the server's address in the private
-// WireGuard network. Storage mounts stay on the panel's server for now.
+// WireGuard network. Docker apps have their own rules (docker_remote.go); templates are written
+// through the agent (remote_runtime.go) and storage is made on the app's server through
+// node.Storage (volumes_remote.go).
 
 // offline is the server called name when the panel has no way to reach it.
 func offline(name string) node.Node {
@@ -105,15 +107,6 @@ func (d *Deployer) captureOn(ctx context.Context, srv node.Node, dir string, env
 	return strings.TrimSpace(out.String()), err
 }
 
-// noRemoteMounts refuses storage on another server: volumes and files live in this server's data
-// folder, with backups and restores of their own.
-func (d *Deployer) noRemoteMounts(a store.App) error {
-	if len(d.Store.ListMounts(a.Name)) > 0 {
-		return fmt.Errorf("pastas guardadas e arquivos montados ainda funcionam só neste servidor; tire-os da aplicação ou publique-a em \"Este servidor\"")
-	}
-	return nil
-}
-
 // deployRemote is deploy for a systemd app on another server.
 func (d *Deployer) deployRemote(ctx context.Context, a store.App, log io.Writer, opts startOpts) error {
 	if a.IsDocker() {
@@ -131,9 +124,6 @@ func (d *Deployer) deployRemote(ctx context.Context, a store.App, log io.Writer,
 		if _, err := d.wgIP(a); err != nil {
 			return err
 		}
-	}
-	if err := d.noRemoteMounts(a); err != nil {
-		return err
 	}
 	srv := d.serverFor(a)
 	fmt.Fprintf(log, "servidor: %s (o código é baixado, construído e executado lá)\n", a.Node)

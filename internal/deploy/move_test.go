@@ -189,8 +189,8 @@ func TestMoveRefusals(t *testing.T) {
 	if _, err := st.AddMount(store.Mount{App: "api", Name: "dados", Kind: store.MountVolume, Target: "data"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.Move("api", "srv3", nil); err == nil || !strings.Contains(err.Error(), "backup") {
-		t.Errorf("pasta guardada: %v", err)
+	if err := d.CheckMove(mustApp(t, st, "api"), "srv3"); err != nil {
+		t.Errorf("pasta guardada agora se move com a aplicação: %v", err)
 	}
 	dk := store.App{Name: "img", Repo: "x", Runtime: store.RuntimeDocker}
 	if err := d.Movable(dk); err == nil {
@@ -201,8 +201,8 @@ func TestMoveRefusals(t *testing.T) {
 		t.Errorf("modelo sem pasta guardada se move: %v", err)
 	}
 	if _, err := st.AddMount(store.Mount{App: "kuma", Name: "data", Kind: store.MountVolume, Target: "data"}); err == nil {
-		if err := d.Movable(tpl); err == nil || !strings.Contains(err.Error(), "pasta guardada") {
-			t.Errorf("modelo com pasta guardada ainda espera o suporte a volumes: %v", err)
+		if err := d.Movable(tpl); err != nil {
+			t.Errorf("modelo com pasta guardada também se move (a pasta vai junto): %v", err)
 		}
 	}
 }

@@ -29,6 +29,8 @@ var errMoveNotStarted = errors.New("a mudança foi cancelada antes de começar (
 // moveState is what a move remembers between its steps.
 type moveState struct {
 	old, cur store.App
+	storage  bool // the app has volumes or host folders that were looked after (volumes_remote.go)
+	stopped  bool // the old instances were stopped to copy the volumes: abortMove starts them again
 }
 
 // Movable says why the app cannot change server at all (nil = it can). The reasons are written
@@ -36,9 +38,6 @@ type moveState struct {
 func (d *Deployer) Movable(a store.App) error {
 	if a.IsDocker() {
 		return errors.New("apps Docker ainda não mudam de servidor; crie a aplicação de novo no servidor desejado")
-	}
-	if len(d.Store.ListMounts(a.Name)) > 0 {
-		return errors.New("a aplicação usa pasta guardada ou arquivo montado, que ainda não são copiados entre servidores; faça o backup da pasta, mova a aplicação e restaure o backup no servidor novo")
 	}
 	return nil
 }
@@ -141,17 +140,27 @@ func serverLabel(n string) string {
 }
 
 // beginMove points the app at its destination for the deploy that follows.
-func (d *Deployer) beginMove(a store.App, to string, log io.Writer) (moveState, error) {
+func (d *Deployer) beginMove(ctx context.Context, a store.App, to string, log io.Writer) (moveState, error) {
 	if err := d.CheckMove(a, to); err != nil {
 		return moveState{}, err
 	}
 	cur := a
 	cur.Node = to
-	if err := d.Store.SetNode(a.Name, to); err != nil {
+	stopped, err := d.moveStorage(ctx, a, cur, log)
+	if err != nil {
 		return moveState{}, err
 	}
-	fmt.Fprintf(log, "movendo de %s para %s: a aplicação antiga continua no ar até a nova responder\n", serverLabel(a.Node), serverLabel(to))
-	return moveState{old: a, cur: cur}, nil
+	storage := len(d.Store.ListMounts(a.Name)) > 0
+	if err := d.Store.SetNode(a.Name, to); err != nil {
+		d.undoMoveStorage(moveState{old: a, cur: cur, storage: storage, stopped: stopped}, log)
+		return moveState{}, err
+	}
+	if stopped {
+		fmt.Fprintf(log, "movendo de %s para %s: a aplicação antiga fica parada, com os dados intactos, até a nova responder\n", serverLabel(a.Node), serverLabel(to))
+	} else {
+		fmt.Fprintf(log, "movendo de %s para %s: a aplicação antiga continua no ar até a nova responder\n", serverLabel(a.Node), serverLabel(to))
+	}
+	return moveState{old: a, cur: cur, storage: storage, stopped: stopped}, nil
 }
 
 // publishStep is the nginx step of a deploy. In a move it first waits for the new instances: a
@@ -195,6 +204,7 @@ func (d *Deployer) abortMove(mv moveState, log io.Writer) {
 	} else {
 		d.discard(mv.cur.Name, d.Paths.AppDir(mv.cur.Name))
 	}
+	d.undoMoveStorage(mv, log)
 	if mv.old.Domain != "" { // the vhost may already point at the new place
 		if err := d.publishSite(ctx, log, mv.old); err != nil {
 			fmt.Fprintf(log, "AVISO: não consegui republicar o site no servidor antigo: %v\n", err)
@@ -214,6 +224,7 @@ func (d *Deployer) finishMove(mv moveState, log io.Writer) {
 		d.Store.AddEvent("app", old.Name, "Mudança concluída, com ressalva: "+msg)
 		return
 	}
+	d.eraseOldStorage(mv)
 	if old.Remote() {
 		if err := d.serverFor(old).RemoveAll(d.Paths.AppDir(old.Name)); err != nil {
 			d.Store.AddEvent("app", old.Name, fmt.Sprintf("Não consegui apagar a pasta da aplicação no servidor %s: %v", old.Node, err))

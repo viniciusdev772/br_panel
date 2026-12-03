@@ -427,7 +427,7 @@ func (d *Deployer) start(name, reason string, opts startOpts) bool {
 		moving := opts.move != nil
 		if moving {
 			var err error
-			if mv, err = d.beginMove(a, opts.move.to, lf); err != nil {
+			if mv, err = d.beginMove(ctx, a, opts.move.to, lf); err != nil {
 				moveErr = err
 				fmt.Fprintf(lf, "\n== FALHOU: %v ==\n", err)
 				d.Store.FinishDeploy(name, false)

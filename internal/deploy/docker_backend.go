@@ -164,10 +164,7 @@ func (b dockerBackend) artifactOf(ctx context.Context, dk *docker.Client, a stor
 		art.ImageVolumes = append(art.ImageVolumes, v)
 	}
 	sort.Strings(art.ImageVolumes)
-	art.Owner = "0:0" // storage is not supported on another server: the owner of a folder never matters there
-	if !a.Remote() {
-		art.Owner = b.d.resolveOwner(ctx, dk, a, image, info.Config.User, log)
-	}
+	art.Owner = b.d.resolveOwner(ctx, dk, a, image, info.Config.User, log)
 	return art, nil
 }
 
@@ -207,12 +204,11 @@ func (d *Deployer) prepareSetup(ctx context.Context, dk *docker.Client, a store.
 		Labels: map[string]string{labelManaged: "1", labelKind: "net", labelApp: a.Name}}); err != nil {
 		return su, fmt.Errorf("criar a rede do app: %w", err)
 	}
-	if a.Remote() {
-		return su, nil // no databases or storage on another server (docker_remote.go refuses them first)
-	}
 	var err error
-	if su.dbc, err = d.dockerDBContext(ctx, a, log); err != nil {
-		return su, err
+	if !a.Remote() { // databases stay on this server (docker_remote.go refuses the references first)
+		if su.dbc, err = d.dockerDBContext(ctx, a, log); err != nil {
+			return su, err
+		}
 	}
 	if su.mounts, err = d.prepareDockerMounts(ctx, a, art.Owner); err != nil {
 		return su, err
