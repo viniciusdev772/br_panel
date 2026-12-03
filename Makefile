@@ -8,7 +8,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
 .DEFAULT_GOAL := help
 .PHONY: help build run test race cover vet fmt fmt-check check tidy vuln clean screenshots ui ui-dev
-UI_SRC  := src public package.json package-lock.json next.config.ts postcss.config.mjs tsconfig.json
+UI_SRC  := src public scripts package.json package-lock.json next.config.ts postcss.config.mjs tsconfig.json
 
 help: ## Lista os alvos
 	@awk 'BEGIN{FS=":.*## "} /^[a-z-]+:.*## /{printf "  \033[36m%-12s\033[0m %s\n",$$1,$$2}' $(MAKEFILE_LIST)
