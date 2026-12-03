@@ -394,6 +394,11 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /apps/{name}/move", s.protected(s.handleAppMove))
 	// Settings screens of the new interface (read only; changes go through the existing POST routes).
 	mux.HandleFunc("GET /api/v1/settings", s.protected(s.handleAPISettings))
+	// Restante da interface nova (Docker, GitHub, CLI): leituras sem segredos; as ações são as rotas POST existentes.
+	mux.HandleFunc("GET /api/v1/docker/settings", s.protected(s.handleAPIDockerSettings))
+	mux.HandleFunc("GET /api/v1/docker/daemon", s.protected(s.handleAPIDockerDaemon))
+	mux.HandleFunc("GET /api/v1/github", s.protected(s.handleAPIGitHub))
+	mux.HandleFunc("GET /api/v1/cli-catalog", s.protected(s.handleAPICLICatalog))
 	return securityHeaders(jsonAPI(s.gate(s.cliAuth(mux))))
 }
 
