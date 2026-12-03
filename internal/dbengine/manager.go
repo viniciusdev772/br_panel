@@ -45,6 +45,9 @@ type Manager struct {
 	// Docker yields the Engine API client; set by server.New. Only the host networks of
 	// hostfwd.go use it so far.
 	Docker func() *docker.Client
+	// DockerAt yields the Docker client of the server called name through its agent (nil = no
+	// answer); server.New sets it. Without it the Manager builds one from Servers.
+	DockerAt func(name string) *docker.Client
 	// SaveHostSubnet persists the supernet chosen on first use into docker_host_subnet. It must go
 	// through the server's settings snapshot, or the next settings save would erase it.
 	SaveHostSubnet func(cidr string) error
@@ -220,7 +223,7 @@ func (m *Manager) runInstall(k Kind, sp Spec) error {
 	defer cancel()
 	fmt.Fprintf(lf, "== instalando %s ==\n", sp.Label)
 	if k == MongoDB { // not in the distro archives: add the vendor repository first
-		if err := prepareMongoRepo(ctx, lf); err != nil {
+		if err := node.PrepareMongoRepo(ctx, lf); err != nil {
 			return err
 		}
 	}
@@ -512,7 +515,8 @@ func (m *Manager) DeleteForce(name string, force bool) error {
 			return err
 		}
 	} else {
-		_ = m.DisableForward(name) // its units require the database unit
+		_ = m.disableForwardOf(d) // its units require the database unit
+		m.UnexposeOnHub(name)
 		m.RemoveHostForward(context.Background(), name)
 	}
 	if !isDockerDB(d) && d.Node == "" {

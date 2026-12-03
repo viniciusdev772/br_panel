@@ -530,6 +530,11 @@ func createOK(b map[string]any) error {
 			if typ != "tmpfs" && typ != "volume" {
 				return errors.New("create: pastas do servidor (bind) não são permitidas em outro servidor")
 			}
+			// A named volume must be one of the panel's (brpaneldb-<db>-data…): another service's
+			// volume on the machine is not the panel's to mount. An empty name would be anonymous.
+			if src, _ := mo["Source"].(string); typ == "volume" && !strings.HasPrefix(src, "brpanel") {
+				return fmt.Errorf("create: o volume %q não é do BR Panel", src)
+			}
 			for k := range mo {
 				if !slices.Contains([]string{"Type", "Source", "Target", "ReadOnly"}, k) {
 					return fmt.Errorf("create: Mounts.%s não é permitido", k)

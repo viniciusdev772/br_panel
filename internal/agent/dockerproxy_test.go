@@ -108,6 +108,8 @@ func TestDockerProxyRefusesWhatThePanelNeverAsks(t *testing.T) {
 		{"bind do /", "POST", "/containers/create", with(`{"Binds":["/:/host"]}`)},
 		{"mount bind do /", "POST", "/containers/create", with(`{"Mounts":[{"Type":"bind","Source":"/","Target":"/host"}]}`)},
 		{"socket do docker", "POST", "/containers/create", with(`{"Mounts":[{"Type":"bind","Source":"/var/run/docker.sock","Target":"/var/run/docker.sock"}]}`)},
+		{"volume de outro serviço", "POST", "/containers/create", with(`{"Mounts":[{"Type":"volume","Source":"postgres_data","Target":"/x"}]}`)},
+		{"volume anônimo", "POST", "/containers/create", with(`{"Mounts":[{"Type":"volume","Source":"","Target":"/x"}]}`)},
 		{"privilegiado", "POST", "/containers/create", with(`{"Privileged":true}`)},
 		{"pid do host", "POST", "/containers/create", with(`{"PidMode":"host"}`)},
 		{"rede do host", "POST", "/containers/create", with(`{"NetworkMode":"host"}`)},

@@ -33,7 +33,7 @@ func TestDatabaseServerField(t *testing.T) {
 		"servidor inexistente":     {url.Values{"node": {"srv9"}}, "não existe"},
 		"servidor com injeção":     {url.Values{"node": {"srv2;rm -rf /"}}, "inválido"},
 		"servidor sem WireGuard":   {url.Values{"node": {"srv2"}}, "rede privada"},
-		"docker em outro servidor": {url.Values{"node": {"srv2"}, "runtime": {"docker"}}, "Docker"},
+		"docker em outro servidor": {url.Values{"node": {"srv2"}, "runtime": {"docker"}}, "rede privada"},
 	} {
 		resp := post(c.extra)
 		if resp.Code != http.StatusUnprocessableEntity || !strings.Contains(resp.Body.String(), c.want) {
@@ -57,9 +57,6 @@ func TestDatabaseServerField(t *testing.T) {
 	set.DBUser = "brdb"
 	if err := s.applySettings(set); err != nil {
 		t.Fatal(err)
-	}
-	if mg := post(url.Values{"node": {"srv2"}, "kind": {"mongodb"}}); mg.Code != http.StatusUnprocessableEntity {
-		t.Errorf("MongoDB em outro servidor: %d", mg.Code)
 	}
 	if resp := post(url.Values{"node": {"srv2"}}); resp.Code != http.StatusSeeOther {
 		t.Fatalf("criar no srv2: %d", resp.Code)
@@ -99,10 +96,10 @@ func TestDatabaseServerField(t *testing.T) {
 		}
 	}
 
-	// The server of a database does not change afterwards, whatever the action.
+	// The server of a database only changes by "Mover", whatever the other action says.
 	csrf = csrfOf(t, h, "/databases/cache", c)
 	w := do(h, "POST", "/databases/cache/schedule", url.Values{"csrf": {csrf}, "schedule": {"daily"}, "node": {"local"}}, c)
-	if loc := w.Header().Get("Location"); w.Code != http.StatusSeeOther || !strings.Contains(loc, "n%C3%A3o+muda") {
+	if loc := w.Header().Get("Location"); w.Code != http.StatusSeeOther || !strings.Contains(loc, "Mover") {
 		t.Errorf("mudar de servidor: %d %s", w.Code, loc)
 	}
 	if g, _ := s.store.GetDatabase("cache"); g.BackupSchedule != "off" {
