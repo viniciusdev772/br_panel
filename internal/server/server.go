@@ -376,6 +376,10 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/servers", s.protected(s.handleAPIServers))
 	// Modelos prontos (new interface): the catalog with everything the install screen asks.
 	mux.HandleFunc("GET /api/v1/templates", s.protected(s.handleAPITemplateCatalog))
+	// Bancos de dados (interface nova): leitura sem segredos; a senha só sai em /secrets.
+	mux.HandleFunc("GET /api/v1/database-kinds", s.protected(s.handleAPIDatabaseKinds))
+	mux.HandleFunc("GET /api/v1/databases/{name}", s.protected(s.handleAPIDatabase))
+	mux.HandleFunc("GET /api/v1/databases/{name}/secrets", s.protected(s.handleAPIDatabaseSecrets))
 	mux.HandleFunc("POST /servers/invite", s.protected(s.handleServerInvite))
 	mux.HandleFunc("POST /servers/ssh/check", s.protected(s.handleSSHCheck))
 	mux.HandleFunc("POST /servers/ssh/install", s.protected(s.handleSSHInstall))
