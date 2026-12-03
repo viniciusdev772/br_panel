@@ -16,6 +16,7 @@ import (
 // times, so without this every page load would download the CSS and JS again, uncompressed.
 type asset struct {
 	body, gz []byte // gz is nil for formats that do not compress
+	br       []byte // brotli, only when the build shipped a pre-compressed "<name>.br" (make ui does)
 	ctype    string
 	ver      string // content hash: part of the URL (?v=) and of the ETag
 }
@@ -32,6 +33,9 @@ func loadAssets(fsys fs.FS) (assets, error) {
 	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
+		}
+		if path.Ext(p) == ".br" { // a pre-compressed sibling, attached to its file below
+			return nil
 		}
 		b, err := fs.ReadFile(fsys, p)
 		if err != nil {
@@ -52,11 +56,45 @@ func loadAssets(fsys fs.FS) (assets, error) {
 			if zw.Close() == nil && buf.Len() < len(b) {
 				a.gz = buf.Bytes()
 			}
+			// Brotli has no encoder in the standard library: the build compresses (frontend/scripts/
+			// brotli.mjs) and the server only serves the result. Ignored when it is not smaller.
+			if br, err := fs.ReadFile(fsys, p+".br"); err == nil && len(br) < len(b) {
+				a.br = br
+			}
 		}
 		out[p] = a
 		return nil
 	})
 	return out, err
+}
+
+// acceptsEncoding reports whether the Accept-Encoding header lists the coding (with q > 0).
+func acceptsEncoding(header, coding string) bool {
+	for _, part := range strings.Split(header, ",") {
+		name, params, _ := strings.Cut(strings.TrimSpace(part), ";")
+		if !strings.EqualFold(strings.TrimSpace(name), coding) {
+			continue
+		}
+		if q := strings.ReplaceAll(strings.ToLower(params), " ", ""); q == "q=0" || strings.HasPrefix(q, "q=0.") && strings.Trim(q[4:], "0") == "" {
+			return false
+		}
+		return true
+	}
+	return false
+}
+
+// encode picks the body for the client (brotli, then gzip, then plain) and sets Content-Encoding.
+func (a asset) encode(w http.ResponseWriter, r *http.Request) []byte {
+	ae := r.Header.Get("Accept-Encoding")
+	switch {
+	case a.br != nil && acceptsEncoding(ae, "br"):
+		w.Header().Set("Content-Encoding", "br")
+		return a.br
+	case a.gz != nil && acceptsEncoding(ae, "gzip"):
+		w.Header().Set("Content-Encoding", "gzip")
+		return a.gz
+	}
+	return a.body
 }
 
 // url is the address pages use: the version in the query makes it safe to cache forever.
@@ -84,11 +122,7 @@ func (a assets) handler() http.Handler {
 			w.WriteHeader(http.StatusNotModified)
 			return
 		}
-		body := f.body
-		if f.gz != nil && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
-			h.Set("Content-Encoding", "gzip")
-			body = f.gz
-		}
+		body := f.encode(w, r)
 		h.Set("Content-Length", itoa(len(body)))
 		if r.Method != http.MethodHead {
 			_, _ = w.Write(body)
