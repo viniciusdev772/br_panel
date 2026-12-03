@@ -84,6 +84,36 @@ export async function act(path: string, data: Record<string, FormValue> = {}): P
   return (await r.json()) as Result;
 }
 
+/**
+ * postText posts a form to a route that answers plain text (the console of a Docker app) and hands
+ * the text to onChunk as it arrives; it returns the whole text.
+ */
+export async function postText(path: string, data: Record<string, FormValue>, onChunk?: (text: string) => void, signal?: AbortSignal): Promise<string> {
+  const body = new URLSearchParams();
+  for (const [k, v] of Object.entries(data)) {
+    if (v === undefined || v === null || v === false || Array.isArray(v)) continue;
+    body.append(k, v === true ? "on" : String(v));
+  }
+  const r = await send(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", "X-CSRF-Token": csrfToken, Accept: "text/plain, application/json" },
+    body,
+    signal,
+  });
+  if (!r.ok) throw await failure(r);
+  if (!r.body) return r.text();
+  const reader = r.body.getReader();
+  const decoder = new TextDecoder();
+  let all = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    all += decoder.decode(value, { stream: true });
+    onChunk?.(all);
+  }
+  return all;
+}
+
 /** errorText turns anything thrown into a sentence for the screen. */
 export function errorText(e: unknown): string {
   if (e instanceof ApiError) return e.message;
