@@ -98,7 +98,11 @@ func (c *client) getJSON(path string, v any) error {
 // failurePrefixes start the flash messages the panel uses for "did not happen".
 var failurePrefixes = []string{"Falha", "Não ", "O Nginx recusou", "Aguarde", "Já existe"}
 
-func failed(msg string) bool {
+func failed(msg string) bool { return FailedMessage(msg) }
+
+// FailedMessage reports whether a flash message from the panel means the action did not happen.
+// The server uses it too, so the JSON API and the CLI agree on success and failure.
+func FailedMessage(msg string) bool {
 	for _, p := range failurePrefixes {
 		if strings.HasPrefix(msg, p) {
 			return true
