@@ -26,6 +26,14 @@ type Field struct {
 	Kind    string // one of the Field* constants; "" = FieldText
 	Default string // text: initial value; bool: "true" or "false"
 	Min     int    // text and password: minimum length
+	// Optional: a blank text or password answer writes nothing (a relay's password, not a random one).
+	Optional bool
+	// Confirm: a bool field the person must tick for the install to go on (the explicit consent
+	// to open ports to the whole internet). It is not written to the app's variables.
+	Confirm bool
+	// FromDomain: a blank text answer takes the main domain without its first label
+	// (mail.example.com.br -> example.com.br).
+	FromDomain bool
 	// Database fields: the kinds offered and the value written
 	// (references resolved at deploy, with {{db}} for its name: "${{{{db}}.URL}}").
 	DBKinds []string
@@ -62,6 +70,12 @@ func (f Field) On() bool { return f.Default == "true" }
 // fieldLines renders the answers. A missing answer takes the default; a blank password gets a
 // random value; a database left blank writes nothing.
 func fieldLines(fields []Field, answers map[string]string) ([]string, error) {
+	return fieldLinesFor(fields, answers, "")
+}
+
+// fieldLinesFor is fieldLines for an install on domain: a FromDomain field left blank takes the
+// domain without its first label.
+func fieldLinesFor(fields []Field, answers map[string]string, domain string) ([]string, error) {
 	var out []string
 	for _, f := range fields {
 		v, given := answers[f.Key]
@@ -71,6 +85,12 @@ func fieldLines(fields []Field, answers map[string]string) ([]string, error) {
 			on := f.On()
 			if given {
 				on = v == "true" || v == "on" || v == "1"
+			}
+			if f.Confirm {
+				if !on {
+					return nil, fmt.Errorf("%s: é preciso confirmar para continuar. %s", f.Label, f.Hint)
+				}
+				continue // a consent, not a setting of the app
 			}
 			v = fmt.Sprint(on)
 		case FieldDatabase:
@@ -82,6 +102,9 @@ func fieldLines(fields []Field, answers map[string]string) ([]string, error) {
 			}
 			v = strings.ReplaceAll(f.Format, "{{db}}", v)
 		case FieldPassword:
+			if v == "" && f.Optional {
+				continue
+			}
 			if v == "" {
 				b := make([]byte, 24)
 				if _, err := rand.Read(b); err != nil {
@@ -96,13 +119,36 @@ func fieldLines(fields []Field, answers map[string]string) ([]string, error) {
 			if v == "" {
 				v = f.Default
 			}
+			if v == "" && f.FromDomain {
+				v = parentDomain(domain)
+			}
+			if v == "" && f.Optional {
+				continue
+			}
 			if err := checkFieldValue(f, v); err != nil {
 				return nil, err
+			}
+			if f.FromDomain && !domainRe.MatchString(v) {
+				return nil, fmt.Errorf("%s: informe um domínio válido, como exemplo.com.br", f.Label)
 			}
 		}
 		out = append(out, f.Key+"="+v)
 	}
 	return out, nil
+}
+
+// domainRe is a plain lower-case DNS name with at least two labels; the server validates it again
+// with validate.Domain.
+var domainRe = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
+
+// parentDomain drops the first label of a host (mail.example.com.br -> example.com.br); a name
+// with only two labels is returned as it is.
+func parentDomain(host string) string {
+	parts := strings.Split(host, ".")
+	if len(parts) <= 2 {
+		return host
+	}
+	return strings.Join(parts[1:], ".")
 }
 
 func checkFieldValue(f Field, v string) error {
@@ -139,6 +185,10 @@ func validateFields(id string, t Template) error {
 			return fmt.Errorf("%s: tipo de campo inválido: %s", id, f.Kind)
 		case f.KindOf() == FieldBool && f.Default != "true" && f.Default != "false":
 			return fmt.Errorf("%s: campo %s precisa de padrão true ou false", id, f.Key)
+		case f.Confirm && (f.KindOf() != FieldBool || f.Hint == ""):
+			return fmt.Errorf("%s: a confirmação %s precisa ser um campo bool com explicação", id, f.Key)
+		case f.FromDomain && f.KindOf() != FieldText:
+			return fmt.Errorf("%s: FromDomain só vale para campo de texto (%s)", id, f.Key)
 		case f.KindOf() == FieldDatabase && (len(f.DBKinds) == 0 || !strings.Contains(f.Format, "{{db}}")):
 			return fmt.Errorf("%s: campo de banco %s precisa de tipos e de um formato com {{db}}", id, f.Key)
 		case f.KindOf() == FieldText && f.Default != "" && checkFieldValue(f, f.Default) != nil:

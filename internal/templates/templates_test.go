@@ -119,7 +119,7 @@ func TestDockerPresetsAreValid(t *testing.T) {
 			continue
 		}
 		docker++
-		p, err := tp.Instantiate(Input{Name: "app", Domain: "app.example.com", Runtime: RuntimeDocker})
+		p, err := tp.Instantiate(Input{Name: "app", Domain: "app.example.com", Runtime: RuntimeDocker, Fields: sampleAnswers(tp)})
 		if err != nil {
 			t.Errorf("%s: %v", tp.ID, err)
 			continue
@@ -180,7 +180,7 @@ func TestDockerPresetsAreValid(t *testing.T) {
 			t.Errorf("%s: o compose não tem o serviço %s", tp.ID, dp.ComposeService)
 		}
 		// Instantiating twice never repeats a secret.
-		q, _ := tp.Instantiate(Input{Name: "app", Domain: "app.example.com", Runtime: RuntimeDocker})
+		q, _ := tp.Instantiate(Input{Name: "app", Domain: "app.example.com", Runtime: RuntimeDocker, Fields: sampleAnswers(tp)})
 		for _, e := range d.Env {
 			if e.Secret && keyOf(p.Env, e.Key) == keyOf(q.Env, e.Key) {
 				t.Errorf("%s: o segredo %s se repetiu", tp.ID, e.Key)
