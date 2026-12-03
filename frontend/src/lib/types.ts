@@ -76,3 +76,89 @@ export type ServerView = {
 };
 
 export type ServersResponse = { servers: ServerView[]; pending: string[]; port: number };
+// Project page (GET /api/v1/apps/{name}, internal/server/api_apps.go). Without the variable values:
+// those only come from /secrets, when the user asks.
+
+export type AccessLink = { label: string; url?: string; local?: string; note?: string };
+export type Login = { label: string; value?: string; secret: boolean };
+export type ReleaseRow = {
+  seq: number;
+  created: string;
+  reason: string;
+  commit?: string;
+  commit_msg?: string;
+  status: string;
+  image?: string;
+  active: boolean;
+  error?: string;
+  can_rollback: boolean;
+};
+export type TaskRun = { started: string; ended?: string; running: boolean; exit: number; output?: string };
+export type Task = {
+  id: number;
+  name: string;
+  schedule: string;
+  command: string;
+  service?: string;
+  enabled: boolean;
+  timeout: number;
+  running: boolean;
+  last_ok: boolean;
+  last_run?: string;
+  next?: string;
+  runs: TaskRun[];
+};
+export type SiteDomain = { name: string; to?: string; permanent?: boolean; container_port?: number; label?: string; ssl: boolean };
+
+export type AppDetail = AppInfo & {
+  node?: string; // server the app runs on: "" = this one
+  root_dir: string;
+  watch_paths: string;
+  build_cmd: string;
+  start_cmd: string;
+  auto_deploy: boolean;
+  memory_mb: number;
+  cpu_percent: number;
+  rate_limit: number;
+  monorepo: boolean;
+  monorepo_apps?: string[];
+  optional_env?: string[];
+  port_note?: string;
+  auth_users: string[];
+  maintenance: boolean;
+  maint_title?: string;
+  maint_text?: string;
+  upload_mb: number;
+  read_timeout: number;
+  autoscale: { enabled: boolean; min: number; max: number; cpu: number; mem: number; out_cd: number; in_cd: number };
+  source?: string;
+  container_port?: number;
+  strategy?: string;
+  active_release?: number;
+  badge: string;
+  ssl: boolean;
+  address?: string;
+  auto_address: boolean;
+  service: { state: string; restarts: number; uptime: number };
+  env_keys: string[];
+  access: AccessLink[];
+  guide?: string;
+  logins: Login[];
+  db_vars: { db: string; kind: string; badge: string; refs: string[] }[];
+  mounts: { id: number; name: string; kind: "volume" | "bind" | "file" | string; source?: string; target: string }[];
+  volume_backups: { file: string; size: number; time: string }[];
+  volume_schedule: "off" | "daily" | "weekly" | string;
+  volume_busy?: string;
+  backup_target: string;
+  targets: { name: string; bucket: string }[];
+  site_domains: SiteDomain[];
+  releases: ReleaseRow[];
+  hook_on: boolean;
+  hook_base: string;
+  tasks: Task[];
+};
+
+export type AppSecrets = { env: string; logins: Login[] };
+
+export type MetricPoint = { ts: number; cpu: number; mem: number };
+export type Metrics = { info: { state: string; restarts: number; uptime: number }; points: MetricPoint[] | null; range: string; from: number; to: number };

@@ -119,7 +119,7 @@ export async function actStream(path: string, data: Record<string, FormValue>, o
       onText(all);
     }
   } catch {
-    throw new ApiError("A conexão com o painel caiu durante a instalação. Veja em Servidores se o servidor apareceu.", 0);
+    throw new ApiError("A conexão com o painel caiu no meio da resposta. Recarregue a página para ver o estado atual.", 0);
   }
   all += dec.decode();
   onText(all);
@@ -130,4 +130,10 @@ export async function actStream(path: string, data: Record<string, FormValue>, o
 export function errorText(e: unknown): string {
   if (e instanceof ApiError) return e.message;
   return "Algo deu errado. Tente de novo.";
+}
+
+/** postText posts a form to a route that answers plain text (the console of a Docker app) and hands
+ * the text to onChunk as it arrives; it returns the whole text. */
+export async function postText(path: string, data: Record<string, FormValue>, onChunk?: (text: string) => void, signal?: AbortSignal): Promise<string> {
+  return actStream(path, data, (all) => onChunk?.(all), signal);
 }

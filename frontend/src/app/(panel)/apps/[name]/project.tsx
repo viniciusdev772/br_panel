@@ -1,23 +1,67 @@
 "use client";
 
-import { Skeleton } from "@heroui/react";
-import { ArrowUpRight } from "lucide-react";
+import { Skeleton, Tabs } from "@heroui/react";
+import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { DeployProgress } from "@/components/deploy-progress";
 import { Status, appStatus } from "@/components/status";
 import { ApiError, getJSON } from "@/lib/api";
-import type { AppInfo } from "@/lib/types";
+import { useLive } from "@/lib/live";
+import type { AppDetail } from "@/lib/types";
+import { Manage, OpenSite } from "./header";
+import { DomainsTab } from "./domains";
+import { EnvTab } from "./env";
+import { FilesTab } from "./files";
+import { LogsTab } from "./logs";
+import { Overview } from "./overview";
+import { ReleasesTab } from "./releases";
+import { SettingsTab } from "./settings";
 
-// The project page of the new interface. For now it is only the publication progress the
-// "Novo projeto" assistant leads to; everything else is still on the classic page ("Gerenciar").
+// The project page of the new interface: header, publication progress (while it runs or after it
+// failed) and the tabs. Everything comes from GET /api/v1/apps/{name}; changes go through the same
+// routes the classic page posts to.
+
+const tabs = [
+  ["geral", "Visão geral"],
+  ["publicacoes", "Publicações"],
+  ["variaveis", "Variáveis"],
+  ["dominios", "Domínios"],
+  ["arquivos", "Arquivos"],
+  ["logs", "Logs"],
+  ["configuracoes", "Configurações"],
+] as const;
+
+const tabIds: string[] = tabs.map((t) => t[0]);
 
 export function Project() {
   const path = usePathname();
   const name = decodeURIComponent(path.split("/").filter(Boolean)[1] ?? "");
   const valid = /^[a-z][a-z0-9-]{1,31}$/.test(name);
-  const { data: app, error, mutate } = useSWR(valid ? `/api/apps/${name}` : null, getJSON<AppInfo>);
+  const { data: app, error, mutate } = useSWR(valid ? `/api/v1/apps/${encodeURIComponent(name)}` : null, getJSON<AppDetail>, { refreshInterval: 10000 });
+  const { overview } = useLive();
+  const [tab, setTab] = useState("geral");
+
+  // The address may carry the tab (#variaveis): the Início links and the classic page use it.
+  useEffect(() => {
+    const fromHash = () => {
+      const h = window.location.hash.replace("#", "");
+      if (tabIds.includes(h)) setTab(h);
+    };
+    fromHash();
+    window.addEventListener("hashchange", fromHash);
+    return () => window.removeEventListener("hashchange", fromHash);
+  }, []);
+  const pick = (key: string) => {
+    setTab(key);
+    window.history.replaceState(null, "", `#${key}`);
+  };
+
+  // The progress block stays after a publication that was seen running, to show how it ended.
+  const sawDeploy = useRef(false);
+  if (app?.deploying) sawDeploy.current = true;
 
   if (!valid || (error instanceof ApiError && error.status === 404)) {
     return (
@@ -33,24 +77,47 @@ export function Project() {
     );
   }
 
+  const live = overview?.res[name];
+  const status = app ? appStatus(live?.status ?? app.status, live?.state ?? app.state) : null;
+  const showProgress = !!app && (app.status !== "deployed" || sawDeploy.current);
+
   return (
-    <div className="mx-auto flex max-w-[720px] flex-col gap-8">
-      <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+    <div className="mx-auto flex w-full max-w-[960px] flex-col gap-6">
+      <Link href="/" className="inline-flex w-fit items-center gap-1.5 text-[13px] text-muted no-underline hover:text-foreground">
+        <ArrowLeft className="size-4" aria-hidden="true" />
+        Projetos
+      </Link>
+
+      <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-4">
         <div className="min-w-0">
           <h1 className="truncate text-[28px] leading-[34px] font-[650] tracking-[-0.01em]">{name}</h1>
-          {app ? (
-            <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
-              <Status view={appStatus(app.status, app.state)} />
-              <span className="truncate text-[13px] text-muted">{app.repo.replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "")}</span>
-            </p>
+          {app && status ? (
+            <div className="mt-1 flex flex-col gap-1">
+              <p className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                <Status view={status} />
+                {app.address ? (
+                  <a href={app.address} target="_blank" rel="noopener noreferrer" className="truncate text-[13px] font-medium text-accent no-underline hover:underline">
+                    {app.domain}
+                  </a>
+                ) : (
+                  <span className="text-[13px] text-muted">Sem endereço próprio</span>
+                )}
+              </p>
+              <p className="text-[13px] text-muted">
+                {app.node ? `Servidor: ${app.node}` : "Este servidor"}
+                {app.runtime === "docker" ? " · contêiner" : ""}
+              </p>
+            </div>
           ) : (
             <Skeleton className="mt-2 h-5 w-48 rounded-md" />
           )}
         </div>
-        <a href={`/apps/${encodeURIComponent(name)}`} className="inline-flex items-center gap-1 text-[13px] font-semibold text-accent no-underline hover:underline">
-          Gerenciar na interface clássica
-          <ArrowUpRight className="size-3.5" aria-hidden="true" />
-        </a>
+        {app && (
+          <div className="flex flex-wrap items-center gap-2">
+            <OpenSite app={app} onTab={pick} />
+            <Manage app={app} onDone={() => void mutate()} />
+          </div>
+        )}
       </header>
 
       {error && !(error instanceof ApiError && error.status === 404) ? (
@@ -58,7 +125,44 @@ export function Project() {
       ) : !app ? (
         <Skeleton className="h-72 rounded-[14px]" />
       ) : (
-        <DeployProgress app={app} onChange={() => void mutate()} />
+        <>
+          {showProgress && <DeployProgress app={app} onChange={() => void mutate()} />}
+
+          <Tabs selectedKey={tab} onSelectionChange={(k) => pick(String(k))}>
+            <Tabs.ListContainer className="overflow-x-auto">
+              <Tabs.List aria-label="Seções do projeto">
+                {tabs.map(([id, label]) => (
+                  <Tabs.Tab key={id} id={id} className="whitespace-nowrap">
+                    {label}
+                    {id === "variaveis" && app.missing_env && app.missing_env.length > 0 && <span className="ml-1.5 size-1.5 rounded-full bg-warning" aria-label="faltam variáveis" />}
+                    <Tabs.Indicator />
+                  </Tabs.Tab>
+                ))}
+              </Tabs.List>
+            </Tabs.ListContainer>
+            <Tabs.Panel className="pt-6" id="geral">
+              <Overview app={app} live={live} onTab={pick} />
+            </Tabs.Panel>
+            <Tabs.Panel className="pt-6" id="publicacoes">
+              <ReleasesTab app={app} refresh={() => mutate()} />
+            </Tabs.Panel>
+            <Tabs.Panel className="pt-6" id="variaveis">
+              <EnvTab app={app} refresh={() => mutate()} />
+            </Tabs.Panel>
+            <Tabs.Panel className="pt-6" id="dominios">
+              <DomainsTab app={app} refresh={() => mutate()} />
+            </Tabs.Panel>
+            <Tabs.Panel className="pt-6" id="arquivos">
+              <FilesTab app={app} refresh={() => mutate()} />
+            </Tabs.Panel>
+            <Tabs.Panel className="pt-6" id="logs">
+              <LogsTab app={app} />
+            </Tabs.Panel>
+            <Tabs.Panel className="pt-6" id="configuracoes">
+              <SettingsTab app={app} refresh={() => mutate()} />
+            </Tabs.Panel>
+          </Tabs>
+        </>
       )}
     </div>
   );
