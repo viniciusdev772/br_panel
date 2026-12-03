@@ -1,0 +1,59 @@
+@import "tailwindcss";
+@import "@heroui/styles";
+@import "@fontsource-variable/figtree";
+@import "@fontsource-variable/jetbrains-mono";
+@import "./theme.css";
+
+@theme {
+  --font-sans: "Figtree Variable", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+  --color-gold: var(--gold);
+  --color-gold-foreground: var(--gold-foreground);
+  --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
+}
+
+html {
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-size: 14px;
+  line-height: 21px;
+}
+
+/* DESIGN.md shapes: 10px controls, 14px cards and notices, pills only for state. HeroUI rounds more. */
+.button {
+  border-radius: var(--radius);
+}
+.card,
+.alert {
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  box-shadow: none;
+}
+
+/* Copyable literals (DESIGN.md: A Regra do Literal) and aligned numbers. */
+code,
+kbd,
+pre,
+.mono {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    transition-duration: 1ms !important;
+  }
+}

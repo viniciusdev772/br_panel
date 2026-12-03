@@ -57,6 +57,7 @@ type Server struct {
 	auth   *auth.Auth
 	tmpl   map[string]*template.Template
 	assets assets // embedded static files, hashed and pre-compressed at start
+	app    *appUI // the new interface under /app (docs/adr/0009)
 
 	setMu sync.RWMutex
 	set   settings.Settings
@@ -77,6 +78,7 @@ type Server struct {
 
 	hookFails *auth.Auth // lockout counter of the deploy URLs, apart from the login one
 	notifyQ   chan store.Event
+	live      liveHub                // one overview loop shared by the new interface's event streams
 	detectIP  func() (string, error) // the interface IPv4 when public; tests replace it
 }
 
@@ -213,6 +215,13 @@ func (s *Server) loadTemplates() error {
 	if err != nil {
 		return err
 	}
+	appFS, err := fs.Sub(web.App, "app")
+	if err == nil {
+		s.app, err = loadAppUI(appFS)
+	}
+	if err != nil {
+		return fmt.Errorf("interface nova: %w", err)
+	}
 	funcs := template.FuncMap{
 		"asset": s.assets.url, // versioned address of a static file (cached for a year, see static.go)
 		"dict": func(kv ...any) map[string]any {
@@ -344,7 +353,10 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /databases/{name}/backups/{file}", s.protected(s.handleDBBackupDownload))
 	mux.HandleFunc("POST /databases/{name}/{action}", s.protected(s.handleDBAction))
 	mux.HandleFunc("POST /apps/{name}/{action}", s.protected(s.handleAction))
-	return securityHeaders(s.gate(s.cliAuth(mux)))
+	mux.Handle("GET /app/", s.app.handler()) // public static files: every screen asks /api/v1/session first
+	mux.HandleFunc("GET /api/v1/session", s.handleSession)
+	mux.HandleFunc("GET /api/v1/events", s.protected(s.handleEvents))
+	return securityHeaders(jsonAPI(s.gate(s.cliAuth(mux))))
 }
 
 func securityHeaders(next http.Handler) http.Handler {
@@ -495,6 +507,10 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, p p
 		writeJSON(w, map[string]string{"error": p.Error, "flash": p.Flash, "token": p.NewToken})
 		return
 	}
+	if wantsJSON(r) { // the new interface: same outcome, its own shape
+		renderJSON(w, p)
+		return
+	}
 	p.CSRF, p.Authed = s.auth.Session(r)
 	if p.Authed { // the floating help sheet is on every screen and needs to know if the assistant is set up
 		p.AIReady = s.settings().AIModel != ""
@@ -531,7 +547,7 @@ func (s *Server) protected(h http.HandlerFunc) http.HandlerFunc {
 			http.Redirect(w, r, "/login", http.StatusSeeOther)
 			return
 		}
-		if r.Method == http.MethodPost && !auth.ConstEqual(r.PostFormValue("csrf"), csrf) {
+		if r.Method == http.MethodPost && !auth.ConstEqual(csrfFrom(r), csrf) {
 			http.Error(w, "token CSRF inválido", http.StatusForbidden)
 			return
 		}
@@ -577,7 +593,7 @@ func (s *Server) gate(next http.Handler) http.Handler {
 				http.Redirect(w, r, "/login", http.StatusSeeOther)
 				return
 			}
-		} else if p != "/setup" && !strings.HasPrefix(p, "/static/") {
+		} else if p != "/setup" && p != "/api/v1/session" && !strings.HasPrefix(p, "/static/") && !strings.HasPrefix(p, appPrefix) {
 			if p == "/webhooks/github" || isHookPath(p) {
 				http.NotFound(w, r)
 				return

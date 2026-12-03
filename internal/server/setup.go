@@ -82,6 +82,9 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	set := readSettingsForm(r, settings.Default(), true)
+	if _, posted := r.PostForm["app_user"]; !posted && wantsJSON(r) { // the new interface does not ask: same default as the classic form
+		set.AppUser = defaultAppUser()
+	}
 	ip := auth.ClientIP(r)
 	if s.auth.Locked(ip) {
 		s.setupError(w, r, http.StatusTooManyRequests, set, "Muitas tentativas. Aguarde um minuto.")

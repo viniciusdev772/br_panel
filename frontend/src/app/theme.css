@@ -1,0 +1,145 @@
+/*
+ * BR Panel theme (DESIGN.md): verde-Brasil profundo, ouro só na marca, neutros tingidos no matiz 158.
+ * Every color of the interface comes from these variables; components never carry their own values.
+ * Unlayered on purpose: it overrides HeroUI's defaults, which live in cascade layers.
+ */
+
+:root,
+.light,
+[data-theme="light"] {
+  color-scheme: light;
+
+  --radius: 0.625rem;
+  --field-radius: 0.625rem;
+  --field-border-width: 1px;
+
+  --background: oklch(0.985 0.004 158);
+  --foreground: oklch(0.23 0.02 158);
+
+  --surface: oklch(0.995 0.003 158);
+  --surface-foreground: var(--foreground);
+  --surface-secondary: oklch(0.965 0.007 158);
+  --surface-secondary-foreground: var(--foreground);
+  --surface-tertiary: oklch(0.94 0.009 158);
+  --surface-tertiary-foreground: var(--foreground);
+
+  --overlay: oklch(0.995 0.003 158);
+  --overlay-foreground: var(--foreground);
+
+  --muted: oklch(0.47 0.016 158);
+
+  --default: oklch(0.945 0.008 158);
+  --default-foreground: var(--foreground);
+
+  --accent: oklch(0.44 0.11 158);
+  --accent-foreground: oklch(0.985 0.01 158);
+
+  --gold: oklch(0.84 0.15 88);
+  --gold-foreground: oklch(0.28 0.06 80);
+
+  --field-background: oklch(0.995 0.003 158);
+  --field-foreground: var(--foreground);
+  --field-placeholder: oklch(0.6 0.012 158);
+  --field-border: oklch(0.88 0.012 158);
+
+  --success: oklch(0.52 0.13 140);
+  --success-foreground: oklch(0.985 0.01 140);
+  --warning: oklch(0.58 0.15 55);
+  --warning-foreground: oklch(0.985 0.01 60);
+  --danger: oklch(0.54 0.2 27);
+  --danger-foreground: oklch(0.985 0.01 27);
+
+  --segment: oklch(0.995 0.003 158);
+  --segment-foreground: var(--foreground);
+
+  --border: oklch(0.9 0.01 158);
+  --separator: oklch(0.92 0.009 158);
+  --focus: var(--accent);
+  --link: var(--accent);
+  --backdrop: oklch(0.2 0.02 158 / 45%);
+
+  --surface-shadow: 0 1px 2px 0 oklch(0.25 0.03 158 / 5%);
+  --overlay-shadow: 0 4px 12px 0 oklch(0.25 0.03 158 / 8%), 0 16px 32px -8px oklch(0.25 0.03 158 / 14%);
+  --field-shadow: none;
+}
+
+.dark,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --background: oklch(0.17 0.012 158);
+  --foreground: oklch(0.94 0.01 158);
+
+  --surface: oklch(0.205 0.013 158);
+  --surface-secondary: oklch(0.245 0.014 158);
+  --surface-tertiary: oklch(0.28 0.015 158);
+
+  --overlay: oklch(0.23 0.014 158);
+
+  --muted: oklch(0.72 0.016 158);
+
+  --default: oklch(0.27 0.014 158);
+  --default-foreground: var(--foreground);
+
+  --accent: oklch(0.78 0.12 158);
+  --accent-foreground: oklch(0.18 0.03 158);
+
+  --gold: oklch(0.84 0.14 88);
+  --gold-foreground: oklch(0.22 0.05 80);
+
+  --field-background: oklch(0.2 0.013 158);
+  --field-foreground: var(--foreground);
+  --field-placeholder: oklch(0.55 0.014 158);
+  --field-border: oklch(0.34 0.015 158);
+
+  --success: oklch(0.74 0.15 140);
+  --success-foreground: oklch(0.18 0.03 140);
+  --warning: oklch(0.78 0.14 65);
+  --warning-foreground: oklch(0.2 0.04 60);
+  --danger: oklch(0.7 0.17 27);
+  --danger-foreground: oklch(0.18 0.03 27);
+
+  --segment: oklch(0.28 0.015 158);
+
+  --border: oklch(0.32 0.015 158);
+  --separator: oklch(0.29 0.014 158);
+  --backdrop: oklch(0.08 0.01 158 / 65%);
+
+  --surface-shadow: none;
+  --overlay-shadow: 0 4px 12px 0 oklch(0.05 0.01 158 / 40%), 0 16px 32px -8px oklch(0.05 0.01 158 / 50%);
+}
+
+/* No choice saved: follow the system, without a script deciding before paint. */
+@media (prefers-color-scheme: dark) {
+  :root:not(.light):not([data-theme="light"]) {
+    color-scheme: dark;
+
+    --background: oklch(0.17 0.012 158);
+    --foreground: oklch(0.94 0.01 158);
+    --surface: oklch(0.205 0.013 158);
+    --surface-secondary: oklch(0.245 0.014 158);
+    --surface-tertiary: oklch(0.28 0.015 158);
+    --overlay: oklch(0.23 0.014 158);
+    --muted: oklch(0.72 0.016 158);
+    --default: oklch(0.27 0.014 158);
+    --accent: oklch(0.78 0.12 158);
+    --accent-foreground: oklch(0.18 0.03 158);
+    --gold: oklch(0.84 0.14 88);
+    --gold-foreground: oklch(0.22 0.05 80);
+    --field-background: oklch(0.2 0.013 158);
+    --field-placeholder: oklch(0.55 0.014 158);
+    --field-border: oklch(0.34 0.015 158);
+    --success: oklch(0.74 0.15 140);
+    --success-foreground: oklch(0.18 0.03 140);
+    --warning: oklch(0.78 0.14 65);
+    --warning-foreground: oklch(0.2 0.04 60);
+    --danger: oklch(0.7 0.17 27);
+    --danger-foreground: oklch(0.18 0.03 27);
+    --segment: oklch(0.28 0.015 158);
+    --border: oklch(0.32 0.015 158);
+    --separator: oklch(0.29 0.014 158);
+    --backdrop: oklch(0.08 0.01 158 / 65%);
+    --surface-shadow: none;
+    --overlay-shadow: 0 4px 12px 0 oklch(0.05 0.01 158 / 40%), 0 16px 32px -8px oklch(0.05 0.01 158 / 50%);
+  }
+}

@@ -76,6 +76,7 @@
     <a class="brand" href="/"><span class="brand-mark"><md-icon aria-hidden="true">dns</md-icon></span><span class="brand-name">BR Panel</span></a>
     <span class="appbar-title">{{.Title}}</span>
     <div class="appbar-actions">
+      {{if .Authed}}<md-text-button href="/app/">Experimentar a interface nova</md-text-button>{{end}}
       <md-icon-button id="theme-toggle" aria-label="Alternar tema claro/escuro" title="Alternar tema"><md-icon>contrast</md-icon></md-icon-button>
       {{if .Authed}}
       <form method="post" action="/logout">
