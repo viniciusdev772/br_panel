@@ -341,6 +341,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/databases/{name}", s.protected(s.handleAPIDatabase))
 	mux.HandleFunc("GET /api/v1/databases/{name}/secrets", s.protected(s.handleAPIDatabaseSecrets))
 	mux.HandleFunc("POST /servers/invite", s.protected(s.handleServerInvite))
+	mux.HandleFunc("POST /servers/invites/{name}/revoke", s.protected(s.handleInviteRevoke))
 	mux.HandleFunc("POST /servers/ssh/check", s.protected(s.handleSSHCheck))
 	mux.HandleFunc("POST /servers/ssh/install", s.protected(s.handleSSHInstall))
 	mux.HandleFunc("POST /servers/{name}/delete", s.protected(s.handleServerDelete))

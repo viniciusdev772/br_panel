@@ -36,7 +36,9 @@ type Target struct {
 	Port     int    // 22 when zero
 	User     string // root when empty
 	Password []byte // login password, also the sudo password for a user that is not root
-	Key      []byte // PEM private key (without passphrase); used instead of the password to log in
+	Key      []byte // PEM private key; used instead of the password to log in
+	// KeyPassphrase unlocks Key when it is encrypted; never stored, wiped by Wipe.
+	KeyPassphrase []byte
 	// HostKeyFP is the SHA256 fingerprint ("SHA256:…") the user confirmed. Empty is refused by
 	// Check and Install: HostFingerprint is the step that discovers it.
 	HostKeyFP string
@@ -46,6 +48,8 @@ type Target struct {
 func (t *Target) Wipe() {
 	clear(t.Password)
 	clear(t.Key)
+	clear(t.KeyPassphrase)
+	t.KeyPassphrase = nil
 	t.Password, t.Key = nil, nil
 }
 
@@ -69,8 +73,10 @@ var (
 	ErrArch            = errors.New("processador não suportado: o agente existe só para amd64 e arm64")
 	ErrNoSudo          = errors.New("o usuário não é root e o sudo não está disponível ou não o aceita; use root ou um usuário com sudo")
 	ErrSudoPassword    = errors.New("a senha não foi aceita pelo sudo")
-	ErrKey             = errors.New("chave privada inválida (use uma chave sem senha, em formato OpenSSH ou PEM)")
-	ErrNoFingerprint   = errors.New("falta confirmar a impressão digital do servidor")
+	ErrKey             = errors.New("chave ou frase-senha inválida (use uma chave em formato OpenSSH ou PEM)")
+	// ErrNeedPassphrase: the key is encrypted and no passphrase came with it.
+	ErrNeedPassphrase = errors.New("a chave privada é protegida por senha: informe a frase-senha dela")
+	ErrNoFingerprint  = errors.New("falta confirmar a impressão digital do servidor")
 )
 
 // RemoteError is a command that ended with a non-zero status after being started.
@@ -156,9 +162,9 @@ func connect(ctx context.Context, t *Target) (*session, error) {
 	want := strings.TrimPrefix(strings.TrimSpace(t.HostKeyFP), "SHA256:")
 	var methods []ssh.AuthMethod
 	if len(t.Key) > 0 {
-		signer, err := ssh.ParsePrivateKey(t.Key)
+		signer, err := parseKey(t.Key, t.KeyPassphrase)
 		if err != nil {
-			return nil, ErrKey
+			return nil, err
 		}
 		methods = append(methods, ssh.PublicKeys(signer))
 	} else if len(t.Password) > 0 {
@@ -404,6 +410,9 @@ func redactWords(t Target, cmd string) [][]byte {
 	}
 	if tok := tokenRe.FindString(cmd); tok != "" {
 		w = append(w, []byte(tok))
+	}
+	if len(t.KeyPassphrase) >= 4 {
+		w = append(w, append([]byte{}, t.KeyPassphrase...))
 	}
 	for _, l := range bytes.Split(t.Key, []byte("\n")) {
 		if l = bytes.TrimSpace(l); len(l) >= 16 && !bytes.HasPrefix(l, []byte("-----")) {

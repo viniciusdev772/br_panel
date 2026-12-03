@@ -184,6 +184,7 @@ serviço: não há `--replicas` nem autoscale. Se a versão nova não subir, a a
 |---|---|---|---|
 | `servers list` | Lista este servidor e os outros ligados ao painel (ligado ou sem contato, IP, processador, memória, disco) e os convites pendentes | | `brpanel servers list` |
 | `servers invite NOME` | Cria um convite de uso único (vale 1 hora) e mostra o comando para colar como root na VPS nova. O convite é um segredo | | `brpanel servers invite loja2` |
+| `servers invite-revoke NOME` | Cancela o convite pendente do servidor NOME: o comando gerado deixa de funcionar na hora; não mexe em servidores já ligados | | `brpanel servers invite-revoke loja2` |
 | `servers remove NOME` | Tira o servidor do painel e corta o acesso do agente dele; não apaga nada na VPS | `--yes` obrigatório | `brpanel servers remove loja2 --yes` |
 | `servers drain NOME` | Move todas as apps do servidor para outro, uma de cada vez, e diz o que fica (bancos e apps que não podem mudar). Roda em segundo plano | `--to SERVIDOR` (padrão: o painel escolhe; `local` = este), `--yes` obrigatório | `brpanel servers drain loja2 --yes` |
 | `servers update NOME` | Atualiza o agente do servidor para a versão do painel (até 5 minutos; as apps continuam rodando) | | `brpanel servers update loja2` |

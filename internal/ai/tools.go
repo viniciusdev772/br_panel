@@ -21,7 +21,7 @@ var (
 		"apps env-set", "apps env-unset", "apps domain-add", "apps domain-remove", "apps maintenance", "apps limits",
 		"dbs create", "dbs start", "dbs stop", "dbs restart", "dbs backup", "dbs delete",
 		"apps job-add", "apps job-run", "apps job-remove", "templates install", "cache prune", "cache clear", "docker install", "docker registry-remove", "docker prune",
-		"notify test", "notify remove", "servers invite", "servers remove", "servers drain", "servers update", "apps move", "backup-target test", "backup-target remove", "backup-target use", "backup-target fetch")
+		"notify test", "notify remove", "servers invite", "servers invite-revoke", "servers remove", "servers drain", "servers update", "apps move", "backup-target test", "backup-target remove", "backup-target use", "backup-target fetch")
 
 	// withheld: they print or take secrets (env values, passwords, tokens, raw requests), act on the
 	// program itself, or block for minutes.
