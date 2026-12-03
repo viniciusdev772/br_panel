@@ -330,6 +330,11 @@ ALTER TABLE nodes ADD COLUMN wg_ip TEXT NOT NULL DEFAULT '';
 ALTER TABLE nodes ADD COLUMN wg_pubkey TEXT NOT NULL DEFAULT '';
 `, `
 ALTER TABLE nodes ADD COLUMN prev_cert_fp TEXT NOT NULL DEFAULT '';
+`, `
+ALTER TABLE databases ADD COLUMN version TEXT NOT NULL DEFAULT '';
+ALTER TABLE databases ADD COLUMN extensions TEXT NOT NULL DEFAULT '';
+ALTER TABLE databases ADD COLUMN memory_mb INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE databases ADD COLUMN cpu_percent INTEGER NOT NULL DEFAULT 0;
 `}
 
 // Store is the panel's SQLite database: settings and apps.
@@ -763,14 +768,21 @@ type Database struct {
 	Image          string // docker databases: the image the container runs
 	// Node is the server the database runs on; "" is the panel's own (the only one supported yet).
 	Node string
+	// Version is the engine version picked at creation (PostgreSQL major, "valkey"/"redis" for the
+	// Redis family, an image tag for other containers); "" is the one the system already had.
+	Version string
+	// Extensions is the comma-separated list of PostgreSQL extensions turned on (dbengine.Extensions).
+	Extensions string
+	// MemoryMB and CPUPercent limit the database (0 = no limit), like the same fields of an app.
+	MemoryMB, CPUPercent int
 }
 
-const dbCols = `name, kind, port, username, password, dbname, public, status, backup_schedule, created_at, runtime, image, node`
+const dbCols = `name, kind, port, username, password, dbname, public, status, backup_schedule, created_at, runtime, image, node, version, extensions, memory_mb, cpu_percent`
 
 func scanDB(r rowScanner) (Database, error) {
 	var d Database
 	var pub, created int64
-	err := r.Scan(&d.Name, &d.Kind, &d.Port, &d.Username, &d.Password, &d.DBName, &pub, &d.Status, &d.BackupSchedule, &created, &d.Runtime, &d.Image, &d.Node)
+	err := r.Scan(&d.Name, &d.Kind, &d.Port, &d.Username, &d.Password, &d.DBName, &pub, &d.Status, &d.BackupSchedule, &created, &d.Runtime, &d.Image, &d.Node, &d.Version, &d.Extensions, &d.MemoryMB, &d.CPUPercent)
 	d.Public = pub != 0
 	d.CreatedAt = time.Unix(created, 0)
 	return d, err
@@ -790,8 +802,8 @@ func (s *Store) CreateDatabase(d Database) error {
 	if n > 0 {
 		return ErrExists
 	}
-	_, err = tx.Exec(`INSERT INTO databases (`+dbCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		d.Name, d.Kind, d.Port, d.Username, d.Password, d.DBName, b2i(d.Public), DBProvisioning, "off", time.Now().Unix(), d.Runtime, d.Image, d.Node)
+	_, err = tx.Exec(`INSERT INTO databases (`+dbCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		d.Name, d.Kind, d.Port, d.Username, d.Password, d.DBName, b2i(d.Public), DBProvisioning, "off", time.Now().Unix(), d.Runtime, d.Image, d.Node, d.Version, d.Extensions, d.MemoryMB, d.CPUPercent)
 	if isConstraint(err) {
 		return ErrExists
 	}
