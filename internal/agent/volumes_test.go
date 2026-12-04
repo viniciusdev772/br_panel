@@ -475,6 +475,7 @@ func TestDockerProxyDevices(t *testing.T) {
 	for _, hc := range []string{
 		`"Devices":[{"PathOnHost":"/dev/kvm","PathInContainer":"/dev/kvm","CgroupPermissions":"rwm"}]`,
 		`"ShmSize":1073741824`,
+		`"GroupAdd":["992"]`,
 	} {
 		if err := createOK(mk(hc), pol); err != nil {
 			t.Errorf("%s devia passar: %v", hc, err)
@@ -492,6 +493,10 @@ func TestDockerProxyDevices(t *testing.T) {
 		`"ShmSize":-1`,
 		`"ShmSize":99999999999999`,
 		`"ShmSize":"1g"`,
+		`"GroupAdd":["0"]`,
+		`"GroupAdd":["root"]`,
+		`"GroupAdd":"992"`,
+		`"GroupAdd":["1","2","3"]`,
 	} {
 		if err := createOK(mk(hc), pol); err == nil {
 			t.Errorf("%s devia ser recusado", hc)

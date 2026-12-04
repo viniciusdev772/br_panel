@@ -88,7 +88,10 @@ type ContainerSpec struct {
 	// (validate.AllowedDevices: /dev/kvm only).
 	Devices []string
 	// ShmSize is the size of /dev/shm in bytes; 0 keeps the daemon default (64 MiB).
-	ShmSize    int64
+	ShmSize int64
+	// GroupAdd are numeric groups the container user also belongs to (the host's kvm group, so a
+	// non-root emulator opens /dev/kvm).
+	GroupAdd   []string
 	ReadOnly   bool
 	Tmpfs      map[string]string
 	Mounts     []Mount
@@ -216,6 +219,9 @@ func (s ContainerSpec) body() map[string]any {
 	}
 	if s.ShmSize > 0 {
 		hc["ShmSize"] = s.ShmSize
+	}
+	if len(s.GroupAdd) > 0 {
+		hc["GroupAdd"] = s.GroupAdd
 	}
 	if s.ReadOnly {
 		hc["ReadonlyRootfs"] = true

@@ -104,7 +104,7 @@ Cada um recebe senhas geradas na hora, um lugar protegido para guardar os dados 
 
 Na categoria **Emuladores**, três modelos mostram uma tela inteira dentro do painel, na aba **Tela** do projeto (com tela cheia e "abrir em outra aba"):
 
-- **Celular Android (emulador)**: o emulador oficial do Android (imagem `budtmo/docker-android`, Android 11 a 14, com ou sem Play Store). Você escolhe o modelo do celular. O celular começa limpo a cada publicação.
+- **Celular Android (emulador)**: o emulador oficial do Android (imagem `budtmo/docker-android`, Android 11 a 14, com ou sem Play Store). Você escolhe o modelo do celular. O celular começa limpo a cada publicação. Roda como usuário comum: o painel troca o `sudo` que a imagem usa ao ligar por um que não faz nada e dá acesso ao `/dev/kvm` pelo grupo dele no servidor.
 - **Windows (máquina virtual)**: Windows 11, 10, LTSC ou Server (imagem `dockurr/windows`), baixado da Microsoft e instalado sozinho na primeira vez (15 a 40 minutos). Você escolhe memória, núcleos e tamanho do disco; o disco fica numa pasta guardada. A rede sai em modo usuário: a internet funciona, mas o Windows não recebe conexões de fora. A licença do Windows é sua responsabilidade.
 - **Desktop Linux no navegador**: Ubuntu com Xfce e Firefox (imagem `accetto/ubuntu-vnc-xfce-firefox-g3`). Não usa máquina virtual e funciona em qualquer VPS. Roda como root dentro do contêiner (o início da imagem precisa disso), ainda com as capabilities reduzidas e o `no-new-privileges` de todo contêiner do painel.
 

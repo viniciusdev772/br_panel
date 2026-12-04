@@ -368,11 +368,21 @@ var catalog = []Template{
 			Image: "budtmo/docker-android:{{version}}", Version: "emulator_14.0",
 			VersionHint: "emulator_11.0 a emulator_14.0 (versão do Android); com a Play Store: emulator_playstore_14.0",
 			Port:        6080,
-			Env:         []EnvVar{{Key: "WEB_VNC", Value: "true"}},
-			Devices:     []string{KVMDevice},
-			Arch:        []string{"amd64"},
+			// Before launching the emulator the image runs `sudo chown 1300:1301 /dev/kvm` and then
+			// `sudo sed -i '1d' /etc/passwd` (it deletes root's line, so the next start's sudo fails
+			// too: upstream PR #606). Every container of the panel runs with no-new-privileges, so
+			// that sudo fails, the "device" program exits and is never retried: noVNC shows only
+			// the DOCKERANDROID wallpaper (seen on a real server). The image's entrypoint is
+			// `sh -c`; this command puts a no-op sudo first in PATH and runs the image's own
+			// run.sh. The user (androidusr) opens /dev/kvm through the server's kvm group instead
+			// (deploy.deviceGroups, docker --group-add). Tried with the image: no sudo error, the
+			// emulator launches, and again after a container restart.
+			Cmd:     `'mkdir -p /tmp/brpanel-bin && printf "#!/bin/sh\nexit 0\n" > /tmp/brpanel-bin/sudo && chmod 755 /tmp/brpanel-bin/sudo && export PATH=/tmp/brpanel-bin:$PATH && exec "$APP_PATH/mixins/scripts/run.sh"'`,
+			Env:     []EnvVar{{Key: "WEB_VNC", Value: "true"}},
+			Devices: []string{KVMDevice},
+			Arch:    []string{"amd64"},
 		},
-		Screen:   &Screen{Path: "vnc.html?autoconnect=true&resize=scale&reconnect=true&path={{base}}websockify", Hint: "Clique na tela para usar o mouse e o teclado. Para voltar, use os botões do próprio Android.", PasswordKey: "VNC_PASSWORD"},
+		Screen:   &Screen{Path: "vnc.html?autoconnect=true&resize=scale&reconnect=true&path={{base}}websockify", Hint: "Clique na tela para usar o mouse e o teclado. Enquanto o celular liga (2 a 5 minutos na primeira vez), aparece só o fundo DOCKERANDROID. Para voltar, use os botões do próprio Android.", PasswordKey: "VNC_PASSWORD"},
 		MemoryMB: 4096,
 		DiskGB:   20,
 	},

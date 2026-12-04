@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path"
 	"slices"
+	"strconv"
 )
 
 // AllowedDevices are the host devices a container may receive. Only /dev/kvm: it gives a virtual
@@ -31,6 +32,21 @@ func Devices(list []string) ([]string, error) {
 	}
 	slices.Sort(out)
 	return out, nil
+}
+
+// GroupAdd checks the extra groups of a container user: at most 2, plain numbers, never 0 (the
+// root group). The panel only adds the group that owns /dev/kvm on the server.
+func GroupAdd(groups []string) error {
+	if len(groups) > 2 {
+		return errors.New("no máximo 2 grupos extras")
+	}
+	for _, g := range groups {
+		n, err := strconv.Atoi(g)
+		if err != nil || n <= 0 || n > 1<<31-1 || strconv.Itoa(n) != g {
+			return fmt.Errorf("grupo extra %q inválido (use o número do grupo, diferente de 0)", g)
+		}
+	}
+	return nil
 }
 
 // ShmMB checks the size of /dev/shm in MiB: 0 keeps Docker's default (64 MiB).

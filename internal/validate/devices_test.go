@@ -18,6 +18,19 @@ func TestDevices(t *testing.T) {
 	}
 }
 
+func TestGroupAdd(t *testing.T) {
+	for _, ok := range [][]string{nil, {"992"}, {"108", "36"}} {
+		if err := GroupAdd(ok); err != nil {
+			t.Errorf("%v: %v", ok, err)
+		}
+	}
+	for _, bad := range [][]string{{"0"}, {"root"}, {"kvm"}, {"-1"}, {"992 "}, {"0992"}, {"1", "2", "3"}, {"99999999999"}, {""}, {"992;id"}} {
+		if GroupAdd(bad) == nil {
+			t.Errorf("%q deveria ser recusado", bad)
+		}
+	}
+}
+
 func TestShmMB(t *testing.T) {
 	for _, v := range []int{0, 64, 1024, MaxShmMB} {
 		if err := ShmMB(v); err != nil {

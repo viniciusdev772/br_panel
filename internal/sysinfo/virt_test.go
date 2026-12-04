@@ -34,7 +34,10 @@ func TestReadVirt(t *testing.T) {
 			}
 		}
 		got := ReadVirt()
-		c.want.Arch = runtime.GOARCH
+		c.want.Arch, c.want.KVMGroup = runtime.GOARCH, -1
+		if c.kvm && runtime.GOOS == "linux" {
+			c.want.KVMGroup = os.Getegid() // the fake device belongs to whoever made it
+		}
 		if got != c.want {
 			t.Errorf("%s: %+v, queria %+v", c.name, got, c.want)
 		}
