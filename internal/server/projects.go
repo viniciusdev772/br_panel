@@ -241,7 +241,7 @@ type service struct {
 
 func (sv service) label() string {
 	if sv.kind == serviceApp {
-		return fmt.Sprintf("a aplicação %q", sv.name)
+		return fmt.Sprintf("o serviço %q", sv.name)
 	}
 	return fmt.Sprintf("o banco %q", sv.name)
 }

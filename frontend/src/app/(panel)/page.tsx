@@ -178,7 +178,7 @@ function ProjectCard({ p, up, bad }: { p: ProjectSummary; up: number; bad: numbe
       {names.length > 0 && <p className="truncate text-[13px] text-muted">{names.slice(0, 4).join(", ") + (names.length > 4 ? "…" : "")}</p>}
       <p className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-[13px]">
         <span className="font-medium">{servicesText(total)}</span>
-        {total > 0 && (
+        {up > 0 && (
           <span className="inline-flex items-center gap-1 text-success">
             <CircleCheck className="size-3.5" aria-hidden="true" />
             {up} no ar

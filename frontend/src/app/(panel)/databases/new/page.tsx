@@ -1,12 +1,11 @@
 "use client";
 
 import { Button, Checkbox, Description, Form, Input, Label, ListBox, Radio, RadioGroup, Select, Spinner, TextField } from "@heroui/react";
-import { ArrowLeft, Check, Download, TriangleAlert } from "lucide-react";
-import Link from "next/link";
+import { Check, Download, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { FormError } from "@/components/form-error";
-import { ProjectNote, ProjectPick } from "@/components/project-select";
+import { ProjectNote, ProjectPick, ServiceBack } from "@/components/project-select";
 import { ServerSelect, serverChoices } from "@/components/server-select";
 import { act, errorText, getJSON } from "@/lib/api";
 import { projectFromURL } from "@/lib/projects";
@@ -96,10 +95,9 @@ export default function NewDatabasePage() {
   return (
     <div className="flex max-w-[760px] flex-col gap-8">
       <header>
-        <Link href="/databases/" className="mb-3 inline-flex items-center gap-1.5 text-[13px] text-muted no-underline hover:text-foreground">
-          <ArrowLeft className="size-4" aria-hidden="true" />
-          Bancos de dados
-        </Link>
+        <div className="mb-3">
+          <ServiceBack project={project} href="/databases/" label="Bancos de dados" />
+        </div>
         <h1 className="text-[28px] leading-[34px] font-[650] tracking-[-0.01em]">Criar banco</h1>
         <p className="mt-1 text-muted">Escolha o tipo. Se estiver em dúvida, fique com o PostgreSQL.</p>
         <ProjectNote value={project} className="mt-2" />

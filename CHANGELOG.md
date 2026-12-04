@@ -5,6 +5,13 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 ## [Não lançado]
 
 ### Adicionado
+Projetos, como no EasyPanel:
+- **Projetos que agrupam serviços**: um projeto reúne vários serviços (apps e bancos de dados), com título e descrição. O Início virou "Seus projetos": um cartão por projeto (quantos serviços, quantos no ar e com problema) e, abaixo, os "Serviços sem projeto" com "Mover para um projeto". A página do projeto (`/projects/<nome>/`) lista os serviços, cria um novo serviço já dentro dele (aplicação, banco ou modelo pronto), adiciona um serviço existente, tira serviços e edita ou exclui o projeto (só quando está vazio: nada é apagado sem pedido). Na página de cada serviço há o atalho "Projeto: X" e a escolha do projeto; os formulários de criação aceitam `?project=`.
+- API: `GET /api/v1/projects`, `GET /api/v1/projects/{name}`, `POST /projects`, `POST /projects/{name}/edit|delete|add|remove` (sessão + CSRF), campo `project` opcional na criação de app, banco e modelo, e `project` nas listas de apps e bancos. CLI: `brpanel projects list|show|create|edit|delete|add|remove` e `--project` em `apps create`, `dbs create` e `templates install`. Migração: tabela `projects` e coluna `project` em apps e bancos.
+
+### Alterado
+- **Vocabulário igual ao EasyPanel**: cada app ou banco agora se chama **serviço** ("Novo serviço", "Seus serviços"); **projeto** passa a ser só o grupo. Onde o texto falava do código do repositório, ficou "código" ("Pasta do código", "tipo do código"); o conceito do Docker Compose virou "projeto do Compose". Vale para as telas, as mensagens do servidor, a ajuda da CLI, o assistente, as skills e a documentação.
+
 Emuladores e telas no navegador:
 - **Modelos Celular Android, Windows e Desktop Linux** (categoria Emuladores): o emulador do Android (`budtmo/docker-android`), o Windows numa máquina virtual que se instala sozinha (`dockurr/windows` 6.06, rede em modo usuário) e um desktop Ubuntu com Firefox (`accetto/ubuntu-vnc-xfce-firefox-g3`, sem KVM, para qualquer VPS). Perguntas em lista (modelo do celular, versão do Windows, memória, núcleos, disco).
 - **Aba Tela**: a tela do emulador aparece dentro do painel, com tela cheia e "abrir em outra aba", por um proxy do próprio painel (`/tela/<app>/<link assinado>/`, com WebSocket). A página do visualizador roda isolada (sandbox, origem opaca) e o painel entrega a senha da tela sozinho.

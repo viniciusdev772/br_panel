@@ -43,7 +43,7 @@ export function health(apps: AppInfo[], dbs: DBInfo[], res?: Record<string, Reso
 }
 
 function Kind({ children }: { children: ReactNode }) {
-  return <span className="rounded-full bg-surface-secondary px-2 py-0.5 text-[12px] font-medium text-muted">{children}</span>;
+  return <span className="rounded-full border border-border px-2 py-px text-[12px] font-medium text-muted">{children}</span>;
 }
 
 function Row({ href, name, kind, status, line, metrics, action }: { href: string; name: string; kind: string; status: StatusView; line: ReactNode; metrics?: ReactNode; action?: ReactNode }) {

@@ -117,7 +117,7 @@ export function ProjectView() {
             {data.description && <p className="mt-2 whitespace-pre-line text-pretty text-muted">{data.description}</p>}
             <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
               <span className="font-medium">{servicesText(total)}</span>
-              {total > 0 && (
+              {h.up > 0 && (
                 <span className="inline-flex items-center gap-1 text-success">
                   <CircleCheck className="size-3.5" aria-hidden="true" />
                   {h.up} no ar
