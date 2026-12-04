@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/viniciusdev772/br_panel/internal/alerts"
 	"github.com/viniciusdev772/br_panel/internal/auth"
 	"github.com/viniciusdev772/br_panel/internal/autoscale"
 	"github.com/viniciusdev772/br_panel/internal/cloudflare"
@@ -73,7 +74,11 @@ type Server struct {
 
 	hookFails *auth.Auth // lockout counter of the deploy URLs, apart from the login one
 	notifyQ   chan store.Event
-	live      liveHub // one overview loop shared by the new interface's event streams
+	alertEval *alerts.Evaluator // alert rules (api_alerts.go)
+	// alertSource is where the evaluator reads metrics; nil until the metrics store is wired, and
+	// then the rules are kept but nothing is evaluated.
+	alertSource alerts.Source
+	live        liveHub // one overview loop shared by the new interface's event streams
 
 	hubMu sync.Mutex // guards hub and hubOn
 	// dockerInstalling holds the servers where a Docker install runs (servers_docker.go).
@@ -156,6 +161,7 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.serveCLI(ctx)
 	s.resumeHub(ctx)
 	s.startNotifier(ctx)
+	s.startAlerts(ctx)
 	if s.configured.Load() {
 		if s.settings().PanelDomain != "" {
 			go s.publishPanel()
@@ -285,6 +291,13 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /webhooks/github", s.handleGitHubWebhook)
 	mux.HandleFunc("POST /hooks/deploy/{token}", s.handleDeployHook) // the secret in the path is the credential
 	mux.HandleFunc("POST /hooks/deploy", s.handleDeployHook)         // same, with Authorization: Bearer
+	// --- Alertas (api_alerts.go) ---
+	mux.HandleFunc("GET /api/v1/alerts", s.protected(s.handleAPIAlerts))
+	mux.HandleFunc("GET /api/v1/alerts/rules", s.protected(s.handleAPIAlertRules))
+	mux.HandleFunc("POST /alerts/rules", s.protected(s.handleAlertRuleSave))
+	mux.HandleFunc("POST /alerts/rules/defaults", s.protected(s.handleAlertDefaults))
+	mux.HandleFunc("POST /alerts/rules/{id}/{action}", s.protected(s.handleAlertRuleAction))
+	// --- fim de Alertas ---
 	mux.HandleFunc("GET /api/notify", s.protected(s.handleAPINotify))
 	mux.HandleFunc("POST /notify", s.protected(s.handleNotifyAdd))
 	mux.HandleFunc("POST /notify/{id}/{action}", s.protected(s.handleNotifyAction))
