@@ -67,7 +67,8 @@ func (s *Server) dispatch(ctx context.Context, ev store.Event) {
 }
 
 func channelOf(c store.NotifyChannel) notify.Channel {
-	return notify.Channel{Kind: c.Kind, URL: c.Config.URL, Token: c.Config.Token, Chat: c.Config.Chat, Private: c.Config.Private}
+	return notify.Channel{Kind: c.Kind, URL: c.Config.URL, Token: c.Config.Token, Chat: c.Config.Chat, Private: c.Config.Private,
+		Host: c.Config.Host, Port: c.Config.Port, User: c.Config.User, Pass: c.Config.Pass, From: c.Config.From, To: c.Config.To, TLS: c.Config.TLS}
 }
 
 // notifyView is a channel as the page and /api/notify show it: never the address or the token.
@@ -106,6 +107,8 @@ func viewOf(c store.NotifyChannel) notifyView {
 	switch {
 	case c.Broken:
 		v.Target = "segredo ilegível (a chave do painel mudou): recrie o canal"
+	case c.Kind == notify.Email:
+		v.Target = c.Config.Host + " → " + strings.Join(c.Config.To, ", ")
 	case c.Kind == notify.Telegram:
 		v.Target = "chat " + c.Config.Chat
 	default:
@@ -152,15 +155,25 @@ func (s *Server) handleNotifyAdd(w http.ResponseWriter, r *http.Request) {
 	c := store.NotifyChannel{
 		Name: strings.TrimSpace(r.PostFormValue("name")), Kind: strings.TrimSpace(r.PostFormValue("kind")),
 		Config: store.NotifyConfig{URL: strings.TrimSpace(r.PostFormValue("url")), Token: strings.TrimSpace(r.PostFormValue("token")),
-			Chat: strings.TrimSpace(r.PostFormValue("chat")), Private: r.PostFormValue("private") != ""},
+			Chat: strings.TrimSpace(r.PostFormValue("chat")), Private: r.PostFormValue("private") != "",
+			Host: strings.TrimSpace(r.PostFormValue("host")), Port: atoiOr(r.PostFormValue("port"), 0), User: strings.TrimSpace(r.PostFormValue("user")),
+			Pass: r.PostFormValue("password"), From: strings.TrimSpace(r.PostFormValue("from")), To: listField(r, "to"), TLS: strings.TrimSpace(r.PostFormValue("tls"))},
 		Topics: listField(r, "topics"), Apps: listField(r, "apps"),
+	}
+	if c.Kind == notify.Email {
+		if c.Config.TLS == "" {
+			c.Config.TLS = notify.TLSStartTLS
+		}
+		if c.Config.Port == 0 { // the usual port of each mode
+			c.Config.Port = map[bool]int{true: 465, false: 587}[c.Config.TLS == notify.TLSImplicit]
+		}
 	}
 	err := validate.Name(c.Name)
 	if err == nil && len(s.store.ListNotifyChannels()) >= store.MaxNotifyChannels {
 		err = errors.New("o limite é de " + strconv.Itoa(store.MaxNotifyChannels) + " canais")
 	}
 	if err == nil {
-		err = notify.Validate(notify.Channel{Kind: c.Kind, URL: c.Config.URL, Token: c.Config.Token, Chat: c.Config.Chat, Private: c.Config.Private})
+		err = notify.Validate(channelOf(c))
 	}
 	for _, t := range c.Topics {
 		if err == nil && !slices.Contains(store.NotifyTopics, t) {
@@ -228,4 +241,13 @@ func (s *Server) handleNotifyAction(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// atoiOr parses a whole number from a form field, def when it is blank or not a number.
+func atoiOr(s string, def int) int {
+	n, err := strconv.Atoi(strings.TrimSpace(s))
+	if err != nil {
+		return def
+	}
+	return n
 }

@@ -24,6 +24,15 @@ type NotifyConfig struct {
 	Token   string `json:"token,omitempty"`
 	Chat    string `json:"chat,omitempty"`
 	Private bool   `json:"private,omitempty"`
+
+	// Email (SMTP) channel. The whole config is sealed, so the password is too.
+	Host string   `json:"host,omitempty"`
+	Port int      `json:"port,omitempty"`
+	User string   `json:"user,omitempty"`
+	Pass string   `json:"pass,omitempty"`
+	From string   `json:"from,omitempty"`
+	To   []string `json:"to,omitempty"`
+	TLS  string   `json:"tls,omitempty"`
 }
 
 // NotifyChannel is where the panel sends events. Topics and Apps are filters; empty means the

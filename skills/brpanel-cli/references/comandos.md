@@ -203,9 +203,19 @@ Só para apps instaladas pelo modelo `stalwart` (`brpanel templates install stal
 | Comando | Para quê | Opções | Exemplo |
 |---|---|---|---|
 | `notify list` | Lista os canais de aviso (endereços e tokens nunca aparecem) | | `brpanel notify list` |
-| `notify add NOME` | Cria um canal (Discord, Slack, Telegram, ntfy ou webhook). Sem `--topics`, recebe tudo menos "backup concluído" | `--type` (`discord`, `slack`, `telegram`, `ntfy`, `webhook`) obrigatória, `--url ENDERECO` (https), `--token TOKEN`, `--chat ID`, `--topics LISTA`, `--apps LISTA`, `--private` (ntfy/webhook em rede interna) | `brpanel notify add equipe --type discord --url https://discord.com/api/webhooks/123/exemplo --topics deploy_fail,backup_fail` |
+| `notify add NOME` | Cria um canal (Discord, Slack, Telegram, ntfy, webhook ou e-mail SMTP). Sem `--topics`, recebe tudo menos "backup concluído" | `--type` (`discord`, `slack`, `telegram`, `ntfy`, `webhook`) obrigatória, `--url ENDERECO` (https), `--token TOKEN`, `--chat ID`, `--topics LISTA`, `--apps LISTA`, `--private` (ntfy/webhook/e-mail em rede interna); e-mail: `--host SERVIDOR`, `--port N`, `--user USUARIO`, `--password-stdin` (senha pela entrada padrão), `--from ENDERECO`, `--to LISTA`, `--tls` (`starttls`, `tls` ou `none`) | `brpanel notify add equipe --type discord --url https://discord.com/api/webhooks/123/exemplo --topics deploy_fail,backup_fail` |
 | `notify test NOME` | Envia uma mensagem de teste e diz se chegou | | `brpanel notify test equipe` |
 | `notify remove NOME` | Remove o canal | `--yes` obrigatório | `brpanel notify remove equipe --yes` |
+
+## Alertas
+
+| Comando | Para quê | Opções | Exemplo |
+|---|---|---|---|
+| `alerts list` | Mostra os alertas ativos e os últimos resolvidos (`brpanel alerts` é o mesmo) | | `brpanel alerts list --json` |
+| `alerts rules` | Lista as regras (limite, duração, gravidade, canais, ligada ou não) | | `brpanel alerts rules` |
+| `alerts rule-set NOME` | Cria a regra NOME ou altera a que já tem esse nome; só muda o que for passado | `--kind` (`threshold`, `disk_fill`, `offline`, `cert`, `restart_loop`, `oom`), `--target-kind` (`host`, `app`, `db`), `--target NOME`, `--metric METRICA`, `--label ROTULO`, `--op` (`>` ou `<`), `--threshold NUMERO`, `--for SEGUNDOS`, `--severity` (`warn`, `critical`), `--channels LISTA` (nomes de `notify list`), `--enabled` (`on`, `off`) | `brpanel alerts rule-set cpu-loja --target-kind app --target loja --metric cpu --threshold 150 --for 300 --severity critical` |
+| `alerts rule-toggle ID` | Liga ou desliga uma regra (o ID vem de `alerts rules`) | | `brpanel alerts rule-toggle 3` |
+| `alerts defaults` | Recria as regras padrão apagadas e volta as outras aos valores originais | | `brpanel alerts defaults` |
 
 ## Servidores
 

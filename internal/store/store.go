@@ -388,6 +388,43 @@ CREATE TABLE points (
 	max    INTEGER NOT NULL,
 	PRIMARY KEY (series, tier, ts)
 ) WITHOUT ROWID;
+`, `
+CREATE TABLE alert_rules (
+	id          INTEGER PRIMARY KEY AUTOINCREMENT,
+	builtin_key TEXT NOT NULL DEFAULT '',
+	name        TEXT NOT NULL,
+	kind        TEXT NOT NULL,
+	target_kind TEXT NOT NULL DEFAULT 'host',
+	target      TEXT NOT NULL DEFAULT '',
+	metric      TEXT NOT NULL DEFAULT '',
+	label       TEXT NOT NULL DEFAULT '',
+	op          TEXT NOT NULL DEFAULT '>',
+	threshold   REAL NOT NULL DEFAULT 0,
+	for_seconds INTEGER NOT NULL DEFAULT 0,
+	severity    TEXT NOT NULL DEFAULT 'warn',
+	channels    TEXT NOT NULL DEFAULT '',
+	enabled     INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE alerts (
+	id            INTEGER PRIMARY KEY AUTOINCREMENT,
+	rule_id       INTEGER NOT NULL,
+	rule_name     TEXT NOT NULL,
+	severity      TEXT NOT NULL,
+	target        TEXT NOT NULL,
+	metric        TEXT NOT NULL DEFAULT '',
+	label         TEXT NOT NULL DEFAULT '',
+	value         REAL NOT NULL DEFAULT 0,
+	threshold     REAL NOT NULL DEFAULT 0,
+	started       INTEGER NOT NULL,
+	resolved      INTEGER NOT NULL DEFAULT 0,
+	last_notified INTEGER NOT NULL DEFAULT 0,
+	message       TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX alerts_open ON alerts (resolved, started);
+CREATE TABLE alert_meta (
+	key   TEXT PRIMARY KEY,
+	value TEXT NOT NULL
+);
 `}
 
 // Store is the panel's SQLite database: settings and apps.

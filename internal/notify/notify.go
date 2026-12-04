@@ -31,10 +31,11 @@ const (
 	Telegram = "telegram"
 	Ntfy     = "ntfy"
 	Webhook  = "webhook"
+	// Email (SMTP) is declared in email.go.
 )
 
 // Kinds lists them in the order the panel shows them.
-var Kinds = []string{Discord, Slack, Telegram, Ntfy, Webhook}
+var Kinds = []string{Discord, Slack, Telegram, Ntfy, Webhook, Email}
 
 // Timeout is the time limit of one attempt.
 const Timeout = 5 * time.Second
@@ -47,7 +48,16 @@ type Channel struct {
 	URL     string
 	Token   string
 	Chat    string
-	Private bool // ntfy/webhook only: allow http and private addresses
+	Private bool // ntfy/webhook/email only: allow http and private addresses
+
+	// Email (SMTP) only.
+	Host string
+	Port int
+	User string
+	Pass string
+	From string
+	To   []string
+	TLS  string // starttls | tls | none
 }
 
 // Event is what happened.
@@ -72,6 +82,9 @@ var Titles = map[string]string{
 	"job_fail":    "Tarefa agendada falhou",
 	"disk_low":    "Pouco espaço em disco",
 	"test":        "Teste de notificação",
+
+	"alert":          "Alerta do painel",
+	"alert_resolved": "Alerta resolvido",
 }
 
 // Title is the heading of ev's message.
@@ -103,10 +116,12 @@ var (
 // Validate checks a channel before it is saved: the kind, the address (right host for the hosted
 // services, https unless Private) and the Telegram identifiers.
 func Validate(c Channel) error {
-	if c.Private && c.Kind != Ntfy && c.Kind != Webhook {
-		return errors.New("a opção de rede privada só vale para ntfy e webhook")
+	if c.Private && c.Kind != Ntfy && c.Kind != Webhook && c.Kind != Email {
+		return errors.New("a opção de rede privada só vale para ntfy, webhook e e-mail")
 	}
 	switch c.Kind {
+	case Email:
+		return validateEmail(c)
 	case Telegram:
 		if !telegramToken.MatchString(c.Token) {
 			return errors.New("o token do bot do Telegram parece inválido (formato 123456:ABC…)")
@@ -212,6 +227,17 @@ var telegramBase = "https://api.telegram.org"
 // Send delivers ev to c, once more after a short pause when the first attempt fails with a
 // network error, 429 or 5xx. The error never contains the channel's address or token.
 func Send(ctx context.Context, c Channel, ev Event) error {
+	if c.Kind == Email {
+		err := sendEmail(ctx, c, ev)
+		if err != nil && strings.HasPrefix(err.Error(), "falha de rede") {
+			select {
+			case <-time.After(retryDelay):
+				err = sendEmail(ctx, c, ev)
+			case <-ctx.Done():
+			}
+		}
+		return err
+	}
 	req, err := build(ctx, c, ev)
 	if err != nil {
 		return err
