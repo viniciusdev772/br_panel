@@ -104,7 +104,7 @@ export function Field({
   value,
   onChange,
   type = "text",
-  autoComplete = "off",
+  autoComplete,
   placeholder,
   name,
   required,
@@ -119,10 +119,13 @@ export function Field({
   name?: string;
   required?: boolean;
 }) {
+  // A secret of another service (API key, token, S3 key) must never get the panel's own saved
+  // password: browsers ignore "off" on password inputs, so those default to "new-password".
+  const ac = autoComplete ?? (type === "password" ? "new-password" : "off");
   return (
     <TextField name={name} value={value} onChange={onChange} type={type} isRequired={required}>
       <Label>{label}</Label>
-      <Input autoComplete={autoComplete} placeholder={placeholder} />
+      <Input autoComplete={ac} placeholder={placeholder} />
       {hint && <Description>{hint}</Description>}
     </TextField>
   );

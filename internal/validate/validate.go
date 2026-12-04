@@ -39,10 +39,18 @@ func Repo(raw string) error {
 		return nil
 	}
 	if scpRepoRe.MatchString(raw) {
+		// A host starting with "-" would be read by ssh as an option (-oProxyCommand=...).
+		_, rest, _ := strings.Cut(raw, "@")
+		if strings.HasPrefix(rest, "-") {
+			return errors.New("URL do repositório inválida")
+		}
 		return nil
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" || u.Path == "" || u.Path == "/" {
+		return errors.New("URL do repositório inválida")
+	}
+	if strings.HasPrefix(u.Host, "-") || strings.HasPrefix(u.Hostname(), "-") {
 		return errors.New("URL do repositório inválida")
 	}
 	if u.Scheme != "https" && u.Scheme != "ssh" {

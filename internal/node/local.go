@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"net"
 	"os"
-	"path/filepath"
 	"runtime"
 	"time"
 
@@ -42,10 +41,9 @@ func (Local) Journal(units []string, lines int) string { return systemd.JournalU
 
 // WriteFile implements Node.
 func (Local) WriteFile(path string, data []byte, perm fs.FileMode) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(path, data, perm)
+	// Some of these files sit in folders of the apps' account (deps.sha256, a template's files):
+	// a link planted there must not send root's write somewhere else.
+	return writeFileSafe(path, data, perm)
 }
 
 // Remove implements Node.

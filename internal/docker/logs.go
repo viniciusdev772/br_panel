@@ -92,6 +92,9 @@ func (c *Client) FollowLogs(ctx context.Context, id string, o LogOpts, fn func(L
 // maxFrame bounds one frame: the header size is untrusted input from the socket.
 const maxFrame = 16 << 20
 
+// maxLogLine bounds one line joined from several frames; a longer one is delivered in pieces.
+const maxLogLine = 1 << 20
+
 // ReadLogs decodes the body of a logs call. Without a TTY the body is a multiplexed stream of
 // frames (8-byte header: stream, 3 zero bytes, big-endian size). The daemon writes one frame per
 // log message and the `local`/json drivers split long lines into several messages, each with its
@@ -154,6 +157,12 @@ func ReadLogs(r io.Reader, contentType string, timestamps bool, emit func(LogLin
 			emit(LogLine{Time: p.ts, Stream: streamName(stream), Text: strings.TrimSuffix(string(p.buf[:i]), "\r")})
 			p.buf = p.buf[i+1:]
 			// A message that carried several lines: later lines share the timestamp.
+		}
+		if len(p.buf) > maxLogLine {
+			// A container that never writes a newline (the app is untrusted code) would otherwise
+			// grow this buffer for as long as the logs are followed: the line is cut here.
+			emit(LogLine{Time: p.ts, Stream: streamName(stream), Text: string(p.buf)})
+			p.buf = nil
 		}
 		p.open = len(p.buf) > 0
 		if truncated {

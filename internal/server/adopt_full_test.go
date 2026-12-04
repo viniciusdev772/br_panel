@@ -201,6 +201,54 @@ func TestAdoptRefusesHostileAndConflicting(t *testing.T) {
 		}, "só apps Docker"},
 		{"versão com imagem maliciosa", func(b *cluster.AdoptBundle) { b.Apps[2].Releases[0].Image = "a b;c" }, "versão 1"},
 		{"segredo de publicação inválido", func(b *cluster.AdoptBundle) { b.Apps[0].DeployTok = "xyz" }, "segredo da URL"},
+		// Fields the form never takes or validates per source: none is recorded unchecked.
+		{"dispositivo do servidor", func(b *cluster.AdoptBundle) {
+			b.Apps[2].Docker = rawOf(t, store.DockerSpec{Source: "image", Image: "nginx:alpine", Registry: "meureg", Devices: []string{"/dev/sda"}})
+		}, "dispositivo"},
+		{"Dockerfile fora do código", func(b *cluster.AdoptBundle) {
+			b.Apps[2].Docker = rawOf(t, store.DockerSpec{Source: "image", Image: "nginx:alpine", Registry: "meureg", Dockerfile: "../../etc/shadow"})
+		}, "Dockerfile"},
+		{"target que vira opção", func(b *cluster.AdoptBundle) {
+			b.Apps[2].Docker = rawOf(t, store.DockerSpec{Source: "image", Image: "nginx:alpine", Registry: "meureg", Target: "--output=/x"})
+		}, "target"},
+		{"pasta do certificado sobre o socket", func(b *cluster.AdoptBundle) {
+			b.Apps[2].Docker = rawOf(t, store.DockerSpec{Source: "image", Image: "nginx:alpine", Registry: "meureg", TLSDir: "/var/run/docker.sock"})
+		}, "pasta do certificado"},
+		{"versão com dispositivo na fotografia", func(b *cluster.AdoptBundle) {
+			b.Apps[2].Releases[0].Snapshot = rawOf(t, store.ReleaseSnapshot{Spec: store.DockerSpec{Source: "image", Devices: []string{"/dev/sda"}}})
+		}, "versão 1"},
+		{"versão com capacidade proibida na fotografia", func(b *cluster.AdoptBundle) {
+			b.Apps[2].Releases[0].Snapshot = rawOf(t, store.ReleaseSnapshot{Spec: store.DockerSpec{Source: "image", CapAdd: []string{"SYS_ADMIN"}}})
+		}, "versão 1"},
+		{"destino de backup nos metadados da nuvem", func(b *cluster.AdoptBundle) { b.Targets[0].Endpoint = "http://169.254.169.254" }, "destino de backup nuvem"},
+		{"destino de backup no próprio servidor", func(b *cluster.AdoptBundle) { b.Targets[0].Endpoint = "http://localhost:9000" }, "destino de backup nuvem"},
+		{"destino de backup em loopback IPv6", func(b *cluster.AdoptBundle) { b.Targets[0].Endpoint = "http://[::1]:9000" }, "destino de backup nuvem"},
+		{"tipo de projeto com quebra de linha", func(b *cluster.AdoptBundle) { b.Apps[0].Kind = "Node\nx" }, "tipo de projeto"},
+		// A database name becomes a unit, a container and a folder under <data>.
+		// A rollback runs the snapshot's whole spec: what the app's own spec may not carry, neither may it.
+		{"versão com imagem reservada na fotografia", func(b *cluster.AdoptBundle) {
+			b.Apps[2].Releases[0].Snapshot = rawOf(t, store.ReleaseSnapshot{Spec: store.DockerSpec{Source: "image", Image: "brpanel/outra:r1"}})
+		}, "versão 1"},
+		{"versão com porta publicada inválida na fotografia", func(b *cluster.AdoptBundle) {
+			b.Apps[2].Releases[0].Snapshot = rawOf(t, store.ReleaseSnapshot{Spec: store.DockerSpec{Source: "image",
+				Publish: []store.PublishedPort{{Host: 2222, Container: 22, HostIP: "10.0.0.5"}}}})
+		}, "versão 1"},
+		{"porta publicada em IPv6 de todas as interfaces", func(b *cluster.AdoptBundle) {
+			b.Apps[2].Docker = rawOf(t, store.DockerSpec{Source: "image", Image: "nginx:alpine", Registry: "meureg", Strategy: "recreate",
+				Publish: []store.PublishedPort{{Host: 2525, Container: 25, HostIP: "::"}}})
+		}, "porta publicada"},
+		{"porta publicada com protocolo desconhecido", func(b *cluster.AdoptBundle) {
+			b.Apps[2].Docker = rawOf(t, store.DockerSpec{Source: "image", Image: "nginx:alpine", Registry: "meureg", Strategy: "recreate",
+				Publish: []store.PublishedPort{{Host: 2525, Container: 25, Proto: "sctp"}}})
+		}, "porta publicada"},
+		{"versão com origem inválida na fotografia", func(b *cluster.AdoptBundle) {
+			b.Apps[2].Releases[0].Snapshot = rawOf(t, store.ReleaseSnapshot{Spec: store.DockerSpec{Source: "x; sh"}})
+		}, "versão 1"},
+		{"versão com limite de memória negativo na fotografia", func(b *cluster.AdoptBundle) {
+			b.Apps[2].Releases[0].Snapshot = rawOf(t, store.ReleaseSnapshot{Spec: store.DockerSpec{Source: "image"}, MemoryMB: -5})
+		}, "versão 1"},
+		{"banco com nome que sai da pasta", func(b *cluster.AdoptBundle) { b.Databases[0].Name = "../../etc" }, "nome inválido"},
+		{"banco com nome de unit malicioso", func(b *cluster.AdoptBundle) { b.Databases[0].Name = "pg\nExecStart=/bin/sh" }, "nome inválido"},
 	}
 	for _, tc := range cases {
 		b := fullBundle(t, unit)

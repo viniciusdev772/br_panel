@@ -122,7 +122,12 @@ func (s *Server) appInfo(a store.App) cli.AppInfo {
 func (s *Server) handleAPIApps(w http.ResponseWriter, r *http.Request) {
 	out := []cli.AppInfo{}
 	for _, a := range s.store.List() {
-		out = append(out, s.appInfo(a))
+		info := s.appInfo(a)
+		// The list feeds the overview, which polls it: the variables (passwords, tokens) of every
+		// app do not belong there. They leave through /api/apps/{name} (the CLI's `apps env`) and
+		// /api/v1/apps/{name}/secrets, one app at a time and only when asked.
+		info.Env = ""
+		out = append(out, info)
 	}
 	writeJSON(w, out)
 }

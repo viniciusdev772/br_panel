@@ -64,6 +64,7 @@ type Manager struct {
 
 	accessState // external access, firewall and stats (access.go, dbstats.go)
 
+	dirs     dirLocks   // database folders already taken back from the database user (safefile.go)
 	hostMu   sync.Mutex // serialises host-network allocation
 	mu       sync.Mutex
 	installs map[Kind]*installState
@@ -394,7 +395,10 @@ func (m *Manager) runnerFor(inst Instance) runner {
 	if inst.Remote() {
 		return runner{runUser: inst.RunUser, rn: m.serverFor(inst.Database), rdir: inst.Dir}
 	}
-	return runner{runUser: inst.RunUser}
+	if !isDockerDB(inst.Database) && inst.Dir != "" {
+		m.dirs.lockDir(inst.Dir, inst.RunUser)
+	}
+	return runner{runUser: inst.RunUser, root: inst.Dir}
 }
 
 func (m *Manager) provision(inst Instance) {
@@ -441,20 +445,22 @@ func (m *Manager) doProvision(ctx context.Context, inst Instance, log io.Writer)
 	if err != nil {
 		return err
 	}
+	// The database's folder stays root's (the database user enters it through its group): only
+	// data/ and run/ are handed over, so that user can never swap backups/ or a file root rewrites.
+	if err := os.MkdirAll(inst.Dir, 0o750); err != nil {
+		return err
+	}
 	r := m.runnerFor(inst)
-	for _, d := range []string{inst.Dir, inst.DataDir(), inst.RunDir()} {
-		if err := os.MkdirAll(d, 0o750); err != nil {
-			return err
-		}
-		if err := chownTo(d, inst.RunUser); err != nil {
-			return err
-		}
+	// postgres insists on 0700/0750 data directories
+	if err := r.mkdirOwned(inst.DataDir(), 0o700, inst.RunUser); err != nil {
+		return err
+	}
+	if err := r.mkdirOwned(inst.RunDir(), 0o750, inst.RunUser); err != nil {
+		return err
 	}
 	if err := os.MkdirAll(inst.BackupDir(), 0o700); err != nil {
 		return err
 	}
-	// postgres insists on 0700/0750 data directories
-	_ = os.Chmod(inst.DataDir(), 0o700)
 
 	if empty, _ := dirEmpty(inst.DataDir()); empty {
 		if err := e.init(ctx, r, inst, bins, log); err != nil {

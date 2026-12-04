@@ -3,11 +3,13 @@ package githubapp
 import (
 	"context"
 	"crypto"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"net/http"
@@ -210,5 +212,14 @@ func TestRepositories(t *testing.T) {
 	}
 	if last := repos[len(repos)-1]; last.FullName != "octo/ultimo" {
 		t.Errorf("último = %+v", last)
+	}
+}
+
+func TestValidSignatureRefusesEmptySecret(t *testing.T) {
+	body := []byte(`{}`)
+	mac := hmac.New(sha256.New, nil)
+	mac.Write(body)
+	if ValidSignature("", body, "sha256="+hex.EncodeToString(mac.Sum(nil))) {
+		t.Fatal("segredo vazio aceito")
 	}
 }

@@ -29,7 +29,13 @@ func IsCommand(args []string) bool { return len(args) > 0 && !strings.HasPrefix(
 
 // Run executes one command (args without the program name) against the panel and returns the exit
 // code: 0 success, 1 the panel refused or failed, 2 the command line itself is wrong.
-func Run(args []string, in io.Reader, out, errw io.Writer) int { return run(nil, args, in, out, errw) }
+func Run(args []string, in io.Reader, out, errw io.Writer) int {
+	o, e := forTerminal(out), forTerminal(errw)
+	code := run(nil, args, in, o, e)
+	flushTerminal(o)
+	flushTerminal(e)
+	return code
+}
 
 // RunWith is Run over a custom transport instead of the Unix socket (used by tests).
 func RunWith(rt http.RoundTripper, args []string, in io.Reader, out, errw io.Writer) int {

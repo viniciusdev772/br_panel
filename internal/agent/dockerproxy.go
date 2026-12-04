@@ -307,7 +307,9 @@ func (p *dockerProxy) judge(w http.ResponseWriter, r *http.Request, rt *dkRoute,
 		}
 		// The janitor also removes dangling images (a layer set no tag points at any more), by ID.
 		// Never with force, so an image a container still uses stays.
-		if r.URL.Query().Get("force") == "true" || r.URL.Query().Get("force") == "1" {
+		// The daemon reads booleans loosely ("yes", "TRUE" and "t" are all true), so only what it
+		// reads as false passes.
+		if f := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("force"))); f != "" && f != "0" && f != "false" {
 			return errors.New("remover imagens à força não é permitido")
 		}
 		return p.danglingImage(r.Context(), m[1])
@@ -513,6 +515,38 @@ func devicesOK(hc map[string]any) error {
 	return nil
 }
 
+// shapesOK refuses a judged field whose JSON type is not the one the checks of createOK read. The
+// daemon is more lenient than they are: its string lists (CapAdd among them) also decode from one
+// bare string, so "CapAdd":"SYS_ADMIN" would skip a check written for a list and still be applied.
+func shapesOK(b, hc map[string]any) error {
+	isList := func(v any) bool { _, ok := v.([]any); return ok }
+	isMap := func(v any) bool { _, ok := v.(map[string]any); return ok }
+	isText := func(v any) bool { _, ok := v.(string); return ok }
+	for _, f := range []struct {
+		in   map[string]any
+		name string
+		ok   func(any) bool
+	}{
+		{b, "HostConfig", isMap}, {b, "NetworkingConfig", isMap}, {b, "Labels", isMap},
+		{hc, "CapAdd", isList}, {hc, "CapDrop", isList}, {hc, "SecurityOpt", isList}, {hc, "Mounts", isList},
+		{hc, "Devices", isList}, {hc, "GroupAdd", isList}, {hc, "ExtraHosts", isList},
+		{hc, "PortBindings", isMap}, {hc, "LogConfig", isMap}, {hc, "NetworkMode", isText},
+	} {
+		if v, present := f.in[f.name]; present && v != nil && !f.ok(v) {
+			return fmt.Errorf("create: o campo %s tem um tipo inesperado", f.name)
+		}
+	}
+	for _, name := range []string{"CapAdd", "CapDrop", "SecurityOpt", "GroupAdd", "ExtraHosts"} {
+		list, _ := hc[name].([]any)
+		for _, e := range list {
+			if !isText(e) {
+				return fmt.Errorf("create: o campo %s tem um item que não é texto", name)
+			}
+		}
+	}
+	return nil
+}
+
 // createOK judges the body of containers/create. It is an allow-list: the fields docker.ContainerSpec
 // writes, with the dangerous values refused. Anything else (a new field, a host namespace) fails.
 func createOK(b map[string]any, pol Policy) error {
@@ -538,6 +572,22 @@ func createOK(b map[string]any, pol Policy) error {
 	for k := range hc {
 		if !slices.Contains(hostKeys, k) {
 			return fmt.Errorf("create: HostConfig.%s não é permitido em outro servidor", k)
+		}
+	}
+	if err := shapesOK(b, hc); err != nil {
+		return err
+	}
+	if lc, ok := hc["LogConfig"].(map[string]any); ok {
+		// The keys are exact: the daemon also reads "type", which the check below would not see.
+		for k := range lc {
+			if k != "Type" && k != "Config" {
+				return fmt.Errorf("create: LogConfig.%s não é permitido", k)
+			}
+		}
+		// A log driver such as syslog or fluentd would send the container's output to an address
+		// the request chooses; the panel only uses the local file drivers.
+		if t, _ := lc["Type"].(string); !slices.Contains([]string{"", "local", "json-file", "none"}, t) {
+			return fmt.Errorf("create: o driver de log %q não é permitido em outro servidor", t)
 		}
 	}
 	if err := devicesOK(hc); err != nil {

@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"time"
 )
 
 // Adopting an existing BR Panel (docs/adr/0010): the old server sends everything its panel
@@ -175,6 +176,24 @@ const (
 	maxAdoptBody = 32 << 20
 )
 
+// adoptWait is how long an adoption request waits for its turn; a variable so tests do not wait.
+var adoptWait = 30 * time.Second
+
+// adoptSlot waits for the single slot in which adoption bodies are read and returns the function
+// that frees it; ok is false when the client left or the wait was too long.
+func (h *Hub) adoptSlot(r *http.Request) (release func(), ok bool) {
+	h.adoptOnce.Do(func() { h.adoptSem = make(chan struct{}, 1) })
+	t := time.NewTimer(adoptWait)
+	defer t.Stop()
+	select {
+	case h.adoptSem <- struct{}{}:
+		return func() { <-h.adoptSem }, true
+	case <-r.Context().Done():
+	case <-t.C:
+	}
+	return nil, false
+}
+
 func (h *Hub) handleAdopt(w http.ResponseWriter, r *http.Request) {
 	ip := clientIP(r)
 	ad, ok := h.Reg.(Adopter)
@@ -186,6 +205,20 @@ func (h *Hub) handleAdopt(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Muitas tentativas. Aguarde um minuto.", http.StatusTooManyRequests)
 		return
 	}
+	// The invitation is inside the body, so the whole bundle (up to maxAdoptBody) is decoded before
+	// anyone is known to hold one. One at a time: otherwise anonymous clients sending large bodies
+	// in parallel would make the panel hold all of them in memory at once.
+	release, ok := h.adoptSlot(r)
+	if !ok {
+		http.Error(w, "O painel está ocupado com outra adoção. Tente de novo em instantes.", http.StatusServiceUnavailable)
+		return
+	}
+	defer release()
+	if h.Locked != nil && h.Locked(ip) { // again: the attempts that waited in line were not counted yet
+		http.Error(w, "Muitas tentativas. Aguarde um minuto.", http.StatusTooManyRequests)
+		return
+	}
+	readWithin(w, adoptTimeout)
 	var req AdoptRequest
 	if err := json.NewDecoder(io.LimitReader(r.Body, maxAdoptBody)).Decode(&req); err != nil || !tokenRe.MatchString(req.Token) ||
 		len(req.Apps) > MaxAdoptApps || len(req.Databases) > MaxAdoptDBs {
@@ -208,6 +241,11 @@ func (h *Hub) handleAdopt(w http.ResponseWriter, r *http.Request) {
 	if req.DryRun {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(AdoptPlan{Name: name, Roots: h.Roots})
+		return
+	}
+	// Before the invitation is spent: a request that could never be signed must not use it up.
+	if err := checkCSR(req.CSR); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	if _, err := h.Reg.RedeemInvite(TokenHash(req.Token)); err != nil {

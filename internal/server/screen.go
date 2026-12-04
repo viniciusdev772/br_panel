@@ -137,6 +137,11 @@ func (s *Server) handleScreen(w http.ResponseWriter, r *http.Request) {
 	// The sandboxed page has an opaque origin ("null"): its module scripts and fetches to this same
 	// path are cross-origin. The token in the path is the access, so no credentials are involved.
 	h.Set("Access-Control-Allow-Origin", "*")
+	// The viewer keeps a WebSocket (and long polls) open: the 15 s / 30 s limits of the listener
+	// would cut it. The token in the path is the access, and the proxy ends with the client.
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Time{})
+	_ = rc.SetWriteDeadline(time.Time{})
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme, pr.Out.URL.Host = "http", addr
@@ -149,7 +154,12 @@ func (s *Server) handleScreen(w http.ResponseWriter, r *http.Request) {
 		},
 		ModifyResponse: func(res *http.Response) error {
 			for _, k := range []string{"Set-Cookie", "X-Frame-Options", "Content-Security-Policy", "Access-Control-Allow-Origin",
-				"Access-Control-Allow-Credentials", "Strict-Transport-Security"} {
+				"Access-Control-Allow-Credentials", "Strict-Transport-Security",
+				// These act on the panel's origin whatever the sandbox says: the first would log the
+				// admin out (cookies, storage), the others would let the image set reporting and
+				// isolation rules for the panel's address.
+				"Clear-Site-Data", "Content-Security-Policy-Report-Only", "Report-To", "Reporting-Endpoints", "NEL",
+				"Cross-Origin-Opener-Policy", "Cross-Origin-Embedder-Policy", "Service-Worker-Allowed"} {
 				res.Header.Del(k)
 			}
 			// A redirect to "/x" inside the container means "/tela/<app>/<token>/x" here.

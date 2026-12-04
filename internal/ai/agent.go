@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 )
 
 // MaxSteps bounds the model turns of one request, so a confused model cannot loop forever.
@@ -68,11 +69,34 @@ func (a *Agent) Run(ctx context.Context, hist []Msg, approve map[string]bool, em
 		if m.Text == "" && len(m.Calls) == 0 {
 			return hist, errors.New("a IA respondeu vazio")
 		}
+		m.Calls = uniqueCalls(m.Calls)
 		hist = append(hist, m)
 		for _, c := range m.Calls {
 			emit(Event{T: "call", ID: c.ID, Name: c.Name, Cmd: a.describe(c), Args: c.Args})
 		}
 	}
+}
+
+// MaxCalls bounds the tool calls of one model turn; the rest is dropped.
+const MaxCalls = 16
+
+// uniqueCalls gives every call of a turn its own id. The user's approval is keyed by call id, so
+// two calls sharing one (a broken or hostile endpoint, a model steered by text it read) would let
+// the "yes" given to the command shown on screen also run another one.
+func uniqueCalls(calls []Call) []Call {
+	if len(calls) > MaxCalls {
+		calls = calls[:MaxCalls]
+	}
+	seen := map[string]bool{}
+	for i := range calls {
+		id := calls[i].ID
+		for n := 0; id == "" || seen[id]; n++ {
+			id = fmt.Sprintf("%s_%d_%d", calls[i].ID, i, n)
+		}
+		calls[i].ID = id
+		seen[id] = true
+	}
+	return calls
 }
 
 func (a *Agent) describe(c Call) string {
@@ -85,6 +109,12 @@ func (a *Agent) describe(c Call) string {
 // resolve answers the open calls of m: read-only tools run at once, the others only with the
 // user's approval. It reports whether some call is still waiting for it.
 func (a *Agent) resolve(ctx context.Context, m *Msg, approve map[string]bool, emit func(Event)) (waiting bool) {
+	// The history comes back from the browser: count the ids again, so one approval can never
+	// stand for two calls (see uniqueCalls).
+	ids := map[string]int{}
+	for _, c := range m.Calls {
+		ids[c.ID]++
+	}
 	for i := range m.Calls {
 		c := &m.Calls[i]
 		if c.Done {
@@ -95,6 +125,8 @@ func (a *Agent) resolve(ctx context.Context, m *Msg, approve map[string]bool, em
 		switch {
 		case !ok:
 			c.Out = "ERRO: ferramenta desconhecida: " + c.Name
+		case t.Confirm && (c.ID == "" || ids[c.ID] > 1):
+			c.Out = "ERRO: chamada com identificador repetido; nada foi executado. Peça a ação de novo, uma por vez."
 		case t.Confirm && !decided:
 			waiting = true
 			emit(Event{T: "confirm", ID: c.ID, Name: c.Name, Cmd: a.describe(*c), Args: c.Args})

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -31,8 +30,8 @@ func (d *Deployer) checkRepo(a store.App, src string, log io.Writer) {
 	scan := RepoScan{Monorepo: l.Monorepo, Apps: l.Apps, EnvVars: detect.EnvVars(d.ProjectDir(a), src)}
 	if b, err := json.Marshal(scan); err == nil {
 		// The app user owns this folder: a link planted there must not make root write elsewhere.
-		_ = os.Remove(d.Paths.scanFile(a.Name))
-		_ = writeFile(d.Paths.scanFile(a.Name), string(b), 0o644)
+		// (unlink + O_EXCL: a link put back between the two steps fails the write instead).
+		_ = writeStateFile(d.Paths.scanFile(a.Name), b, 0o644)
 	}
 	if l.Monorepo && a.RootDir == "" {
 		var names []string
@@ -67,11 +66,7 @@ func envNames(vs []detect.EnvVar) string {
 // RepoScan returns what the last deploy of the app saw (the zero value before the first deploy).
 func (d *Deployer) RepoScan(name string) RepoScan {
 	var s RepoScan
-	p := d.Paths.scanFile(name)
-	if fi, err := os.Lstat(p); err != nil || !fi.Mode().IsRegular() || fi.Size() > 1<<20 {
-		return s
-	}
-	if b, err := os.ReadFile(p); err == nil {
+	if b, err := readRegularFile(d.Paths.scanFile(name), maxStateBytes); err == nil {
 		_ = json.Unmarshal(b, &s)
 	}
 	return s

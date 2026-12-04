@@ -113,6 +113,11 @@ func (s *Server) handleDBInstall(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleInstallStatus(w http.ResponseWriter, r *http.Request) {
 	kind := dbengine.Kind(r.URL.Query().Get("kind"))
+	// The kind names the log file read below: only a known engine, never a path ("x/../../…").
+	if _, ok := dbengine.SpecOf(kind); !ok {
+		http.NotFound(w, r)
+		return
+	}
 	running, errMsg := s.dbm.InstallState(kind)
 	installed := false
 	for _, k := range s.dbm.Kinds() {
@@ -204,6 +209,7 @@ func (s *Server) handleDBBackupDownload(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	w.Header().Set("Content-Disposition", `attachment; filename="`+d.Name+"-"+r.PathValue("file")+`"`)
+	extendWrite(w, 30*time.Minute) // a database dump can be large
 	http.ServeFile(w, r, path)
 }
 

@@ -3,7 +3,9 @@ package deploy
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -71,14 +73,23 @@ func splitInstall(build string) (s *depStep, up, rest string) {
 func depsHash(src, app string, s *depStep, extra string) string {
 	h := sha256.New()
 	fmt.Fprintf(h, "v2\x00%s\x00%s\x00", s.cmd, extra)
+	// The checkout is the repository's: a manifest or lockfile committed as a link to /dev/zero
+	// would make the panel (root) read until it runs out of memory. Only regular files of a sane
+	// size are read; anything else there means no fingerprint, so the install always runs.
 	if app != src { // an app inside a workspace: its own dependency list counts too
-		b, _ := os.ReadFile(filepath.Join(app, s.manifest))
+		b, err := readRegularFile(filepath.Join(app, s.manifest), maxDepFileBytes)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return ""
+		}
 		fmt.Fprintf(h, "app:%s\x00%d\x00", s.manifest, len(b))
 		h.Write(b)
 	}
 	locked := false
 	for _, f := range append([]string{s.manifest}, s.locks...) {
-		b, err := os.ReadFile(filepath.Join(src, f))
+		b, err := readRegularFile(filepath.Join(src, f), maxDepFileBytes)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return ""
+		}
 		if err != nil {
 			fmt.Fprintf(h, "%s\x00absent\x00", f)
 			continue
@@ -159,6 +170,6 @@ func (d *Deployer) depsFile(app string) string {
 }
 
 func (d *Deployer) savedDeps(app string) string {
-	b, _ := os.ReadFile(d.depsFile(app))
+	b, _ := readRegularFile(d.depsFile(app), maxStateBytes) // the folder is the apps' account's
 	return strings.TrimSpace(string(b))
 }

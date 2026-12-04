@@ -232,6 +232,8 @@ func (d *Deployer) reconcileApp(ctx context.Context, dk *docker.Client, a store.
 		d.Store.AddEventT(store.TopicCrash, "error", "docker", a.Name, "não consegui recriar os contêineres: "+err.Error())
 		return
 	}
-	_ = cs
+	if err := joinProject(ctx, dk, su, ra.Name, cs); err != nil {
+		d.Store.AddEventT("", "warn", "docker", a.Name, err.Error())
+	}
 	d.Store.AddEventT("", "info", "docker", a.Name, fmt.Sprintf("%d contêiner(es) da versão v%d recriado(s)", len(cs), rel.Seq))
 }

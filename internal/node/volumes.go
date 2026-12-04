@@ -194,28 +194,10 @@ func (Local) PrepareMountPoint(path string, file bool) error { return MakeMountP
 
 // MakeMountPoint creates the destination of a mount before its unit starts: systemd refuses to
 // start when a BindPaths= destination is missing, and git does not create it either.
-func MakeMountPoint(path string, file bool) error {
-	fi, err := os.Stat(path)
-	if err == nil {
-		if file && fi.IsDir() {
-			return fmt.Errorf("%q é uma pasta; escolha um nome de arquivo", path)
-		}
-		if !file && !fi.IsDir() {
-			return fmt.Errorf("%q já existe e não é uma pasta", path)
-		}
-		return nil
-	}
-	if !os.IsNotExist(err) {
-		return err
-	}
-	if file {
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			return err
-		}
-		return os.WriteFile(path, nil, 0o600)
-	}
-	return os.MkdirAll(path, 0o755)
-}
+//
+// The destination is inside the checkout, which the app's account can change while this runs: the
+// path is walked without following links there (NoSymlinks alone leaves a window).
+func MakeMountPoint(path string, file bool) error { return makeMountPoint(path, file) }
 
 // NoSymlinks refuses target when any component below base (target included) is a symbolic link:
 // the checkout belongs to the repository, and a committed link would make root create a mount

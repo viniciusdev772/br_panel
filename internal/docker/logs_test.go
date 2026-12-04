@@ -197,3 +197,27 @@ func TestFollowLogsStopsWithContext(t *testing.T) {
 		t.Fatal("FollowLogs did not stop")
 	}
 }
+
+// A container that never ends its line must not make the reader keep everything it ever wrote.
+func TestReadLogsBoundsALineWithoutNewline(t *testing.T) {
+	var b bytes.Buffer
+	piece := strings.Repeat("x", 16<<10)
+	for range 200 { // 3.2 MiB and no newline
+		frame(&b, 1, piece)
+	}
+	frame(&b, 1, "fim\n")
+	longest, total := 0, 0
+	err := docker.ReadLogs(bytes.NewReader(b.Bytes()), "application/vnd.docker.multiplexed-stream", false, func(l docker.LogLine) {
+		longest = max(longest, len(l.Text))
+		total += len(l.Text)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if longest > (1<<20)+(16<<10) {
+		t.Errorf("uma linha de %d bytes foi guardada inteira", longest)
+	}
+	if total != 200*len(piece)+len("fim") {
+		t.Errorf("perdeu bytes: %d", total)
+	}
+}

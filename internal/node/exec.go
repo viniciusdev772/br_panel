@@ -46,11 +46,8 @@ func (Local) Exec(ctx context.Context, c Cmd, out io.Writer) error {
 
 // MkdirAll implements Node.
 func (Local) MkdirAll(path, owner string) error {
-	if err := os.MkdirAll(path, 0o755); err != nil {
-		return err
-	}
 	if owner == "" {
-		return nil
+		return mkdirAllSafe(path, false, 0, 0)
 	}
 	u, err := user.Lookup(owner)
 	if err != nil {
@@ -58,7 +55,7 @@ func (Local) MkdirAll(path, owner string) error {
 	}
 	uid, _ := strconv.Atoi(u.Uid)
 	gid, _ := strconv.Atoi(u.Gid)
-	return os.Lchown(path, uid, gid)
+	return mkdirAllSafe(path, true, uid, gid)
 }
 
 // RemoveAll implements Node.

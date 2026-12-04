@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -104,11 +105,15 @@ func latestTag(timeout time.Duration) (string, error) {
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&r); err != nil {
 		return "", err
 	}
-	if _, ok := parseVer(r.Tag); !ok {
+	// The tag goes into the download URL: parseVer ignores what follows a "-", so the whole tag is
+	// also held to the shape of a release name (no "/", "?", "#" or "..").
+	if _, ok := parseVer(r.Tag); !ok || !tagRe.MatchString(r.Tag) {
 		return "", fmt.Errorf("versão inesperada %q", r.Tag)
 	}
 	return r.Tag, nil
 }
+
+var tagRe = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$`)
 
 // assetName is the release file for this binary and platform.
 func assetName() (string, error) {

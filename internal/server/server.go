@@ -73,6 +73,12 @@ type Server struct {
 	dummyHash  string // verified against when the user does not exist (timing parity)
 	screenKey  []byte // signs the links of the app screens (screen.go); new at every start
 
+	// loginSem bounds how many password checks run at once: each one is an Argon2id pass (tens of
+	// MiB), and the per-address lockout does nothing against many addresses asking together.
+	// loginWait is how long a login waits for a turn before it is refused.
+	loginSem  chan struct{}
+	loginWait time.Duration
+
 	hookFails *auth.Auth // lockout counter of the deploy URLs, apart from the login one
 	notifyQ   chan store.Event
 	alertEval *alerts.Evaluator // alert rules (api_alerts.go)
@@ -118,6 +124,7 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 	}
 	st.UseKey(box)
 	s := &Server{cfg: cfg, store: st, auth: auth.New(), hookFails: auth.New(), notifyQ: make(chan store.Event, notifyQueue), detectIP: cloudflare.ServerIP}
+	s.loginSem, s.loginWait = make(chan struct{}, maxLoginChecks), 5*time.Second
 	s.auth.Persist(st) // sessions survive a restart (every panel update restarts it)
 	s.dep = deploy.New(st, cfg.DataDir, s.settings, s.githubApp)
 	s.dep.Servers, s.wgSelf = s.serverNode, node.Local{} // vários servidores (docs/adr/0010)
@@ -172,15 +179,7 @@ func (s *Server) Run(ctx context.Context) error {
 		s.announceSetup()
 	}
 
-	hs := &http.Server{
-		Addr:              s.cfg.Addr,
-		Handler:           s.routes(),
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      30 * time.Second,
-		IdleTimeout:       60 * time.Second,
-		MaxHeaderBytes:    16 << 10,
-	}
+	hs := newHTTPServer(s.cfg.Addr, s.routes())
 	errc := make(chan error, 1)
 	go func() {
 		log.Printf("BR Panel em http://%s (dados em %s)", s.cfg.Addr, s.cfg.DataDir)
@@ -197,6 +196,27 @@ func (s *Server) Run(ctx context.Context) error {
 		return err
 	}
 	return nil
+}
+
+// newHTTPServer builds the panel's listener with every timeout set (slowloris, idle connections,
+// oversized headers). The 30 s write limit is for ordinary answers; streams, downloads and the
+// console lift it per request with http.NewResponseController (see extendWrite).
+func newHTTPServer(addr string, h http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           h,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+	}
+}
+
+// extendWrite gives one response d to be written (a large download over a slow link); it is a
+// no-op where the writer cannot set deadlines.
+func extendWrite(w http.ResponseWriter, d time.Duration) {
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(d))
 }
 
 // settings returns a snapshot of the current settings.
@@ -451,6 +471,11 @@ func securityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "same-origin")
 		h.Set("Cache-Control", "no-store")
+		if auth.IsHTTPS(r) {
+			// Only over HTTPS (a browser ignores it otherwise) and only for this host: the session
+			// cookie is Secure there, and a later plain-http visit would be open to a downgrade.
+			h.Set("Strict-Transport-Security", "max-age=15552000")
+		}
 		limit := int64(1 << 20)
 		if r.URL.Path == "/webhooks/github" {
 			limit = webhookMaxBody
@@ -493,6 +518,9 @@ func (s *Server) protected(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// maxLoginChecks is how many password hashes may be computed at the same time (see loginSem).
+const maxLoginChecks = 4
+
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	ip := auth.ClientIP(r)
 	if s.auth.Locked(ip) {
@@ -507,6 +535,25 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		hash = s.dummyHash // same work whether or not the user exists
 	}
 	pw := r.PostFormValue("password")
+	if len(pw) <= settings.MaxPassword { // a longer one is refused below without the costly check
+		wait := time.NewTimer(s.loginWait)
+		defer wait.Stop()
+		select {
+		case s.loginSem <- struct{}{}:
+			defer func() { <-s.loginSem }()
+		case <-wait.C:
+			w.WriteHeader(http.StatusServiceUnavailable)
+			s.render(w, r, page{Error: "Muitos acessos ao mesmo tempo. Tente de novo em instantes."})
+			return
+		case <-r.Context().Done():
+			return
+		}
+		if s.auth.Locked(ip) { // locked while this request waited for its turn
+			w.WriteHeader(http.StatusTooManyRequests)
+			s.render(w, r, page{Error: "Muitas tentativas. Aguarde um minuto."})
+			return
+		}
+	}
 	if len(pw) > settings.MaxPassword || !settings.VerifyPassword(pw, hash) || hash == s.dummyHash {
 		s.auth.Fail(ip)
 		w.WriteHeader(http.StatusUnauthorized)

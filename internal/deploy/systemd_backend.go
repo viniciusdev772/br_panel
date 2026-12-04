@@ -43,7 +43,8 @@ func (b systemdBackend) build(ctx context.Context, rc *runCtx) (artifact, error)
 		}
 	}
 	if plan.step != nil && !plan.skip && plan.hash != "" {
-		_ = os.WriteFile(d.depsFile(a.Name), []byte(plan.hash+"\n"), 0o600)
+		// The build that just ran owns this folder: never write through what it left under the name.
+		_ = writeStateFile(d.depsFile(a.Name), []byte(plan.hash+"\n"), 0o600)
 	}
 	return artifact{}, nil
 }

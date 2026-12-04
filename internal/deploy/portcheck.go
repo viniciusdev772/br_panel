@@ -278,7 +278,8 @@ func (d *Deployer) reportFile(app string) string {
 
 func (d *Deployer) loadReport(app string) portReport {
 	var r portReport
-	if b, err := os.ReadFile(d.reportFile(app)); err == nil {
+	// In the app's own folder: a link or a device under this name is refused, not read.
+	if b, err := readRegularFile(d.reportFile(app), maxStateBytes); err == nil {
 		_ = json.Unmarshal(b, &r)
 	}
 	return r
@@ -314,7 +315,7 @@ func (d *Deployer) saveReport(app string, r portReport) {
 	}
 	r.At = time.Now()
 	if b, err := json.Marshal(r); err == nil {
-		_ = os.WriteFile(d.reportFile(app), b, 0o600)
+		_ = writeStateFile(d.reportFile(app), b, 0o600)
 	}
 }
 

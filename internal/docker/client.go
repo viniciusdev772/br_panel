@@ -381,6 +381,9 @@ func decodeError(resp *http.Response, r request) error {
 	return &APIError{Status: resp.StatusCode, Message: msg, Method: r.method, Path: r.path}
 }
 
+// maxJSONAnswer bounds a decoded answer; the largest real ones (lists of a busy server) are a few MiB.
+const maxJSONAnswer = 64 << 20
+
 // do sends r, optionally decodes a JSON answer into out, and closes the response.
 func (c *Client) do(ctx context.Context, r request, out any) error {
 	resp, err := c.stream(ctx, r)
@@ -392,7 +395,9 @@ func (c *Client) do(ctx context.Context, r request, out any) error {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
 		return nil
 	}
-	if err := json.NewDecoder(resp.Body).Decode(out); err != nil && !errors.Is(err, io.EOF) {
+	// The answer may come from the agent of another server: it is bounded, so that server cannot
+	// make the panel hold an endless document in memory (a cut one fails to decode).
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxJSONAnswer)).Decode(out); err != nil && !errors.Is(err, io.EOF) {
 		return fmt.Errorf("docker: resposta inválida de %s: %w", r.path, err)
 	}
 	return nil

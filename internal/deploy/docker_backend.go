@@ -178,7 +178,8 @@ type dockerSetup struct {
 	mounts dockerMounts
 	dbc    dbContext
 	// projNet is the network of the app's project ("" when none): the containers join it under
-	// the app's name, so the other services of the project reach them by name (docker_project.go).
+	// the app's name once they pass the gate, so the other services of the project reach them by
+	// name (joinProject, docker_project.go).
 	projNet string
 }
 
@@ -211,7 +212,14 @@ func (d *Deployer) prepareSetup(ctx context.Context, dk *docker.Client, a store.
 		return su, fmt.Errorf("criar a rede do app: %w", err)
 	}
 	var err error
-	if su.projNet, err = ensureProjectNetwork(ctx, dk, a); err != nil {
+	// The project is read again: a deploy carries the app as it was when it started, and a service
+	// moved between projects during the build must join the network of the project it is in now
+	// (SyncProjectNetwork waits for the app's lock, so it runs before or after this start).
+	pa := a
+	if cur, ok := d.Store.Get(a.Name); ok {
+		pa.Project = cur.Project
+	}
+	if su.projNet, err = ensureProjectNetwork(ctx, dk, pa); err != nil {
 		return su, err
 	}
 	if a.Remote() { // databases are reached at their address in the private network
@@ -302,6 +310,10 @@ func (d *Deployer) bringUp(ctx context.Context, log io.Writer, dk *docker.Client
 			fmt.Fprintf(log, "últimas linhas de %s:\n%s", c.name, containerTail(lctx, dk, c.id, 60))
 		}
 		cancel()
+		removeContainers(dk, 0, ids(cs)...)
+		return nil, err
+	}
+	if err := joinProject(ctx, dk, su, a.Name, cs); err != nil {
 		removeContainers(dk, 0, ids(cs)...)
 		return nil, err
 	}
@@ -542,6 +554,10 @@ func (b dockerBackend) scale(ctx context.Context, a store.App, n int, log io.Wri
 			return err
 		}
 		if err := d.waitReady(ctx, dk, targets(cs), d.gateFor(grown, art.HasHealthcheck), log); err != nil {
+			removeContainers(dk, 0, ids(cs)...)
+			return err
+		}
+		if err := joinProject(ctx, dk, su, grown.Name, cs); err != nil {
 			removeContainers(dk, 0, ids(cs)...)
 			return err
 		}

@@ -122,7 +122,15 @@ func (r runner) glob(pattern string) []string {
 // writeFile writes data at path, readable by the database user only (or by mode).
 func (r runner) writeFile(path string, data []byte, mode os.FileMode) error {
 	if r.rn == nil {
-		return writeOwned(path, data, mode, r.runUser)
+		root, rel, ok, err := r.rooted(path)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return writeOwned(path, data, mode, r.runUser)
+		}
+		defer root.Close()
+		return replaceIn(root, rel, bytes.NewReader(data), mode, chownFile(r.runUser))
 	}
 	if len(data) > node.MaxStdin {
 		return errors.New("arquivo grande demais para outro servidor")
@@ -137,7 +145,15 @@ func (r runner) writeFile(path string, data []byte, mode os.FileMode) error {
 // readFile reads a (small) file; a missing one satisfies errors.Is(err, fs.ErrNotExist).
 func (r runner) readFile(path string) ([]byte, error) {
 	if r.rn == nil {
-		return os.ReadFile(path)
+		root, rel, ok, err := r.rooted(path)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return os.ReadFile(path)
+		}
+		defer root.Close()
+		return readIn(root, rel)
 	}
 	if !r.rn.Exists(path) {
 		return nil, fs.ErrNotExist
@@ -152,7 +168,19 @@ func (r runner) readFile(path string) ([]byte, error) {
 // remove deletes a file; a missing one is not an error.
 func (r runner) remove(path string) error {
 	if r.rn == nil {
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		root, rel, ok, err := r.rooted(path)
+		switch {
+		case ok && errIsNotExist(err): // the database's folder itself is gone
+			return nil
+		case err != nil:
+			return err
+		case ok:
+			defer root.Close()
+			err = root.Remove(rel)
+		default:
+			err = os.Remove(path)
+		}
+		if err != nil && !errIsNotExist(err) {
 			return err
 		}
 		return nil
@@ -164,6 +192,16 @@ func (r runner) remove(path string) error {
 // removeAll deletes a folder tree.
 func (r runner) removeAll(path string) error {
 	if r.rn == nil {
+		root, rel, ok, err := r.rooted(path)
+		switch {
+		case ok && errIsNotExist(err):
+			return nil
+		case err != nil:
+			return err
+		case ok:
+			defer root.Close()
+			return root.RemoveAll(rel)
+		}
 		return os.RemoveAll(path)
 	}
 	_, err := r.sh(context.Background(), nil, `rm -rf -- "$1"`, path)
@@ -173,11 +211,24 @@ func (r runner) removeAll(path string) error {
 // copyFile copies src to dst (0600, owned by the database user).
 func (r runner) copyFile(src, dst string) error {
 	if r.rn == nil {
-		raw, err := os.ReadFile(src)
+		in, err := os.Open(src)
 		if err != nil {
 			return err
 		}
-		return writeOwned(dst, raw, 0o600, r.runUser)
+		defer in.Close()
+		root, rel, ok, err := r.rooted(dst)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			raw, err := io.ReadAll(in)
+			if err != nil {
+				return err
+			}
+			return writeOwned(dst, raw, 0o600, r.runUser)
+		}
+		defer root.Close()
+		return replaceIn(root, rel, in, 0o600, chownFile(r.runUser))
 	}
 	out, err := r.sh(context.Background(), nil, `umask 077; cp -- "$1" "$2" && chmod 600 "$2"`, src, dst)
 	if err != nil {

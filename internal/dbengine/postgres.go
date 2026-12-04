@@ -173,12 +173,10 @@ func (e pgEngine) restore(ctx context.Context, r runner, inst Instance, b any, s
 
 func (e pgEngine) setPassword(ctx context.Context, r runner, inst Instance, b any, newPassword string) error {
 	sql := fmt.Sprintf(`ALTER USER "%s" PASSWORD '%s'`, inst.Username, newPassword)
-	if r.rn != nil { // on another server the new password goes on stdin, not in argv
-		_, err := r.outStdin(ctx, e.env(inst), strings.NewReader(sql+";\n"), b.(pgBins).tool("psql"),
-			"-h", inst.ConnHost(), "-p", strconv.Itoa(inst.Port), "-U", inst.Username, "-d", "postgres", "-X", "-At", "-v", "ON_ERROR_STOP=1", "-f", "-")
-		return err
-	}
-	_, err := e.psql(ctx, r, inst, b, "postgres", "-c", sql)
+	// The new password goes on stdin, never in argv: /proc/<pid>/cmdline of a root process is
+	// readable by every local account, including the apps'.
+	_, err := r.outStdin(ctx, e.env(inst), strings.NewReader(sql+";\n"), b.(pgBins).tool("psql"),
+		"-h", inst.ConnHost(), "-p", strconv.Itoa(inst.Port), "-U", inst.Username, "-d", "postgres", "-X", "-At", "-v", "ON_ERROR_STOP=1", "-f", "-")
 	return err
 }
 

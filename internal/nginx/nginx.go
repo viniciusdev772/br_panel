@@ -65,6 +65,58 @@ const apiLocation = "        proxy_request_buffering off;\n        proxy_bufferi
 // Maintenance is the content of the maintenance page. Both texts are escaped when written.
 type Maintenance struct{ Title, Text string }
 
+var (
+	siteKeyRe  = regexp.MustCompile(`^[a-z0-9_-]{1,64}$`)
+	upstreamRe = regexp.MustCompile(`^(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\]):[0-9]{1,5}$`)
+	maxBodyRe  = regexp.MustCompile(`^[0-9]{1,6}[kKmMgG]?$`)
+)
+
+// check is the last line of defence before the values land in an nginx file: callers validate
+// with internal/validate, but a directive injected through a newline, ";" or "}" here would
+// be root-level configuration, so the vhost is refused when any value is out of shape.
+func (s Site) check() error {
+	bad := func(what, v string) error { return fmt.Errorf("nginx: %s inválido: %q", what, v) }
+	if !siteKeyRe.MatchString(s.Key) {
+		return bad("nome do site", s.Key)
+	}
+	for _, d := range append([]string{s.Domain}, extraNames(s.Extras)...) {
+		if d == "" || validate.Domain(d) != nil {
+			return bad("domínio", d)
+		}
+	}
+	ups := append([]string{s.Upstream}, s.Upstreams...)
+	for _, e := range s.Extras {
+		if e.To != "" && validate.Domain(e.To) != nil {
+			return bad("destino do redirecionamento", e.To)
+		}
+		if e.Upstream != "" {
+			ups = append(ups, e.Upstream)
+		}
+	}
+	for _, u := range ups {
+		if !upstreamRe.MatchString(u) {
+			return bad("endereço do app", u)
+		}
+	}
+	if s.MaxBody != "" && !maxBodyRe.MatchString(s.MaxBody) {
+		return bad("tamanho máximo do corpo", s.MaxBody)
+	}
+	for _, u := range s.Users {
+		if strings.ContainsAny(u, "\r\n\x00") {
+			return bad("usuário da senha básica", "(quebra de linha)")
+		}
+	}
+	return nil
+}
+
+func extraNames(ex []Extra) []string {
+	out := make([]string, len(ex))
+	for i, e := range ex {
+		out[i] = e.Domain
+	}
+	return out
+}
+
 // hosts lists the main domain first, then the extras.
 func (s Site) hosts() []Extra {
 	return append([]Extra{{Domain: s.Domain}}, s.Extras...)
@@ -424,6 +476,9 @@ func (m *Manager) writeAux(site Site) error {
 // applyVhost writes the vhost, validates the whole nginx config and reloads it;
 // on failure the previous file (if any) is restored.
 func (m *Manager) applyVhost(ctx context.Context, log io.Writer, site Site) error {
+	if err := site.check(); err != nil {
+		return err
+	}
 	path := m.vhostPath(site.Key)
 	prev, readErr := os.ReadFile(path)
 	if err := m.writeAux(site); err != nil {

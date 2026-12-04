@@ -13,7 +13,7 @@ export function Field({
   mono,
   multiline,
   rows = 3,
-  autoComplete = "off",
+  autoComplete,
   className = "",
   required,
 }: {
@@ -30,8 +30,10 @@ export function Field({
   className?: string;
   required?: boolean;
 }) {
+  // Browsers ignore "off" on password inputs and would fill in the panel's own password.
+  const ac = autoComplete ?? (type === "password" ? "new-password" : "off");
   return (
-    <TextField value={value} onChange={onChange} type={type} autoComplete={autoComplete} isRequired={required} fullWidth className={className}>
+    <TextField value={value} onChange={onChange} type={type} autoComplete={ac} isRequired={required} fullWidth className={className}>
       <Label>{label}</Label>
       {multiline ? (
         <TextArea rows={rows} placeholder={placeholder} spellCheck={false} className={mono ? "font-mono text-[13px]" : ""} />

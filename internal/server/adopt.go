@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
+	"path"
 	"regexp"
 	"strings"
 	"time"
@@ -69,6 +72,10 @@ func (c clusterReg) appOf(x cluster.AdoptApp, node, dataDir string) (store.Adopt
 	}
 	if a.PortOff < 0 || a.PortOff > 4096 || a.ActiveN < 0 || a.ActiveN > validate.MaxReplicas {
 		return ad, errors.New("bloco de portas inválido")
+	}
+	// Kind is a label the panel wrote itself ("Node.js", "Template: n8n"); it is only shown.
+	if len(a.Kind) > 100 || strings.ContainsAny(a.Kind, "\n\r\x00") {
+		return ad, errors.New("tipo de projeto inválido")
 	}
 	checks := []error{validate.Name(a.Name), validate.Branch(a.Branch),
 		validate.Command("Comando de build", a.BuildCmd, false), validate.Command("Comando de início", a.StartCmd, false),
@@ -216,9 +223,90 @@ func validateAdoptDocker(a store.App) error {
 		return errors.New("portas publicadas demais")
 	}
 	for _, p := range spec.Publish {
+		// The canonical spelling below drops an address or protocol it does not know, so those two
+		// are checked as stored: "::" or another interface must not slip in as "local".
+		if (p.HostIP != "" && p.HostIP != validate.PublishLocalIP && p.HostIP != validate.PublishPublicIP) || (p.Proto != "" && p.Proto != "tcp" && p.Proto != "udp") {
+			return errors.New("porta publicada inválida: o endereço é 127.0.0.1 ou 0.0.0.0 e o protocolo tcp ou udp")
+		}
 		if _, err := validate.ParsePublish(validate.Published{HostIP: p.IP(), Host: p.Host, Container: p.Container, Proto: p.Protocol()}.String(), validate.PublishOptions{Public: true, Low: true}); err != nil {
 			return err
 		}
+	}
+	return validateAdoptSpecFields(spec)
+}
+
+var buildSecretRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
+
+// maxSpecNumber bounds the plain counters of a DockerSpec (seconds, pids, releases kept).
+const maxSpecNumber = 1 << 22
+
+// validateAdoptSpecFields checks the rest of a DockerSpec: what the app form validates per source
+// (build and compose fields) and what only a template sets (devices, /dev/shm, the certificate
+// folder). An adopted app can later be moved to another server, and a release keeps a copy of the
+// spec for rollbacks, so none of it is recorded unchecked.
+func validateAdoptSpecFields(spec store.DockerSpec) error {
+	for _, p := range [][2]string{{"Dockerfile", spec.Dockerfile}, {"Contexto do build", spec.Context}, {"Arquivo compose", spec.ComposeFile}} {
+		if p[1] != "" {
+			if err := validate.RelPath(p[0], p[1]); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err := validate.BuildArgs(spec.BuildArgs); err != nil {
+		return err
+	}
+	if len(spec.BuildSecrets) > 64 {
+		return errors.New("segredos de build demais")
+	}
+	for _, n := range spec.BuildSecrets {
+		if !buildSecretRe.MatchString(n) {
+			return errors.New("segredo de build inválido")
+		}
+	}
+	if len(spec.ComposeInline) > maxComposeInline || strings.ContainsRune(spec.ComposeInline, 0) {
+		return errors.New("arquivo compose inválido")
+	}
+	if spec.ComposeService != "" && !composeServiceRe.MatchString(spec.ComposeService) {
+		return errors.New("nome de serviço inválido")
+	}
+	if h := spec.HealthHost; h != "" && net.ParseIP(h) == nil && validate.Domain(h) != nil {
+		return errors.New("host do healthcheck inválido")
+	}
+	if _, err := validate.Devices(spec.Devices); err != nil {
+		return err
+	}
+	if spec.TLSDir != "" {
+		if spec.TLSDir != path.Clean(spec.TLSDir) || validate.ContainerMount(spec.TLSDir) != nil {
+			return errors.New("pasta do certificado inválida")
+		}
+	}
+	if spec.TLSReload != "" && spec.TLSReload != "hup" {
+		return errors.New("aviso de certificado inválido")
+	}
+	for _, n := range []int{spec.HealthTimeout, spec.PidsLimit, spec.StopTimeout, spec.DrainSeconds, spec.Keep} {
+		if n < 0 || n > maxSpecNumber {
+			return errors.New("número fora da faixa na configuração Docker")
+		}
+	}
+	return errors.Join(validate.BuildTarget(spec.Target), validate.BuildPlatform(spec.Platform), validate.InlineDockerfile(spec.DockerfileInline),
+		validate.ContainerPort(spec.ComposePort), validate.ShmMB(spec.ShmMB))
+}
+
+// adoptEndpointHost refuses a backup destination that names this machine or a link-local address
+// (cloud metadata at 169.254.169.254): the old server's "localhost" is not the main panel's, and
+// the panel would send signed requests from its own network position. A name that resolves there
+// is the S3 client's job to refuse when it connects.
+func adoptEndpointHost(endpoint string) error {
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return errors.New("endereço inválido")
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return errors.New("o endereço aponta para o próprio servidor (localhost), que no painel principal é outra máquina")
+	}
+	if ip := net.ParseIP(host); ip != nil && (ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast()) {
+		return errors.New("o endereço aponta para o próprio servidor ou para um endereço local do enlace")
 	}
 	return nil
 }
@@ -316,6 +404,26 @@ func adoptRelease(app string, r cluster.AdoptRelease) (store.Release, error) {
 	if _, err := validate.ParseEnv(rel.Snapshot.Env); err != nil {
 		return rel, err
 	}
+	// A rollback runs from this copy (deploy.appAt swaps the whole spec in: image, registry, ports,
+	// published ports, limits): it gets the same checks as the app's own configuration. An empty
+	// source is checked like the default one.
+	snap := rel.Snapshot
+	spec := snap.Spec
+	if spec.Source == "" {
+		spec.Source = "image"
+	}
+	if err := validateAdoptDocker(store.App{Name: app, Runtime: store.RuntimeDocker, Docker: spec}); err != nil {
+		return rel, err
+	}
+	if err := errors.Join(validate.Command("Comando de início", snap.StartCmd, false), validate.ContainerPort(snap.ContainerPort),
+		validate.Scale(1, snap.MemoryMB, snap.CPUPercent, 0)); err != nil {
+		return rel, err
+	}
+	if snap.ComposeModel != "" {
+		if err := validate.RelPath("Modelo compose", snap.ComposeModel); err != nil {
+			return rel, err
+		}
+	}
 	return rel, nil
 }
 
@@ -372,7 +480,13 @@ func (c clusterReg) build(node string, b cluster.AdoptBundle) (out adoptBuild, e
 			err = s3.Config{Endpoint: t.Endpoint, Region: t.Region, Bucket: t.Bucket, AccessKey: t.AccessKey, SecretKey: t.SecretKey, PathStyle: t.PathStyle}.Validate()
 		}
 		if err == nil {
-			_, err = cleanPrefix(t.Prefix)
+			err = adoptEndpointHost(t.Endpoint)
+		}
+		if err == nil {
+			t.Prefix, err = cleanPrefix(t.Prefix) // recorded normalized, as the form does
+		}
+		if err == nil && (t.Keep < 0 || t.Keep > 365) {
+			err = errors.New("quantidade a manter inválida")
 		}
 		if err != nil || tgtNames[t.Name] {
 			errs = append(errs, "destino de backup "+t.Name+": "+firstErr(err, "repetido"))
@@ -436,6 +550,11 @@ func firstErr(err error, fallback string) string {
 }
 
 func validateAdoptDB(d cluster.AdoptDatabase) error {
+	// The name becomes a unit, a container, a folder under <data> and a metrics key, exactly like
+	// an app's: "../x" or "a b" from the old server must never reach those.
+	if err := validate.Name(d.Name); err != nil {
+		return err
+	}
 	if !adoptDBKinds[d.Kind] {
 		return errors.New("tipo de banco inválido")
 	}

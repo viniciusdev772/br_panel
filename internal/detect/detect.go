@@ -4,6 +4,7 @@ package detect
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -58,15 +59,16 @@ func isDir(dir, name string) bool {
 	return err == nil && st.IsDir()
 }
 
+// readSmall returns up to 1 MiB of dir/name, or "" when it is missing or is not a plain file
+// inside dir (see openRegular).
 func readSmall(dir, name string) string {
-	f, err := os.Open(filepath.Join(dir, name))
+	f, err := openRegular(dir, name)
 	if err != nil {
 		return ""
 	}
 	defer f.Close()
-	b := make([]byte, 1<<20)
-	n, _ := f.Read(b)
-	return string(b[:n])
+	b, _ := io.ReadAll(io.LimitReader(f, 1<<20))
+	return string(b)
 }
 
 // Detect inspects dir and returns the suggested build/start commands, or nil.
@@ -140,6 +142,9 @@ func readOverride(dir string) *override {
 			return nil
 		}
 	}
+	if o.Port < 1 || o.Port > 65535 { // the file is the repository's: an absurd port is no port
+		o.Port = 0
+	}
 	return &o
 }
 
@@ -200,7 +205,7 @@ func detectNode(dir, root string) *Detection {
 		d.Build += " && " + run + " build"
 	}
 	if v := pkg.Engines["node"]; v != "" {
-		d.Notes = append(d.Notes, "o código pede Node "+v+" (engines.node); confira a versão instalada")
+		d.Notes = append(d.Notes, "o código pede Node "+clipText(v, 40)+" (engines.node); confira a versão instalada")
 	}
 	d.Framework = nodeFramework(has)
 

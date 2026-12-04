@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/viniciusdev772/br_panel/internal/ai"
+	"github.com/viniciusdev772/br_panel/internal/store"
 )
 
 func TestSecretName(t *testing.T) {
@@ -24,7 +25,7 @@ func TestSecretName(t *testing.T) {
 	}
 }
 
-func TestInsideStaysInProject(t *testing.T) {
+func TestInsideRootStaysInProject(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "src"), 0o755); err != nil {
 		t.Fatal(err)
@@ -32,18 +33,23 @@ func TestInsideStaysInProject(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "src", "a.txt"), []byte("ok"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
 	for _, bad := range []string{"../x", "src/../../x", "/etc/passwd", "src/\x00"} {
-		if _, err := inside(dir, bad); err == nil {
+		if _, err := insideRoot(root, ".", bad); err == nil {
 			t.Errorf("%q deveria ser recusado", bad)
 		}
 	}
-	if p, err := inside(dir, "src/a.txt"); err != nil || !strings.HasSuffix(filepath.ToSlash(p), "src/a.txt") {
+	if p, err := insideRoot(root, ".", "src/a.txt"); err != nil || filepath.ToSlash(p) != "src/a.txt" {
 		t.Errorf("caminho válido recusado: %v %v", p, err)
 	}
-	if _, err := inside(dir, "src/nao-existe"); err == nil {
+	if _, err := insideRoot(root, ".", "src/nao-existe"); err == nil {
 		t.Error("arquivo inexistente deveria dar erro")
 	}
-	// a link that points outside the project must not be followed
+	// a link must not be followed, whether it points outside the project or to a file inside it
 	outside := t.TempDir()
 	if err := os.WriteFile(filepath.Join(outside, "segredo"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
@@ -51,8 +57,76 @@ func TestInsideStaysInProject(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(dir, "atalho")); err != nil {
 		t.Skip("sem permissão para criar links neste sistema:", err)
 	}
-	if _, err := inside(dir, "atalho/segredo"); err == nil {
-		t.Error("um link para fora da pasta deveria ser recusado")
+	if err := os.Symlink("src/a.txt", filepath.Join(dir, "dentro.txt")); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"atalho/segredo", "atalho", "dentro.txt"} {
+		if _, err := insideRoot(root, ".", bad); err == nil {
+			t.Errorf("o link %q deveria ser recusado", bad)
+		}
+	}
+}
+
+// A hostile repository must not make the assistant's tools read outside the checkout: not through
+// a link in the path, not through the monorepo folder, and not through a link that renames .env.
+func TestRepoToolsRefuseLinks(t *testing.T) {
+	s, _ := newTestServer(t)
+	outside := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(outside, "ssh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "ssh", "host_key"), []byte("CHAVE-DO-SERVIDOR"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mk := func(name, rootDir string, port int) string {
+		t.Helper()
+		if err := s.store.Create(store.App{Name: name, Repo: "https://github.com/o/r", Branch: "main", StartCmd: "x", Port: port, Replicas: 1, RootDir: rootDir}); err != nil {
+			t.Fatal(err)
+		}
+		src := s.dep.Paths.SrcDir(name)
+		if err := os.MkdirAll(src, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return src
+	}
+	web := mk("web", "", 3001)
+	for f, body := range map[string]string{"package.json": `{"name":"web"}`, ".env": "SENHA=segredo-do-app"} {
+		if err := os.WriteFile(filepath.Join(web, f), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(".env", filepath.Join(web, "notas.txt")); err != nil {
+		t.Skip("sem permissão para criar links neste sistema:", err)
+	}
+	if err := os.Symlink(outside, filepath.Join(web, "fora")); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := s.toolRepoRead("web", "package.json"); err != nil || !strings.Contains(out, `"web"`) {
+		t.Fatalf("arquivo normal deveria ser lido: %q %v", out, err)
+	}
+	for _, p := range []string{"notas.txt", "fora/ssh/host_key", ".env", "../web/package.json", "/etc/passwd"} {
+		if out, err := s.toolRepoRead("web", p); err == nil {
+			t.Errorf("repo_read %q deveria ser recusado, leu %q", p, out)
+		}
+	}
+	if out, err := s.toolRepoTree("web", "fora"); err == nil {
+		t.Errorf("repo_tree por um link deveria ser recusado, listou %q", out)
+	}
+	if out, err := s.toolRepoTree("web", ""); err != nil || !strings.Contains(out, "package.json") || strings.Contains(out, "host_key") {
+		t.Errorf("repo_tree da raiz: %q %v", out, err)
+	}
+
+	// The monorepo folder itself reached through a link of the repository: mono/pkg -> outside,
+	// so RootDir "pkg/ssh" would make the server's folder the base of every read.
+	mono := mk("mono", "pkg/ssh", 3002)
+	if err := os.Symlink(outside, filepath.Join(mono, "pkg")); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := s.toolRepoRead("mono", "host_key"); err == nil {
+		t.Errorf("a pasta do monorepo por um link deveria ser recusada, leu %q", out)
+	}
+	if out, err := s.toolRepoTree("mono", ""); err == nil {
+		t.Errorf("a pasta do monorepo por um link deveria ser recusada, listou %q", out)
 	}
 }
 

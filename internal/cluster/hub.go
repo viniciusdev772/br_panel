@@ -59,6 +59,7 @@ const TunnelProto = "brpanel-tunnel/1"
 const (
 	heartbeatEvery = 15 * time.Second
 	heartbeatMiss  = 3 // ADR 0010: three missed beats and the server is "sem contato"
+	tunnelBacklog  = 1 // streams an agent may leave waiting (see handleTunnel)
 )
 
 // Hub accepts the agents and keeps one tunnel per server.
@@ -82,6 +83,9 @@ type Hub struct {
 	sessions map[string]*tunnel
 	remotes  map[string]*node.Remote
 	rtt      map[string]time.Duration // last heartbeat round trip per server
+
+	adoptOnce sync.Once
+	adoptSem  chan struct{} // one adoption body in memory at a time (adopt.go)
 }
 
 type tunnel struct {
@@ -106,7 +110,12 @@ func (h *Hub) Serve(ctx context.Context, ln net.Listener) error {
 	srv := &http.Server{
 		Handler:           h.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
-		ErrorLog:          log.New(io.Discard, "", 0), // scanners hitting the port are not news
+		// The port is open to the internet: without this a kept-alive connection that never sends
+		// another request stays for ever, and enough of them use up the panel's file descriptors.
+		// A tunnel is hijacked and clears its own deadlines.
+		IdleTimeout:    idleTimeout,
+		MaxHeaderBytes: 16 << 10,
+		ErrorLog:       log.New(io.Discard, "", 0), // scanners hitting the port are not news
 	}
 	go func() {
 		<-ctx.Done()
@@ -132,6 +141,21 @@ func (h *Hub) Handler() http.Handler {
 	return mux
 }
 
+// Time limits of the listener; variables so tests do not wait.
+var (
+	idleTimeout   = time.Minute
+	bodyTimeout   = 30 * time.Second // a join or renewal request, a few KiB
+	adoptTimeout  = 2 * time.Minute  // an adoption bundle, up to maxAdoptBody
+	binaryTimeout = 15 * time.Minute // sending the agent program to a slow server
+)
+
+// readWithin bounds the time a request body may take to arrive: the server only limits the
+// headers, so a client could otherwise open a request, send its body one byte at a time and hold
+// the connection (and the goroutine decoding it) for as long as it likes.
+func readWithin(w http.ResponseWriter, d time.Duration) {
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(d)) // unsupported only on test recorders
+}
+
 func clientIP(r *http.Request) string {
 	host, _, _ := net.SplitHostPort(r.RemoteAddr)
 	return host
@@ -151,10 +175,16 @@ func (h *Hub) handleJoin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Muitas tentativas. Aguarde um minuto.", http.StatusTooManyRequests)
 		return
 	}
+	readWithin(w, bodyTimeout)
 	var req JoinRequest
 	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil || !tokenRe.MatchString(req.Token) {
 		h.fail(ip)
 		http.Error(w, "Convite inválido.", http.StatusForbidden)
+		return
+	}
+	// Before the invitation is spent: a request that could never be signed must not use it up.
+	if err := checkCSR(req.CSR); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	name, err := h.Reg.RedeemInvite(TokenHash(req.Token))
@@ -213,6 +243,10 @@ func (h *Hub) handleTunnel(w http.ResponseWriter, r *http.Request) {
 	cfg := yamux.DefaultConfig()
 	cfg.LogOutput = io.Discard
 	cfg.KeepAliveInterval = 20 * time.Second
+	// Only the panel opens streams and nothing here accepts one. A stream the (possibly compromised)
+	// server opens waits in this queue holding up to a receive window of data, and past the queue
+	// yamux resets it: the default of 256 would let one server park 64 MiB in the panel.
+	cfg.AcceptBacklog = tunnelBacklog
 	sess, err := yamux.Client(&bufConn{Conn: conn, r: rw.Reader}, cfg)
 	if err != nil {
 		conn.Close()
@@ -363,6 +397,8 @@ func (h *Hub) handleBinary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer f.Close()
+	// Anyone can ask for the program: a client that stops reading must not keep the file open.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(binaryTimeout))
 	w.Header().Set("Content-Type", "application/octet-stream")
 	_, _ = io.Copy(w, f)
 }
