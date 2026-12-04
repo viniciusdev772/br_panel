@@ -35,10 +35,10 @@ var composeProjectRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
 
 func (s ComposeSpec) validate() error {
 	if !composeProjectRe.MatchString(s.Project) {
-		return fmt.Errorf("nome de projeto compose inválido: %q", s.Project)
+		return fmt.Errorf("nome de projeto do Compose inválido: %q", s.Project)
 	}
 	if !filepath.IsAbs(s.Dir) {
-		return errors.New("o diretório do projeto compose deve ser absoluto")
+		return errors.New("o diretório do projeto do Compose deve ser absoluto")
 	}
 	if s.EnvFile != "" && !filepath.IsAbs(s.EnvFile) {
 		return errors.New("o arquivo de ambiente do compose deve ser absoluto")

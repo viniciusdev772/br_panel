@@ -45,7 +45,7 @@ Código **1** = o painel recusou ou o comando falhou.
 | `Já existe um deploy em andamento` / `Aguarde...` | Espere: `brpanel apps wait NOME`. Não dispare outro. |
 | `o deploy de X falhou` | `brpanel apps logs X --kind deploy --lines 80`. Corrija a causa e rode `brpanel apps deploy X --wait`. |
 | Log do deploy: `Remote branch main not found` | A branch não existe. `brpanel apps set X --branch master` (ou a branch certa) e `brpanel apps deploy X --wait`. |
-| Log do deploy: `não consegui detectar o tipo do projeto` | Informe `--root PASTA`, ou `--build` e `--start`. Detalhes no skill `brpanel-deploy`. |
+| Log do deploy: `não consegui detectar o tipo do código` | Informe `--root PASTA`, ou `--build` e `--start`. Detalhes no skill `brpanel-deploy`. |
 | `o deploy de X ainda está rodando depois de N s` | Não é falha. Continue com `brpanel apps wait X`. |
 | `O Nginx recusou...` | O valor foi rejeitado e **nada foi salvo**. Corrija o valor (domínio, limite) e repita. |
 | `variáveis de ambiente, linha N: use CHAVE=valor` | A chave tem só letras, números e `_`, e não começa por número. |

@@ -94,7 +94,7 @@ func (d *Deployer) composeSource(a store.App, proj string) (file, projDir, root 
 			}
 		}
 		if rel == "" {
-			return "", "", "", fmt.Errorf("não encontrei um arquivo compose na raiz do projeto (procurei %s); informe o caminho ou cole o conteúdo no formulário", strings.Join(composeFileNames, ", "))
+			return "", "", "", fmt.Errorf("não encontrei um arquivo compose na raiz do repositório (procurei %s); informe o caminho ou cole o conteúdo no formulário", strings.Join(composeFileNames, ", "))
 		}
 	}
 	if err := validate.RelPath("Arquivo compose", rel); err != nil {
@@ -189,7 +189,7 @@ func scanComposeRefs(file, root string, depth int, seen map[string]bool) error {
 	}
 	for _, b := range block {
 		if composeRemoteRe.MatchString(b) || composeAbsRe.MatchString(b) {
-			return fmt.Errorf("`include`/`extends` apontando para fora do projeto ou para um endereço remoto não é aceito (%q): copie o arquivo para o repositório", strings.TrimSpace(b))
+			return fmt.Errorf("`include`/`extends` apontando para fora do repositório ou para um endereço remoto não é aceito (%q): copie o arquivo para o repositório", strings.TrimSpace(b))
 		}
 		// An include can name an env_file or a project_directory, which compose reads (as root)
 		// for interpolation without the file ever appearing in the model the sanitizer sees. The
@@ -200,7 +200,7 @@ func scanComposeRefs(file, root string, depth int, seen map[string]bool) error {
 		for _, ref := range composeRefWords(b) {
 			sub := filepath.Join(dir, ref)
 			if !under(root, sub) {
-				return fmt.Errorf("`include`/`extends` de %q sai da pasta do projeto", ref)
+				return fmt.Errorf("`include`/`extends` de %q sai da pasta do repositório", ref)
 			}
 			// The check above is lexical: a link in the checkout would still point compose (root)
 			// at any file of the server, another app's resolved model with its secrets included.
@@ -339,10 +339,10 @@ func (b dockerBackend) buildCompose(ctx context.Context, dk *docker.Client, rc *
 	snap, err := snapshotComposeFiles(res.Model, d.Paths.SrcDir(a.Name), d.composeFiles(a.Name, rc.release.Seq),
 		snapLimits{bytes: composeFilesMaxBytes, entries: composeFilesMaxEntries})
 	if err != nil {
-		return artifact{}, fmt.Errorf("arquivos do projeto usados pelo compose: %w", err)
+		return artifact{}, fmt.Errorf("arquivos do repositório usados pelo compose: %w", err)
 	}
 	if snap.entries > 0 {
-		fmt.Fprintf(log, "arquivos do projeto copiados para a versão: %d itens, %d KiB\n", snap.entries, (snap.bytes+1023)>>10)
+		fmt.Fprintf(log, "arquivos do repositório copiados para a versão: %d itens, %d KiB\n", snap.entries, (snap.bytes+1023)>>10)
 	}
 	raw, err := json.Marshal(res.Model)
 	if err != nil {

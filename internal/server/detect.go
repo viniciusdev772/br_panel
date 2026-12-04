@@ -88,7 +88,7 @@ func (s *Server) handleDetect(w http.ResponseWriter, r *http.Request) {
 	case useAI:
 		s.replyDetectAI(r.Context(), reply, provider, res, name, root)
 	case res.Det == nil:
-		reply(http.StatusOK, detectResponse{Name: name, Root: root, Apps: res.Apps, Docker: hintDocker(res), Error: "não reconheci o tipo do projeto; informe os comandos manualmente"})
+		reply(http.StatusOK, detectResponse{Name: name, Root: root, Apps: res.Apps, Docker: hintDocker(res), Error: "não reconheci o tipo do código; informe os comandos manualmente"})
 	default:
 		reply(http.StatusOK, detectResponse{Detection: res.Det, Name: name, Root: root, Apps: res.Apps, Missing: res.Missing, Monorepo: res.Monorepo, Env: res.Env, Docker: hintDocker(res)})
 	}
@@ -105,9 +105,9 @@ func (s *Server) replyDetectAI(ctx context.Context, reply func(int, detectRespon
 		reply(http.StatusBadGateway, detectResponse{Name: name, Root: root, Apps: res.Apps, Error: "A IA não conseguiu analisar: " + err.Error()})
 		return
 	}
-	det := &detect.Detection{Kind: cmp.Or(d.Kind, "projeto"), Build: d.Build, Start: d.Start, Requires: d.Needs, Notes: append([]string{"Sugestão gerada por IA: revise os comandos antes de criar."}, d.Notes...)}
+	det := &detect.Detection{Kind: cmp.Or(d.Kind, "código"), Build: d.Build, Start: d.Start, Requires: d.Needs, Notes: append([]string{"Sugestão gerada por IA: revise os comandos antes de criar."}, d.Notes...)}
 	if det.Start == "" && det.Build == "" {
-		reply(http.StatusOK, detectResponse{Name: name, Root: root, Apps: res.Apps, Error: "A IA não achou como iniciar este projeto. " + strings.Join(d.Notes, " ")})
+		reply(http.StatusOK, detectResponse{Name: name, Root: root, Apps: res.Apps, Error: "A IA não achou como iniciar este código. " + strings.Join(d.Notes, " ")})
 		return
 	}
 	env := res.Env

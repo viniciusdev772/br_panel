@@ -34,7 +34,7 @@ brpanel skills install --dir ~/.config/opencode/skills
 O padrão é `~/.claude/skills`; `--dir` aponta para a pasta de skills de outro agente. Sem a CLI,
 copie à mão as pastas `skills/brpanel-*` para essa pasta.
 
-**OpenCode, Codex e outros** (leem `AGENTS.md`): ponha no `AGENTS.md` do projeto o conteúdo de
+**OpenCode, Codex e outros** (leem `AGENTS.md`): ponha no `AGENTS.md` do seu repositório o conteúdo de
 `brpanel-cli/SKILL.md` (sem o cabeçalho `---`) e, se o agente aceitar arquivos de apoio, copie a
 pasta `skills/` inteira e aponte para ela. As regras do `brpanel-cli` sozinhas já evitam a maioria
 dos erros.

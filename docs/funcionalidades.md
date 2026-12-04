@@ -14,35 +14,46 @@ Nas visitas seguintes, a entrada é pela tela de login.
 
 ## Tela inicial
 
-A tela inicial lista os seus projetos e bancos de dados, avisa o que precisa de atenção, mostra com linhas quem usa quem e acompanha o uso de processador, memória e disco do servidor. Daí você abre qualquer item e vê se ele está funcionando.
+A tela inicial lista os seus projetos e serviços (aplicações e bancos de dados), avisa o que precisa de atenção, mostra com linhas quem usa quem e acompanha o uso de processador, memória e disco do servidor. Daí você abre qualquer item e vê se ele está funcionando.
 
-![Tela inicial, com projetos, bancos de dados e o uso do servidor](img/09-arquitetura.png)
+![Tela inicial, com serviços, bancos de dados e o uso do servidor](img/09-arquitetura.png)
 
-O botão **Novo projeto**, no alto do menu, abre um passo a passo para as coisas que você mais faz: publicar do GitHub, instalar um programa pronto, rodar uma imagem Docker ou criar um banco de dados.
+O botão **Novo serviço**, no alto do menu, abre um passo a passo para as coisas que você mais faz: publicar do GitHub, instalar um programa pronto, rodar uma imagem Docker ou criar um banco de dados.
 
-![Passo a passo de novo projeto](img/05-novo-projeto.png)
+![Passo a passo de novo serviço](img/05-novo-projeto.png)
 
 O painel tem tema escuro e tema claro, e troca com um clique.
 
 ![Tela inicial no tema escuro](img/10-arquitetura-tema-escuro.png)
 
-## Publicar um projeto
+## Projetos: serviços agrupados
 
-Você informa o endereço do repositório no GitHub. O painel baixa o projeto, descobre a linguagem em que ele foi escrito, escolhe uma porta livre e preenche os comandos necessários. Funciona com projetos feitos em Node.js, Go, Rust, Python, Ruby e PHP, e com sites estáticos. Se o seu projeto é diferente, você pode escrever os comandos à mão.
+Cada aplicação e cada banco de dados é um **serviço**. Um **projeto** junta os serviços de um mesmo sistema, como no EasyPanel: por exemplo, o site, a API e o banco de uma loja. O projeto é só uma forma de organizar: não muda como cada serviço roda, nem o endereço, nem as variáveis.
 
-![Nova aplicação, com o projeto reconhecido](img/23-nova-app-detectada.png)
+- Na tela **Início**, o botão **Novo projeto** cria um projeto vazio, com um nome e, se quiser, título e descrição.
+- A página do projeto mostra os serviços dele, quantos estão rodando e quantos com falha. Dali você cria um serviço novo já dentro do projeto (publicar do GitHub, programa pronto, imagem Docker ou banco) ou põe nele um serviço que já existe. Os bancos que um programa pronto cria junto entram no mesmo projeto.
+- Cada serviço fica em no máximo um projeto. Pôr um serviço em outro projeto o tira do anterior; tirar do projeto não apaga nada. Nada é reiniciado.
+- Um projeto só pode ser excluído quando estiver vazio: o painel nunca apaga serviços junto com o projeto.
+
+Pela linha de comando: `brpanel projects list`, `show`, `create`, `edit`, `delete`, `add` e `remove`, e a opção `--project` em `apps create`, `dbs create` e `templates install`.
+
+## Publicar um serviço
+
+Você informa o endereço do repositório no GitHub. O painel baixa o código, descobre a linguagem em que ele foi escrito, escolhe uma porta livre e preenche os comandos necessários. Funciona com código feito em Node.js, Go, Rust, Python, Ruby e PHP, e com sites estáticos. Se o seu código é diferente, você pode escrever os comandos à mão.
+
+![Novo serviço, com o código reconhecido](img/23-nova-app-detectada.png)
 
 Se faltar algum programa no servidor, o painel avisa e, no caso do Node.js, instala para você.
 
-Cada projeto tem a sua página: estado atual, histórico de publicações, variáveis de configuração, gráficos e registros.
+Cada serviço tem a sua página: estado atual, histórico de publicações, variáveis de configuração, gráficos e registros.
 
-![Página de um projeto](img/20-app-deploy.png)
+![Página de um serviço](img/20-app-deploy.png)
 
-## Vários projetos no mesmo repositório
+## Várias partes no mesmo repositório
 
-Alguns repositórios guardam mais de um projeto, como um site, uma API e bibliotecas em pastas separadas. O painel publica cada um como uma aplicação própria: você escolhe a pasta, e o botão de descoberta lista as que parecem aplicações. Cada aplicação tem o seu endereço, as suas variáveis e os seus gráficos.
+Alguns repositórios guardam mais de uma parte, como um site, uma API e bibliotecas em pastas separadas. O painel publica cada uma como um serviço próprio: você escolhe a **pasta do código**, e o botão de descoberta lista as que parecem aplicações. Cada serviço tem o seu endereço, as suas variáveis e os seus gráficos, e todos podem ficar no mesmo projeto.
 
-O painel também reconhece o caso em que o projeto principal fica na raiz e há outros em pastas (por exemplo, uma API na raiz e `web/`, `video/` e `android/` ao lado). Ele avisa que o repositório é um monorepo, na tela de descoberta, na página da aplicação e no registro do deploy, e mostra as pastas para você criar uma aplicação para cada uma.
+O painel também reconhece o caso em que o código principal fica na raiz e há outras partes em pastas (por exemplo, uma API na raiz e `web/`, `video/` e `android/` ao lado). Ele avisa que o repositório é um monorepo, na tela de descoberta, na página do serviço e no registro do deploy, e mostra as pastas para você criar um serviço para cada uma.
 
 ## Variáveis que faltam
 
@@ -52,21 +63,21 @@ Quando você envia uma mudança ao GitHub, só as aplicações afetadas são pub
 
 ## Publicações mais rápidas
 
-O painel guarda o que já baixou. Na segunda publicação de um projeto, só chegam as mudanças do código, e os pacotes que o projeto usa vêm de uma pasta de cache que todas as aplicações dividem. Se as dependências não mudaram desde a última vez, o painel nem as instala de novo.
+O painel guarda o que já baixou. Na segunda publicação de um serviço, só chegam as mudanças do código, e os pacotes que ele usa vêm de uma pasta de cache que todos os serviços dividem. Se as dependências não mudaram desde a última vez, o painel nem as instala de novo.
 
-Na tela de Configurações, o cartão Cache de builds mostra quanto espaço esse cache ocupa, com botões para apagar o que ninguém usa há 30 dias ou para esvaziar tudo. Se um projeto se comportar de um jeito estranho depois de uma atualização, o botão Refazer do zero, na página dele, apaga o código baixado e as dependências e reconstrói tudo. Os arquivos guardados em Armazenamento não são apagados.
+Na tela de Configurações, o cartão Cache de builds mostra quanto espaço esse cache ocupa, com botões para apagar o que ninguém usa há 30 dias ou para esvaziar tudo. Se um serviço se comportar de um jeito estranho depois de uma atualização, o botão Refazer do zero, na página dele, apaga o código baixado e as dependências e reconstrói tudo. Os arquivos guardados em Armazenamento não são apagados.
 
-## Quando o projeto escolhe a própria porta
+## Quando o código escolhe a própria porta
 
-O painel dá a cada aplicação uma porta (a variável `PORT`), e o projeto precisa usá-la. Muitos projetos escrevem o número no código (por exemplo `const port = 3090`). Funciona com uma cópia só, mas se você publicar **duas cópias do mesmo projeto**, ou tiver **mais de uma instância**, elas brigam pela mesma porta e a segunda cai sem parar.
+O painel dá a cada aplicação uma porta (a variável `PORT`), e o código precisa usá-la. Muitos programas escrevem o número no código (por exemplo `const port = 3090`). Funciona com uma cópia só, mas se você publicar **duas cópias do mesmo código**, ou tiver **mais de uma instância**, elas brigam pela mesma porta e a segunda cai sem parar.
 
-Depois de cada publicação, o painel confere se a aplicação realmente escuta na porta que ele deu. Se não, ele avisa no log do deploy, em `apps show`, na página da aplicação e na resposta de `apps deploy --wait`: diz qual porta o projeto usa, **quem já está usando essa porta**, e em que arquivo e linha ela está escrita. A correção é o projeto ler a porta da variável `PORT`. Enquanto isso não for feito, o painel não cria instâncias extras desse projeto (nem pelo autoscale), porque elas só poderiam cair.
+Depois de cada publicação, o painel confere se a aplicação realmente escuta na porta que ele deu. Se não, ele avisa no log do deploy, em `apps show`, na página da aplicação e na resposta de `apps deploy --wait`: diz qual porta o código usa, **quem já está usando essa porta**, e em que arquivo e linha ela está escrita. A correção é o código ler a porta da variável `PORT`. Enquanto isso não for feito, o painel não cria instâncias extras desse serviço (nem pelo autoscale), porque elas só poderiam cair.
 
 ## Endereço próprio e cadeado
 
-Ao informar um domínio, o painel liga o endereço ao projeto e pede o certificado de segurança gratuito (Let's Encrypt). Ele renova o certificado sozinho. Se o seu domínio está na Cloudflare, o painel também cria a entrada de DNS por você, para não precisar mexer em outro site.
+Ao informar um domínio, o painel liga o endereço ao serviço e pede o certificado de segurança gratuito (Let's Encrypt). Ele renova o certificado sozinho. Se o seu domínio está na Cloudflare, o painel também cria a entrada de DNS por você, para não precisar mexer em outro site.
 
-Cada projeto aceita endereços extras, redirecionamentos (por exemplo, `www` para o endereço principal), senha para entrar no site, página de manutenção e limites de tamanho de envio de arquivos.
+Cada serviço aceita endereços extras, redirecionamentos (por exemplo, `www` para o endereço principal), senha para entrar no site, página de manutenção e limites de tamanho de envio de arquivos.
 
 ## Atualização automática pelo GitHub
 
@@ -84,7 +95,7 @@ Na aba **Configurações** de cada aplicação há a **URL de deploy**: um segre
 
 ## Tarefas agendadas
 
-Na aba **Tarefas** de cada aplicação você agenda comandos que rodam sozinhos, no estilo cron: limpeza de arquivos, relatórios, migrações, envio de e-mails. A agenda tem cinco campos (`minuto hora dia mês dia-da-semana`; por exemplo `0 3 * * *` é todo dia às 3h, `*/15 * * * *` a cada 15 minutos) ou um atalho como `@daily`, sempre na hora do servidor. O comando roda na pasta do projeto, com as variáveis da aplicação (ou dentro do contêiner, nas apps Docker), tem um tempo limite (600 segundos por padrão; passado ele o processo é encerrado) e nunca roda duas vezes ao mesmo tempo. O histórico guarda as últimas execuções com o código de saída e o fim da saída; se uma execução falha, o painel avisa pelos canais de **Integrações**. Dá para rodar uma tarefa na hora, desligá-la sem apagar ou removê-la. Pela linha de comando: `brpanel apps jobs`, `job-add`, `job-run` e `job-remove`.
+Na aba **Tarefas** de cada aplicação você agenda comandos que rodam sozinhos, no estilo cron: limpeza de arquivos, relatórios, migrações, envio de e-mails. A agenda tem cinco campos (`minuto hora dia mês dia-da-semana`; por exemplo `0 3 * * *` é todo dia às 3h, `*/15 * * * *` a cada 15 minutos) ou um atalho como `@daily`, sempre na hora do servidor. O comando roda na pasta do código, com as variáveis da aplicação (ou dentro do contêiner, nas apps Docker), tem um tempo limite (600 segundos por padrão; passado ele o processo é encerrado) e nunca roda duas vezes ao mesmo tempo. O histórico guarda as últimas execuções com o código de saída e o fim da saída; se uma execução falha, o painel avisa pelos canais de **Integrações**. Dá para rodar uma tarefa na hora, desligá-la sem apagar ou removê-la. Pela linha de comando: `brpanel apps jobs`, `job-add`, `job-run` e `job-remove`.
 
 ## Programas prontos
 
@@ -102,7 +113,7 @@ Cada um recebe senhas geradas na hora, um lugar protegido para guardar os dados 
 
 ### Emuladores e telas no navegador
 
-Na categoria **Emuladores**, três modelos mostram uma tela inteira dentro do painel, na aba **Tela** do projeto (com tela cheia e "abrir em outra aba"):
+Na categoria **Emuladores**, três modelos mostram uma tela inteira dentro do painel, na aba **Tela** do serviço (com tela cheia e "abrir em outra aba"):
 
 - **Celular Android (emulador)**: o emulador oficial do Android (imagem `budtmo/docker-android`, Android 11 a 14, com ou sem Play Store). Você escolhe o modelo do celular. O celular começa limpo a cada publicação. Roda como usuário comum: o painel troca o `sudo` que a imagem usa ao ligar por um que não faz nada e dá acesso ao `/dev/kvm` pelo grupo dele no servidor.
 - **Windows (máquina virtual)**: Windows 11, 10, LTSC ou Server (imagem `dockurr/windows`), baixado da Microsoft e instalado sozinho na primeira vez (15 a 40 minutos). Você escolhe memória, núcleos e tamanho do disco; o disco fica numa pasta guardada. A rede sai em modo usuário: a internet funciona, mas o Windows não recebe conexões de fora. A licença do Windows é sua responsabilidade.
@@ -110,13 +121,13 @@ Na categoria **Emuladores**, três modelos mostram uma tela inteira dentro do pa
 
 **Virtualização (KVM).** Android e Windows ligam uma máquina virtual e precisam da virtualização do processador, que chega ao contêiner pelo `/dev/kvm`. Se ela existe depende de onde o servidor roda: um servidor dedicado com VT-x/AMD-V ligado tem; uma VPS só tem se o provedor liberar a "virtualização aninhada" (muitos não liberam). O painel confere o servidor escolhido antes de instalar e explica o que fazer: carregar o módulo (`modprobe kvm_intel`/`kvm_amd`), pedir ao provedor ou ligar na BIOS. A tela Servidores mostra, em cada servidor, se os emuladores funcionam ali. Os emuladores também só existem para processadores Intel/AMD (amd64).
 
-**Segurança da tela.** O contêiner não ganha modo privilegiado nem `NET_ADMIN`: o único extra é o `/dev/kvm`. A tela não abre porta nenhuma para a internet: ela passa pelo próprio painel (`/tela/<app>/<link assinado>/`), só para quem entrou no painel, e a página do visualizador roda isolada (sandbox), sem conseguir agir como o painel. O painel entrega a senha da tela ao visualizador, então você não precisa digitá-la; ela continua valendo para quem abrir a tela pelo domínio do projeto. macOS e o Redroid (Android sem KVM) ficaram de fora: o primeiro pela licença da Apple, o segundo porque exige contêiner privilegiado e módulos do kernel.
+**Segurança da tela.** O contêiner não ganha modo privilegiado nem `NET_ADMIN`: o único extra é o `/dev/kvm`. A tela não abre porta nenhuma para a internet: ela passa pelo próprio painel (`/tela/<app>/<link assinado>/`), só para quem entrou no painel, e a página do visualizador roda isolada (sandbox), sem conseguir agir como o painel. O painel entrega a senha da tela ao visualizador, então você não precisa digitá-la; ela continua valendo para quem abrir a tela pelo domínio do serviço. macOS e o Redroid (Android sem KVM) ficaram de fora: o primeiro pela licença da Apple, o segundo porque exige contêiner privilegiado e módulos do kernel.
 
 ## Servidor de e-mail
 
 O modelo **Servidor de e-mail** (em Modelos prontos, categoria E-mail) instala o Stalwart como contêiner Docker e liga as portas 25, 465, 587 e 993 para a internet; por isso o formulário pede uma confirmação marcada à mão. O endereço do servidor (por exemplo `mail.exemplo.com.br`) é obrigatório e com cadeado; o domínio dos endereços já vem preenchido (`exemplo.com.br`) e as perguntas do relay ficam em "Avançado". O painel emite o certificado do endereço do servidor, entrega ao contêiner e renova sozinho.
 
-Na página do projeto aparece a aba **E-mail**, que leva até a nota 10 no [mail-tester.com](https://www.mail-tester.com/), em ordem:
+Na página do serviço aparece a aba **E-mail**, que leva até a nota 10 no [mail-tester.com](https://www.mail-tester.com/), em ordem:
 
 1. **Configurar o servidor.** Um botão cria o domínio, a assinatura DKIM (RSA 2048), a porta 587, os relatórios, o MTA-STS em teste e o backup, e mostra a senha de `postmaster@` uma vez. Pode ser repetido sem estragar nada. Pela CLI: `brpanel mail provision`.
 2. **Registros de DNS.** A tela lista cada registro (A, MX, SPF, DKIM, DMARC, MTA-STS, TLS-RPT, SRV, autoconfig) com um botão de copiar por linha; o DKIM longo mostra também os pedaços de 255 caracteres para painéis que pedem assim. Com a integração da Cloudflare ligada, **Criar na Cloudflare** cria ou atualiza tudo sem apagar registros de outros serviços (o SPF existente é mesclado, nunca duplicado). Sem a Cloudflare, copie um a um ou use **Baixar como arquivo de zona** (formato BIND). Deixe a nuvem laranja desligada no registro do servidor de e-mail.
@@ -134,9 +145,9 @@ O painel cria bancos PostgreSQL, MySQL (ou MariaDB), MongoDB e Redis. Cada banco
 
 - A senha e os dados de conexão aparecem prontos para copiar.
 - Você pode olhar as tabelas e os dados direto na tela.
-- Os projetos usam o banco por uma variável. Se você trocar a senha, basta publicar o projeto de novo.
+- Os serviços usam o banco por uma variável. Se você trocar a senha, basta publicar o serviço de novo.
 - As cópias de segurança são manuais ou agendadas, com opção de baixar e de restaurar.
-- **No servidor ou em contêiner Docker.** Ao criar o banco você escolhe como ele roda. Em contêiner (os quatro motores; o MySQL roda como MariaDB oficial) não é preciso instalar nada no servidor, só ter o Docker rodando; você pode escolher a versão da imagem. O banco reinicia sozinho com o servidor e tem rede própria: só os projetos que citam o banco enxergam o contêiner dele. O resto (senha, cópias, tabelas, acesso externo) funciona igual. Atenção: com acesso externo ligado, o firewall do servidor (UFW) não bloqueia a porta de um banco em contêiner.
+- **No servidor ou em contêiner Docker.** Ao criar o banco você escolhe como ele roda. Em contêiner (os quatro motores; o MySQL roda como MariaDB oficial) não é preciso instalar nada no servidor, só ter o Docker rodando; você pode escolher a versão da imagem. O banco reinicia sozinho com o servidor e tem rede própria: só os serviços que citam o banco enxergam o contêiner dele. O resto (senha, cópias, tabelas, acesso externo) funciona igual. Atenção: com acesso externo ligado, o firewall do servidor (UFW) não bloqueia a porta de um banco em contêiner.
 
 ![Criação de banco de dados](img/05-novo-banco.png)
 
@@ -182,11 +193,11 @@ Em **Docker: Dockerfile** o painel baixa o repositório, constrói a imagem do s
 
 ### Detecção automática gera o Dockerfile
 
-Em **Docker: automático** o repositório não precisa ter Dockerfile: o painel reconhece o tipo do projeto, escreve o Dockerfile e constrói a imagem, com a mesma troca sem parada dos outros apps Docker. A tela mostra no log o tipo detectado e a porta no contêiner (se você deixar em branco, ela vem do tipo: 3000 para Node e Ruby, 8000 para Python e PHP, 8080 para Go, Rust e sites estáticos). O app continua lendo `$PORT` e `$HOST`. Se o projeto precisar de algo que a detecção não sabe, mude para a origem **Dockerfile** e escreva o seu.
+Em **Docker: automático** o repositório não precisa ter Dockerfile: o painel reconhece o tipo do código, escreve o Dockerfile e constrói a imagem, com a mesma troca sem parada dos outros apps Docker. A tela mostra no log o tipo detectado e a porta no contêiner (se você deixar em branco, ela vem do tipo: 3000 para Node e Ruby, 8000 para Python e PHP, 8080 para Go, Rust e sites estáticos). O app continua lendo `$PORT` e `$HOST`. Se o código precisar de algo que a detecção não sabe, mude para a origem **Dockerfile** e escreva o seu.
 
-- **Node.js** (npm, pnpm, yarn, bun): o painel copia só `package.json` e o lockfile antes do código, para o cache das dependências sobreviver a mudanças no código. A versão vem de `.nvmrc`/`.node-version` ou `engines.node` (padrão 22). Em monorepo, a instalação roda na raiz do workspace. Projetos Vite ou Create React App viram um site estático.
+- **Node.js** (npm, pnpm, yarn, bun): o painel copia só `package.json` e o lockfile antes do código, para o cache das dependências sobreviver a mudanças no código. A versão vem de `.nvmrc`/`.node-version` ou `engines.node` (padrão 22). Em monorepo, a instalação roda na raiz do workspace. Código Vite ou Create React App vira um site estático.
 - **Go**, **Rust** (com workspace Cargo), **Python** (venv; instala gunicorn ou uvicorn se faltar), **Ruby** (Rails compila os assets), **PHP** (servidor embutido, Composer) e **site estático** (Nginx sem privilégios).
-- **Comandos opcionais**: "Comando para iniciar" (roda dentro do contêiner) e, só para Node.js, "Comando de build". `Procfile` e `brpanel.json` também valem. Em branco, tudo vem dos arquivos do projeto a cada deploy.
+- **Comandos opcionais**: "Comando para iniciar" (roda dentro do contêiner) e, só para Node.js, "Comando de build". `Procfile` e `brpanel.json` também valem. Em branco, tudo vem dos arquivos do repositório a cada deploy.
 - **Um `.dockerignore` padrão** (sem `.git`, `.env`, `node_modules`...) é usado quando o repositório não tem o seu.
 
 ### Apps Docker Compose
@@ -202,32 +213,32 @@ Em **Docker: compose** você aponta um arquivo compose do repositório (ou cola 
 
 ## Monitoramento e alertas
 
-O painel mede, a cada 15 segundos e sem instalar Prometheus nem Grafana, o servidor (processador por tipo, inclusive o roubo de CPU, carga, memória, swap, pressão, disco por dispositivo e por pasta montada, rede por interface), cada projeto e banco (processador, memória e limite, disco, rede e reinícios) e os contêineres. Os outros servidores entram pelo agente. O histórico é compactado: 15 segundos por 24 horas, 1 minuto por 7 dias, 5 minutos por 30 dias e 1 hora por 1 ano.
+O painel mede, a cada 15 segundos e sem instalar Prometheus nem Grafana, o servidor (processador por tipo, inclusive o roubo de CPU, carga, memória, swap, pressão, disco por dispositivo e por pasta montada, rede por interface), cada serviço (processador, memória e limite, disco, rede e reinícios) e os contêineres. Os outros servidores entram pelo agente. O histórico é compactado: 15 segundos por 24 horas, 1 minuto por 7 dias, 5 minutos por 30 dias e 1 hora por 1 ano.
 
 - **Monitoramento** (menu): visão da frota (servidores no ar, processador, memória, disco, rede e contêineres, com o servidor mais quente), comparação entre servidores e quem mais gasta. Os gráficos têm cursor sincronizado, zoom arrastando e períodos de 1 hora a 1 ano.
-- **Página de cada servidor** (`/servers/<nome>/`; `local` é este): números grandes, processador por tipo, carga, memória, disco, rede e contêineres. A aba Monitoramento de cada projeto usa o mesmo gráfico.
-- **Alertas** (`/monitoring/alerts/`): ativos, histórico e regras. Vêm 15 regras prontas (processador, roubo de CPU, espera de disco, memória, swap, disco cheio e previsão de disco cheio em menos de 48 horas, pressão de memória, servidor sem contato, projeto reiniciando, falta de memória, certificado perto de vencer e memória de projeto ou banco perto do limite). Podem ser editadas, desligadas e restauradas. O aviso sai ao disparar e ao resolver, repete a cada 6 horas (1 hora nos críticos) e leva o link da tela.
+- **Página de cada servidor** (`/servers/<nome>/`; `local` é este): números grandes, processador por tipo, carga, memória, disco, rede e contêineres. A aba Monitoramento de cada serviço usa o mesmo gráfico.
+- **Alertas** (`/monitoring/alerts/`): ativos, histórico e regras. Vêm 15 regras prontas (processador, roubo de CPU, espera de disco, memória, swap, disco cheio e previsão de disco cheio em menos de 48 horas, pressão de memória, servidor sem contato, serviço reiniciando, falta de memória, certificado perto de vencer e memória de serviço perto do limite). Podem ser editadas, desligadas e restauradas. O aviso sai ao disparar e ao resolver, repete a cada 6 horas (1 hora nos críticos) e leva o link da tela.
 - **Onde chega o aviso**: Telegram, Discord, Slack, ntfy, webhook e e-mail (SMTP, com STARTTLS ou TLS direto e botão Testar), em Configurações, Integrações. Cada regra escolhe os canais; sem escolha vai para todos. Os "assuntos" de um canal não filtram os alertas, e a falta de memória (OOM) avisa pelo assunto próprio.
 - **Grafana, se você quiser**: `GET /metrics` no formato Prometheus, só com um token de acesso (`brp_…`).
 - **Linha de comando**: `brpanel alerts`, `alerts rules`, `alerts rule-set`, `alerts rule-toggle` e `alerts defaults`; `brpanel notify add NOME --type email … --password-stdin`.
 
 ## Gráficos de uso
 
-O painel mede o processador e a memória de cada projeto a cada 15 segundos (histórico em "Monitoramento e alertas", acima). A aba Monitoramento do projeto mostra os gráficos de 1 hora a 1 ano. Você vê rápido qual projeto está pesado e em que horário.
+O painel mede o processador e a memória de cada serviço a cada 15 segundos (histórico em "Monitoramento e alertas", acima). A aba Monitoramento do serviço mostra os gráficos de 1 hora a 1 ano. Você vê rápido qual serviço está pesado e em que horário.
 
-![Gráficos de um projeto](img/22-app-metricas.png)
+![Gráficos de um serviço](img/22-app-metricas.png)
 
 Os registros do sistema também ficam numa tela só: dá para filtrar por texto, ver erros e avisos em destaque, acompanhar ao vivo e baixar o arquivo.
 
 ## Mais visitantes, sem tirar o site do ar
 
-Em Desempenho, você escolhe quantas cópias do projeto devem rodar (de 1 a 16). O painel reparte as visitas entre elas e, a cada publicação, troca uma cópia por vez, então o site continua no ar.
+Em Desempenho, você escolhe quantas cópias do serviço devem rodar (de 1 a 16). O painel reparte as visitas entre elas e, a cada publicação, troca uma cópia por vez, então o site continua no ar.
 
-Dá para ligar o ajuste automático: você define um mínimo, um máximo e quanto de uso considera normal. Se o movimento sobe, o painel liga mais cópias. Se o movimento cai, ele desliga o que sobrou, devagar, para não correr o risco de faltar. Também é possível limitar a memória e o processador de cada projeto e o número de pedidos por visitante.
+Dá para ligar o ajuste automático: você define um mínimo, um máximo e quanto de uso considera normal. Se o movimento sobe, o painel liga mais cópias. Se o movimento cai, ele desliga o que sobrou, devagar, para não correr o risco de faltar. Também é possível limitar a memória e o processador de cada serviço e o número de pedidos por visitante.
 
 ## Arquivos que não se perdem
 
-A cada publicação, o código do projeto é trocado por inteiro. Por isso existe a aba Armazenamento, para o que precisa ficar: fotos enviadas pelos usuários, arquivos de dados, configurações. Você escolhe a pasta, e ela passa a ser a mesma em todas as publicações. Há cópias de segurança manuais ou agendadas, com até sete guardadas por pasta.
+A cada publicação, o código do serviço é trocado por inteiro. Por isso existe a aba Armazenamento, para o que precisa ficar: fotos enviadas pelos usuários, arquivos de dados, configurações. Você escolhe a pasta, e ela passa a ser a mesma em todas as publicações. Há cópias de segurança manuais ou agendadas, com até sete guardadas por pasta.
 
 ### Cópia dos backups num bucket S3
 
@@ -249,7 +260,7 @@ Além dos comandos, ele tem ferramentas só de leitura para diagnosticar: listar
 
 **Ajuda flutuante.** Em qualquer tela há um botão "Ajuda com IA" no canto: abre um painel lateral (no celular, uma folha que sobe de baixo) que sabe em que tela você está e sugere perguntas, como "Por que o deploy falhou?" na página de uma aplicação. A conversa continua enquanto você navega.
 
-**Descobrir com IA.** No formulário de nova aplicação, ao lado de "Descobrir automaticamente", o botão "Descobrir com IA" (só aparece se a IA estiver configurada) manda ao modelo a árvore de arquivos e os arquivos principais do projeto (nunca `.env` nem chaves) e preenche os comandos de preparação e de início, as variáveis que o código lê e avisos. É só uma sugestão: você revisa antes de criar, e nada roda até o deploy. Quando o detector comum não reconhece o projeto, a tela oferece "Tentar com IA".
+**Descobrir com IA.** No formulário de nova aplicação, ao lado de "Descobrir automaticamente", o botão "Descobrir com IA" (só aparece se a IA estiver configurada) manda ao modelo a árvore de arquivos e os arquivos principais do repositório (nunca `.env` nem chaves) e preenche os comandos de preparação e de início, as variáveis que o código lê e avisos. É só uma sugestão: você revisa antes de criar, e nada roda até o deploy. Quando o detector comum não reconhece o código, a tela oferece "Tentar com IA".
 
 Em Configurações você escolhe o provedor: OpenRouter (um só acesso a vários modelos), OpenAI, Anthropic ou um servidor local como o Ollama. O painel fala os três formatos de API (Chat Completions, Responses e Messages), então basta informar o formato, o endereço, o modelo e a chave. O modelo precisa suportar chamada de ferramentas. O que você escreve, incluindo trechos de logs que ele leia, vai para o provedor escolhido.
 

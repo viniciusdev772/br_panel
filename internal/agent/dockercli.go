@@ -120,10 +120,10 @@ func (p Policy) buildSpec(in node.DockerBuildReq) (docker.BuildSpec, error) {
 func (p Policy) composeSpec(in node.DockerComposeReq) (docker.ComposeSpec, error) {
 	var zero docker.ComposeSpec
 	if !composeProjectRe.MatchString(in.Project) {
-		return zero, fmt.Errorf("projeto compose inválido: %q", in.Project)
+		return zero, fmt.Errorf("projeto do Compose inválido: %q", in.Project)
 	}
 	if !p.appsPathOK(in.Dir, false) {
-		return zero, fmt.Errorf("pasta do projeto fora das pastas das apps: %q", in.Dir)
+		return zero, fmt.Errorf("pasta do projeto do Compose fora das pastas das apps: %q", in.Dir)
 	}
 	if in.EnvFile != "" && !p.appsPathOK(in.EnvFile, true) {
 		return zero, fmt.Errorf("arquivo de ambiente fora das pastas do BR Panel: %q", in.EnvFile)

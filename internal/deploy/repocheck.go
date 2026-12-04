@@ -39,14 +39,14 @@ func (d *Deployer) checkRepo(a store.App, src string, log io.Writer) {
 		for _, c := range l.Apps {
 			names = append(names, c.Path)
 		}
-		fmt.Fprintf(log, "monorepo: este repositório tem mais de um projeto (%s). Esta aplicação publica a raiz; para publicar uma pasta, crie outra aplicação com a pasta do projeto (brpanel apps create … --root PASTA).\n", strings.Join(names, ", "))
+		fmt.Fprintf(log, "monorepo: este repositório tem mais de uma parte publicável (%s). Este serviço publica a raiz; para publicar uma pasta, crie outro serviço com a pasta do código (brpanel apps create … --root PASTA).\n", strings.Join(names, ", "))
 	}
 	req, opt := d.MissingEnv(a)
 	if len(req)+len(opt) == 0 {
 		return
 	}
 	if len(req) > 0 {
-		fmt.Fprintln(log, "AVISO: o projeto usa variáveis de ambiente que a aplicação não define (aba Variáveis ou brpanel apps env-set):")
+		fmt.Fprintln(log, "AVISO: o código usa variáveis de ambiente que o serviço não define (aba Variáveis ou brpanel apps env-set):")
 		for _, v := range req {
 			fmt.Fprintf(log, "  - %s (obrigatória; %s)\n", v.Name, v.Source)
 		}

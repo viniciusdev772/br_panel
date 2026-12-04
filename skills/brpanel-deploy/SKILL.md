@@ -111,7 +111,7 @@ Siga nesta ordem. Não pule.
    | O log mostra | Causa | Correção |
    |---|---|---|
    | `Remote branch main not found in upstream origin` | O repositório não tem a branch `main` (o padrão da CLI); muitos usam `master` | `brpanel apps set loja --branch master` e deploy. Se não souber o nome, pergunte à pessoa. |
-   | `não consegui detectar o tipo do projeto` | Não há `package.json`, `go.mod`, `requirements.txt`... na raiz | Se o projeto está numa subpasta: `brpanel apps set loja --root PASTA`. Senão informe `--build`/`--start`, ou peça à pessoa um `Procfile` ou `brpanel.json` (veja "Detecção" abaixo). |
+   | `não consegui detectar o tipo do código` | Não há `package.json`, `go.mod`, `requirements.txt`... na raiz | Se o código está numa subpasta: `brpanel apps set loja --root PASTA`. Senão informe `--build`/`--start`, ou peça à pessoa um `Procfile` ou `brpanel.json` (veja "Detecção" abaixo). |
    | `Permission denied (publickey)` / `could not read Username` | Repositório privado sem acesso | A CLI não configura acesso. O dono liga o GitHub App ou uma chave de deploy SSH no painel web; avise a pessoa. |
    | `command not found: node` / `go` / `python3` / `cargo`... | Falta o programa no servidor | Node: o painel instala com nvm sozinho. Outros: peça à pessoa para instalar no servidor. Não instale pacotes por conta própria. |
    | `EADDRINUSE` / `address already in use` | O código usa porta fixa | `brpanel apps set loja --port 3090` (a porta que o código usa) e deploy. |
@@ -127,7 +127,7 @@ Siga nesta ordem. Não pule.
 
 ## Detecção automática e como sobrescrever
 
-Se `--build` e `--start` ficarem vazios, o painel detecta pelo arquivo do projeto e **salva o
+Se `--build` e `--start` ficarem vazios, o painel detecta pelos arquivos do repositório e **salva o
 resultado** na app (dá para editar com `apps set`). Tabela e exemplos em
 [references/deteccao.md](references/deteccao.md).
 
@@ -153,14 +153,14 @@ Se o código também usa `localhost:3306` para o banco, isso exige "Ativar repas
 
 ## Monorepo (vários apps no mesmo repositório)
 
-Cria-se **uma app por projeto**, apontando a pasta com `--root`:
+Cria-se **uma app por pasta publicável**, apontando a pasta com `--root`:
 
 ```sh
 brpanel apps create --repo https://github.com/exemplo/mono --name mono-web --root apps/web --watch 'packages/ui/**' --auto-deploy --wait
 brpanel apps create --repo https://github.com/exemplo/mono --name mono-api --root apps/api --wait
 ```
 
-- `--root`: pasta do projeto, relativa, sem `..`, sem barra no começo.
+- `--root`: pasta do código, relativa, sem `..`, sem barra no começo.
 - `--watch`: pastas irmãs que também fazem esta app publicar. Uma por vírgula; `!` no começo
   ignora (`'packages/ui/**,!**/*.md'`). Sempre entre aspas simples.
 - `brpanel apps show NOME` avisa `monorepo: sim; outras pastas: ...` quando detecta o caso, e você

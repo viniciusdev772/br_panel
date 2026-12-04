@@ -83,7 +83,7 @@ aberta ao mundo (use uma regra na cadeia `DOCKER-USER`). Com portas publicadas o
 `brpanel apps set smtp --publish 0.0.0.0:2525:25 --publish-public`.
 
 **Construir de um Dockerfile** (no lugar de `--image`, com `--runtime docker`): `--dockerfile CAMINHO`
-(Dockerfile do repositório, relativo à raiz do projeto; exige `--repo`), `--context PASTA` (pasta enviada
+(Dockerfile do repositório, relativo à raiz do repositório; exige `--repo`), `--context PASTA` (pasta enviada
 ao build; o Dockerfile precisa estar dentro dela), `--target ESTAGIO`, `--build-arg CHAVE=VALOR`
 (repetível; visível no histórico da imagem, nomes com SENHA, SECRET, TOKEN ou KEY são recusados; a lista
 informada substitui a anterior), `--build-secret NOME` (repetível; nome de uma variável da app entregue
@@ -93,17 +93,17 @@ ao build como segredo do BuildKit, fora da imagem; a variável precisa existir e
 `brpanel apps create --runtime docker --dockerfile Dockerfile --repo https://github.com/exemplo/api --name api --domain api.example.com --container-port 3000 --build-arg NODE_ENV=production --env NPM_TOKEN=valor --build-secret NPM_TOKEN --wait`.
 
 **Sem Dockerfile no repositório** (no lugar de `--image` e `--dockerfile`, com `--runtime docker`):
-`--source auto` (exige `--repo`). O painel reconhece o tipo do projeto (Node.js com npm/pnpm/yarn/bun,
+`--source auto` (exige `--repo`). O painel reconhece o tipo do código (Node.js com npm/pnpm/yarn/bun,
 Go, Python, Rust, Ruby, PHP ou site estático), gera o Dockerfile (usuário sem privilégios, cache de
 dependências, o app lê `$PORT`) e constrói a imagem. `--build COMANDO` (só Node.js), `--start COMANDO`
 (roda dentro do contêiner), `--root PASTA` (monorepo: o build usa o repositório inteiro e roda nessa
 pasta), `--container-port PORTA` e `--platform linux/amd64` continuam valendo; vazios, o painel deriva
-tudo dos arquivos do projeto a cada deploy. Se o repositório já tem um Dockerfile, prefira
+tudo dos arquivos do repositório a cada deploy. Se o repositório já tem um Dockerfile, prefira
 `--dockerfile`. Exemplo:
 `brpanel apps create --runtime docker --source auto --repo https://github.com/exemplo/site --name site --domain site.example.com --wait`.
 
 **Docker Compose** (no lugar de `--image` e `--dockerfile`, com `--runtime docker`): `--source compose`, ou
-direto `--compose-file CAMINHO` (arquivo do repositório, relativo à raiz do projeto; sem ele o painel
+direto `--compose-file CAMINHO` (arquivo do repositório, relativo à raiz dele; sem ele o painel
 procura compose.yaml, compose.yml, docker-compose.yaml e docker-compose.yml; exige `--repo`) ou
 `--compose-inline-file ARQUIVO` (lê um arquivo do SEU computador e o guarda no painel; dispensa `--repo`,
 mas exige `--name`). `--compose-service NOME` escolhe o serviço de entrada (o que recebe as visitas pelo
@@ -173,7 +173,7 @@ serviço: não há `--replicas` nem autoscale. Se a versão nova não subir, a a
 | `templates show ID` | O que instala, o que precisa e o que fazer depois | | `brpanel templates show n8n` |
 | `templates install ID` | Instala como app nova | `--name NOME`, `--domain DOMINIO`, `--version VERSAO`, `--api-domain DOMINIO` (MinIO: domínio da API S3), `--field CHAVE=VALOR` (respostas do template; repita), `--runtime systemd|docker`, `--project PROJETO` (a app e os bancos que o template cria entram nesse projeto, que precisa existir), `--wait`, `--timeout SEGUNDOS` | `brpanel templates install vaultwarden --domain senhas.example.com --runtime docker --wait` · `brpanel templates install minio --domain minio.example.com --api-domain s3.example.com --wait` · `brpanel templates install grafana --field GF_SECURITY_ADMIN_USER=ana --wait` |
 
-## Projetos (grupos de apps e bancos)
+## Projetos (grupos de serviços: apps e bancos)
 
 Um projeto agrupa apps e bancos (os "serviços"), como no EasyPanel. Cada serviço fica em no máximo
 um projeto. Projetos têm nomes próprios (podem repetir o nome de uma app). Excluir um projeto nunca
@@ -182,7 +182,7 @@ apaga apps nem bancos: o painel recusa enquanto ele tiver serviços.
 | Comando | Para quê | Opções | Exemplo |
 |---|---|---|---|
 | `projects list` | Lista os projetos com os serviços, quantos rodam e quantos falham; no fim, o que está sem projeto | | `brpanel projects list` |
-| `projects show NOME` | O projeto e o estado de cada app e banco dele | | `brpanel projects show loja` |
+| `projects show NOME` | O projeto e o estado de cada serviço dele (apps e bancos) | | `brpanel projects show loja` |
 | `projects create NOME` | Cria um projeto vazio | `--title TEXTO` (até 60 caracteres), `--description TEXTO` (até 300) | `brpanel projects create loja --title 'Loja da Ana'` |
 | `projects edit NOME` | Muda título e/ou descrição (só o que você passar); o nome não muda | `--title TEXTO`, `--description TEXTO` | `brpanel projects edit loja --title 'Loja nova'` |
 | `projects delete NOME` | Exclui o projeto; recusa se ainda tiver apps ou bancos | `--yes` obrigatório | `brpanel projects delete loja --yes` |

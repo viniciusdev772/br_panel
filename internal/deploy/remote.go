@@ -235,14 +235,14 @@ func (d *Deployer) autoConfigureRemote(ctx context.Context, srv node.Node, a sto
 	}
 	det := info.Det
 	if det == nil {
-		return a, fmt.Errorf("não consegui detectar o tipo do projeto (procurei package.json, go.mod, requirements.txt, Cargo.toml, Gemfile, composer.json, index.html…). Informe o comando de início ou adicione um Procfile")
+		return a, fmt.Errorf("não consegui detectar o tipo do código (procurei package.json, go.mod, requirements.txt, Cargo.toml, Gemfile, composer.json, index.html…). Informe o comando de início ou adicione um Procfile")
 	}
 	fmt.Fprintf(log, "detectado: %s\n", det.Kind)
 	for _, n := range det.Notes {
 		fmt.Fprintf(log, "  nota: %s\n", n)
 	}
 	if det.Start == "" {
-		return a, fmt.Errorf("projeto %s detectado, mas sem comando de início conhecido; informe-o ou adicione um Procfile", det.Kind)
+		return a, fmt.Errorf("código %s detectado, mas sem comando de início conhecido; informe-o ou adicione um Procfile", det.Kind)
 	}
 	if len(info.Missing) > 0 {
 		// Like on this server: install what the closed list of runtimes covers and look again.

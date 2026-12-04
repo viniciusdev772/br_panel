@@ -95,4 +95,4 @@ não faça deploy e não apague nada antes de saber a causa.
 - O erro pede algo que a CLI não faz (instalar servidor de banco, mexer no GitHub App, DNS).
 - A mesma correção falhou 2 vezes.
 - A solução envolve apagar dados, parar um app em produção ou trocar a senha de um banco.
-- A causa está no código do projeto (bug da aplicação): mostre o trecho do log.
+- A causa está no código do serviço (bug da aplicação): mostre o trecho do log.

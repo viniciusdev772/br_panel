@@ -400,7 +400,7 @@ func cmdAppsCreate(x *call) error {
 	case x.set("source") && x.s("source") != "auto" && x.s("source") != "compose":
 		return usageErr(x.cmd, fmt.Sprintf("--source aceita auto ou compose, recebi %q (para uma imagem pronta use --image, para um Dockerfile do repositório use --dockerfile)", x.s("source")))
 	case docker && !x.set("image") && !x.set("dockerfile") && !x.set("source") && !compose:
-		return usageErr(x.cmd, "com --runtime docker faltou --image (uma imagem pronta, ex.: nginx:1.27), --dockerfile (construir do repositório, ex.: Dockerfile), --source auto (gerar o Dockerfile pelo tipo do projeto) ou --source compose (rodar um arquivo Docker Compose)")
+		return usageErr(x.cmd, "com --runtime docker faltou --image (uma imagem pronta, ex.: nginx:1.27), --dockerfile (construir do repositório, ex.: Dockerfile), --source auto (gerar o Dockerfile pelo tipo do código) ou --source compose (rodar um arquivo Docker Compose)")
 	case docker && (x.set("image") || x.set("dockerfile")) && (x.set("source") || compose):
 		return usageErr(x.cmd, "--source auto, --source compose e --compose-file não combinam com --image nem --dockerfile: escolha um só")
 	case docker && x.set("image") && x.set("dockerfile"):

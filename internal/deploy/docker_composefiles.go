@@ -121,7 +121,7 @@ type snapCopier struct {
 }
 
 func snapLinkErr(rel string) error {
-	return fmt.Errorf("%q é um atalho (link simbólico): os arquivos do projeto que o compose monta ou lê (binds, env_file, secrets e configs) são copiados para a versão e não podem conter atalhos", filepath.ToSlash(rel))
+	return fmt.Errorf("%q é um atalho (link simbólico): os arquivos do repositório que o compose monta ou lê (binds, env_file, secrets e configs) são copiados para a versão e não podem conter atalhos", filepath.ToSlash(rel))
 }
 
 // ref copies one referenced path: every component must be a real folder, the last one a folder or
@@ -161,7 +161,7 @@ func (c *snapCopier) ref(rel string) error {
 func (c *snapCopier) copy(rel string, fi fs.FileInfo) error {
 	c.stats.entries++
 	if c.stats.entries > c.lim.entries {
-		return fmt.Errorf("os arquivos do projeto que o compose monta ou lê passam de %d itens: monte só as pastas necessárias", c.lim.entries)
+		return fmt.Errorf("os arquivos do repositório que o compose monta ou lê passam de %d itens: monte só as pastas necessárias", c.lim.entries)
 	}
 	dst := filepath.Join(c.dest, rel)
 	switch {
@@ -172,7 +172,7 @@ func (c *snapCopier) copy(rel string, fi fs.FileInfo) error {
 	case fi.Mode().IsRegular():
 		return c.copyFile(rel, dst, fi)
 	default:
-		return fmt.Errorf("%q não é um arquivo comum nem uma pasta: o compose só pode montar ou ler arquivos e pastas do projeto", filepath.ToSlash(rel))
+		return fmt.Errorf("%q não é um arquivo comum nem uma pasta: o compose só pode montar ou ler arquivos e pastas do repositório", filepath.ToSlash(rel))
 	}
 }
 
@@ -211,7 +211,7 @@ func (c *snapCopier) copyDir(rel, dst string, fi fs.FileInfo) error {
 func (c *snapCopier) copyFile(rel, dst string, fi fs.FileInfo) error {
 	c.stats.bytes += fi.Size()
 	if c.stats.bytes > c.lim.bytes {
-		return fmt.Errorf("os arquivos do projeto que o compose monta ou lê passam de %d MiB: monte só as pastas necessárias ou guarde dados grandes num volume", c.lim.bytes>>20)
+		return fmt.Errorf("os arquivos do repositório que o compose monta ou lê passam de %d MiB: monte só as pastas necessárias ou guarde dados grandes num volume", c.lim.bytes>>20)
 	}
 	in, err := c.root.Open(rel)
 	if err != nil {

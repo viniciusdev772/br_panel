@@ -9,6 +9,10 @@ O BR Panel publica repositórios Git como serviços (systemd) com Nginx e SSL, c
 (PostgreSQL, MySQL/MariaDB, MongoDB, Redis) e instala apps prontos (n8n, Uptime Kuma, Gitea).
 Você o controla com **um programa só: `brpanel`**. Sem Docker.
 
+Vocabulário: o painel web chama cada app e cada banco de **serviço**; um **projeto** é só um grupo
+de serviços (`brpanel projects list`). Na CLI, apps continuam em `brpanel apps …` e bancos em
+`brpanel dbs …`.
+
 ## 1. Antes do primeiro comando
 
 Escolha o caso e faça só os passos dele.

@@ -37,12 +37,12 @@ type obj = map[string]any
 func aiExtraTools() []ai.Tool {
 	app := obj{"type": "string", "description": "Nome da aplicação"}
 	return []ai.Tool{
-		{Name: "repo_tree", Desc: "Lista os arquivos do código de uma aplicação já publicada (sem node_modules, .git e pastas de build). Use para entender a estrutura do projeto.",
+		{Name: "repo_tree", Desc: "Lista os arquivos do código de uma aplicação já publicada (sem node_modules, .git e pastas de build). Use para entender a estrutura do código.",
 			Schema: obj{"type": "object", "required": []string{"app"}, "properties": obj{"app": app,
-				"path": obj{"type": "string", "description": "Subpasta a listar (opcional, relativa à pasta do projeto)"}}}},
+				"path": obj{"type": "string", "description": "Subpasta a listar (opcional, relativa à pasta do código)"}}}},
 		{Name: "repo_read", Desc: "Lê um arquivo de texto do código de uma aplicação publicada (até 12 KB). Não lê segredos (.env, chaves). Use para achar a linha que fixa a porta, ver scripts do package.json, Dockerfile, settings etc.",
 			Schema: obj{"type": "object", "required": []string{"app", "path"}, "properties": obj{"app": app,
-				"path": obj{"type": "string", "description": "Caminho relativo à pasta do projeto, ex.: package.json ou src/server.js"}}}},
+				"path": obj{"type": "string", "description": "Caminho relativo à pasta do código, ex.: package.json ou src/server.js"}}}},
 		{Name: "app_probe", Desc: "Faz uma requisição GET local (127.0.0.1) à porta da aplicação e devolve o status, alguns cabeçalhos e o início da resposta. Use para saber se o app responde de fato.",
 			Schema: obj{"type": "object", "required": []string{"app"}, "properties": obj{"app": app,
 				"path": obj{"type": "string", "description": "Caminho da URL, começando por /. Padrão: /"}}}},
@@ -50,11 +50,11 @@ func aiExtraTools() []ai.Tool {
 			Schema: obj{"type": "object", "properties": obj{"port": obj{"type": "integer", "description": "Porta a investigar (opcional)"}}}},
 		{Name: "dns_lookup", Desc: "Resolve um domínio e devolve os endereços IP para onde ele aponta. Compare com o IP do servidor para saber se o DNS está certo antes de emitir o SSL.",
 			Schema: obj{"type": "object", "required": []string{"domain"}, "properties": obj{"domain": obj{"type": "string", "description": "Domínio, ex.: app.exemplo.com.br"}}}},
-		{Name: "repo_detect", Desc: "Faz um clone temporário de um repositório Git e diz como o painel o detectaria (tipo, comandos de build e início, programas que faltam no servidor, variáveis que o código lê, projetos de um monorepo). Use antes de criar um app.",
+		{Name: "repo_detect", Desc: "Faz um clone temporário de um repositório Git e diz como o painel o detectaria (tipo, comandos de build e início, programas que faltam no servidor, variáveis que o código lê, pastas publicáveis de um monorepo). Use antes de criar um app.",
 			Schema: obj{"type": "object", "required": []string{"repo"}, "properties": obj{
 				"repo":     obj{"type": "string", "description": "URL do repositório (https://… ou git@…)"},
 				"branch":   obj{"type": "string", "description": "Branch (padrão main)"},
-				"root_dir": obj{"type": "string", "description": "Pasta do projeto num monorepo (opcional)"}}}},
+				"root_dir": obj{"type": "string", "description": "Pasta do código num monorepo (opcional)"}}}},
 	}
 }
 
@@ -154,11 +154,11 @@ func inside(dir, rel string) (string, error) {
 		return dir, nil
 	}
 	if strings.HasPrefix(rel, "/") || strings.Contains(rel, "\x00") || filepath.IsAbs(rel) {
-		return "", fmt.Errorf("use um caminho relativo à pasta do projeto")
+		return "", fmt.Errorf("use um caminho relativo à pasta do código")
 	}
 	for _, part := range strings.Split(rel, "/") {
 		if part == ".." {
-			return "", fmt.Errorf("caminho fora da pasta do projeto")
+			return "", fmt.Errorf("caminho fora da pasta do código")
 		}
 	}
 	full := filepath.Join(dir, filepath.FromSlash(rel))
@@ -168,7 +168,7 @@ func inside(dir, rel string) (string, error) {
 		return "", fmt.Errorf("%q não existe", rel)
 	}
 	if realFull != realDir && !strings.HasPrefix(realFull, realDir+string(filepath.Separator)) {
-		return "", fmt.Errorf("caminho fora da pasta do projeto")
+		return "", fmt.Errorf("caminho fora da pasta do código")
 	}
 	return realFull, nil
 }
@@ -371,7 +371,7 @@ func (s *Server) toolRepoDetect(ctx context.Context, repo, branch, root string) 
 		b.WriteString("Falta instalar no servidor: " + strings.Join(res.Missing, ", ") + "\n")
 	}
 	if res.Monorepo || len(res.Apps) > 0 {
-		b.WriteString("Projetos no repositório:\n")
+		b.WriteString("Pastas do monorepo (cada uma pode ser um serviço, com --root):\n")
 		for _, c := range res.Apps {
 			fmt.Fprintf(&b, "- %s (%s)%s\n", c.Path, c.Kind, map[bool]string{true: "", false: " [biblioteca]"}[c.Deployable])
 		}

@@ -200,7 +200,7 @@ func detectNode(dir, root string) *Detection {
 		d.Build += " && " + run + " build"
 	}
 	if v := pkg.Engines["node"]; v != "" {
-		d.Notes = append(d.Notes, "o projeto pede Node "+v+" (engines.node); confira a versão instalada")
+		d.Notes = append(d.Notes, "o código pede Node "+v+" (engines.node); confira a versão instalada")
 	}
 	d.Framework = nodeFramework(has)
 
@@ -507,7 +507,7 @@ func workspaceBuild(dir, lockDir, name, pm, install string, berry, hasBuild, tur
 	case turbo:
 		return cd + install + " && " + exec + " turbo run build --filter='" + name + "...'"
 	case nx:
-		d.Notes = append(d.Notes, "Nx: confira se o nome do projeto é o do package.json (nx show projects)")
+		d.Notes = append(d.Notes, "Nx: confira se o nome do projeto do Nx é o do package.json (nx show projects)")
 		return cd + install + " && " + exec + " nx build " + n
 	}
 	switch pm {

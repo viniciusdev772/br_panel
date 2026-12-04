@@ -1,4 +1,4 @@
-# Detecção automática do projeto
+# Detecção automática do código
 
 Com `--build` e `--start` vazios, o painel olha os arquivos do repositório (ou da pasta `--root`) e
 escolhe os comandos. O resultado é **salvo na app**: `brpanel apps show NOME` mostra `tipo detectado`,
@@ -65,7 +65,7 @@ brpanel apps create --repo https://github.com/exemplo/landing --name landing --d
 3. `brpanel apps deploy NOME --wait`.
 4. Ainda errado? Peça à pessoa para pôr um `brpanel.json` no repositório.
 
-## Projetos que não dá para publicar
+## Código que não dá para publicar
 
-Projetos Android, Gradle e Flutter aparecem como "não publicáveis" no aviso de monorepo: o painel
+Pastas Android, Gradle e Flutter aparecem como "não publicáveis" no aviso de monorepo: o painel
 roda serviços de rede, não apps de celular. Avise a pessoa em vez de insistir.

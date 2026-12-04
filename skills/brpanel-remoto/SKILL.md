@@ -36,7 +36,7 @@ O token dá o poder total do painel. **É a pessoa quem deve criá-lo**, de um d
 - No servidor: `sudo brpanel tokens create --name notebook`.
 
 O segredo (começa com `brp_`) aparece **só uma vez**. Nunca invente um token, nunca o guarde em
-arquivo do projeto, nunca o mostre de volta. Se a pessoa perdeu, crie outro.
+arquivo do repositório, nunca o mostre de volta. Se a pessoa perdeu, crie outro.
 
 ## Passo 3: entrar
 
