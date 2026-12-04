@@ -425,6 +425,7 @@ func Handler(n node.Node, p Policy) http.Handler {
 	registerMailProbe(mux, n)
 	registerVolumes(mux, n, p)
 	registerDocker(mux, p)
+	registerHostMetrics(mux, n)
 	registerRuntimes(mux, n, p)
 	return mux
 }

@@ -45,8 +45,10 @@ func ReadCgroup(dir string) (cpuUsec uint64, mem uint64, ok bool) {
 var ProcRoot = "/proc"
 
 // Uptime returns the host uptime in seconds (0 if unknown).
-func Uptime() float64 {
-	b, err := os.ReadFile(filepath.Join(ProcRoot, "uptime"))
+func Uptime() float64 { return uptimeAt(ProcRoot) }
+
+func uptimeAt(root string) float64 {
+	b, err := os.ReadFile(filepath.Join(root, "uptime"))
 	if err != nil {
 		return 0
 	}

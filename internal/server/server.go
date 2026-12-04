@@ -141,7 +141,7 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 
 // Run starts the background workers and serves HTTP until ctx is cancelled.
 func (s *Server) Run(ctx context.Context) error {
-	go monitor.Run(ctx, s.store, s.dep.Docker, s.remoteNodeOf)
+	go monitor.Run(ctx, s.store, s.dep.Docker, s.remoteNodeOf, s.serverNode)
 	go autoscale.Run(ctx, s.store, s.dep)
 	go s.dbm.RunScheduler(ctx)
 	go s.dep.RunVolumeScheduler(ctx)
@@ -370,6 +370,12 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/session", s.handleSession)
 	mux.HandleFunc("GET /api/v1/events", s.protected(s.handleEvents))
 	mux.HandleFunc("GET /api/v1/servers", s.protected(s.handleAPIServers))
+	// Monitoramento (api_metrics.go): histórico em camadas de servidor, apps, bancos e contêineres.
+	// Leitura por sessão ou token brp_; GET /metrics (Prometheus) só aceita o token.
+	mux.HandleFunc("GET /api/v1/metrics/targets", s.protected(s.handleAPIMetricsTargets))
+	mux.HandleFunc("GET /api/v1/metrics/compare", s.protected(s.handleAPIMetricsCompare))
+	mux.HandleFunc("GET /api/v1/metrics", s.protected(s.handleAPIMetrics))
+	mux.HandleFunc("GET /metrics", s.handleMetricsProm)
 	// Modelos prontos (new interface): the catalog with everything the install screen asks.
 	mux.HandleFunc("GET /api/v1/templates", s.protected(s.handleAPITemplateCatalog))
 	// Bancos de dados (interface nova): leitura sem segredos; a senha só sai em /secrets.
