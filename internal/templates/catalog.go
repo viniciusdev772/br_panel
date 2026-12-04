@@ -433,10 +433,20 @@ var catalog = []Template{
 		Credentials: []Credential{{Label: "Senha da tela", Key: "VNC_PW", Secret: true}},
 		Docker: &DockerPreset{
 			Image: "accetto/ubuntu-vnc-xfce-firefox-g3:{{version}}", Version: "latest", VersionHint: "uma tag da imagem accetto/ubuntu-vnc-xfce-firefox-g3, como latest",
-			Port:   6901,
+			Port: 6901,
+			// Root, on purpose. The image's startup ("user generator") makes /dockerstartup and the home
+			// folder its user's with `sudo chown`, and every container of the panel runs with
+			// no-new-privileges: as the default user 1001, sudo cannot become root, the generator fails
+			// and the script exits before the VNC server starts (a restart loop, seen on a real
+			// server). Started as root, sudo has nothing to gain and works; the container keeps the
+			// standard capabilities and no-new-privileges. Skipping the generator is not enough: the
+			// VNC startup then cannot write its logs in /dockerstartup (tried with the image itself).
+			User:   "0:0",
 			Mounts: []DockerMount{{Name: "arquivos", Target: "/home/headless/arquivos"}},
-			ShmMB:  512, // Firefox crashes tabs with Docker's 64 MiB /dev/shm
-			Arch:   []string{"amd64"},
+			// docker-init is PID 1; the image's tini then reaps zombies as a subreaper.
+			Env:   []EnvVar{{Key: "TINI_SUBREAPER", Value: "1"}},
+			ShmMB: 512, // Firefox crashes tabs with Docker's 64 MiB /dev/shm
+			Arch:  []string{"amd64"},
 		},
 		Screen:   &Screen{Path: "vnc.html?autoconnect=true&resize=scale&reconnect=true&path={{base}}websockify", Hint: "Clique na tela para usar o mouse e o teclado.", PasswordKey: "VNC_PW"},
 		MemoryMB: 1024,
