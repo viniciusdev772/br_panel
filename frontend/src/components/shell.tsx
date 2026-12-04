@@ -3,10 +3,11 @@
 import { Button } from "@heroui/react";
 import { Activity, Database, FolderKanban, LayoutTemplate, LogOut, Plus, Server, Settings, Sparkles, type LucideIcon } from "lucide-react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 import { act } from "@/lib/api";
 import { OPEN_ASSISTANT } from "@/lib/events";
+import { forgetLocal } from "@/lib/session";
 import { Logo } from "./logo";
 import { AssistantButton, LazyOverlays, PaletteButton } from "./overlays";
 import { ThemeToggle } from "./theme-toggle";
@@ -32,13 +33,15 @@ function active(path: string, href: string) {
 /** Shell is the frame of every signed-in screen: side bar on desktop, top and bottom bars on phones. */
 export function Shell({ user, children }: { user?: string; children: ReactNode }) {
   const path = usePathname();
-  const router = useRouter();
 
   const logout = async () => {
     try {
       await act("/logout");
     } finally {
-      router.replace("/login/");
+      // A full load, not a client route: it drops what this tab still holds in memory (the SWR
+      // cache with authenticated JSON, the CSRF token) along with what it kept in sessionStorage.
+      forgetLocal();
+      window.location.replace("/login/");
     }
   };
 

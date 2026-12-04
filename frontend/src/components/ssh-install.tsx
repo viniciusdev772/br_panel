@@ -171,7 +171,7 @@ export function SshInstall({ name, known, onClose, onJoined, onLock }: { name: s
               <TextField name="password" type={showPass ? "text" : "password"} value={password} onChange={setPassword}>
                 <Label>Senha do servidor</Label>
                 <div className="flex items-center gap-2">
-                  <Input className="flex-1" autoComplete="off" spellCheck={false} />
+                  <Input className="flex-1" autoComplete="new-password" spellCheck={false} />
                   <Button type="button" variant="secondary" isIconOnly aria-label={showPass ? "Esconder a senha" : "Mostrar a senha"} onPress={() => setShowPass((v) => !v)}>
                     {showPass ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
                   </Button>
@@ -188,7 +188,7 @@ export function SshInstall({ name, known, onClose, onJoined, onLock }: { name: s
             {useKey && needPass && (
               <TextField name="key_passphrase" type="password" value={keyPass} onChange={setKeyPass} isRequired autoFocus>
                 <Label>Frase da chave</Label>
-                <Input autoComplete="off" spellCheck={false} />
+                <Input autoComplete="new-password" spellCheck={false} />
                 <Description>A frase que protege a chave privada. Também não fica guardada.</Description>
               </TextField>
             )}

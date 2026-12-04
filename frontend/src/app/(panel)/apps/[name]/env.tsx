@@ -156,7 +156,7 @@ export function EnvTab({ app, refresh }: { app: AppDetail; refresh: () => unknow
                         value={r.value}
                         onChange={(e) => set(r.id, { value: e.target.value })}
                         className="w-full min-w-0 font-mono text-[13px]"
-                        autoComplete="off"
+                        autoComplete="new-password"
                         spellCheck={false}
                       />
                       <div className="flex items-center">
