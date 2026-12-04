@@ -19,6 +19,7 @@ import { LogsTab } from "./logs";
 import { MailTab } from "./mail";
 import { Overview } from "./overview";
 import { ReleasesTab } from "./releases";
+import { UsageCharts } from "./usage";
 import { SettingsTab } from "./settings";
 
 // The project page of the new interface: header, publication progress (while it runs or after it
@@ -27,6 +28,7 @@ import { SettingsTab } from "./settings";
 
 const tabs = [
   ["geral", "Visão geral"],
+  ["monitoramento", "Monitoramento"],
   ["publicacoes", "Publicações"],
   ["variaveis", "Variáveis"],
   ["dominios", "Domínios"],
@@ -166,6 +168,9 @@ export function Project() {
             </Tabs.ListContainer>
             <Tabs.Panel className="pt-6" id="geral">
               <Overview app={app} live={live} onTab={pick} />
+            </Tabs.Panel>
+            <Tabs.Panel className="pt-6" id="monitoramento">
+              <UsageCharts name={app.name} />
             </Tabs.Panel>
             {app.template === "stalwart" && (
               <Tabs.Panel className="pt-6" id="email">

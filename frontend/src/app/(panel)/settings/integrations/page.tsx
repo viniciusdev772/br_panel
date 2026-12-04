@@ -97,7 +97,7 @@ function Remove({ what, warn, onConfirm }: { what: string; warn: string; onConfi
 
 // ---- Avisos ----
 
-const kindNames: Record<string, string> = { discord: "Discord", slack: "Slack", telegram: "Telegram", ntfy: "ntfy", webhook: "Webhook (JSON)" };
+const kindNames: Record<string, string> = { email: "E-mail (SMTP)", discord: "Discord", slack: "Slack", telegram: "Telegram", ntfy: "ntfy", webhook: "Webhook (JSON)" };
 
 function Notices() {
   const { data, mutate } = useSWR("/api/notify", getJSON<Channel[]>);
@@ -178,14 +178,18 @@ function AddChannel({ open, onClose, onAdded }: { open: boolean; onClose: () => 
   const [topics, setTopics] = useState<string[]>([]);
   const [apps, setApps] = useState("");
   const a = useAction();
-  const wantsURL = kind !== "telegram";
+  // E-mail (SMTP): the password travels as `token` like the other secrets; the form fields below are the contract with the backend.
+  const [smtp, setSmtp] = useState({ host: "", port: "587", user: "", from: "", to: "", tls: "starttls" });
+  const isMail = kind === "email";
+  const wantsURL = kind !== "telegram" && !isMail;
   const close = () => {
     onClose();
     a.clear();
   };
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const ok = await a.run(() => act("/notify", { name, kind, url: wantsURL ? url : "", token, chat: kind === "telegram" ? chat : "", private: priv && (kind === "ntfy" || kind === "webhook"), topics, apps }), "Canal criado. Use Testar para ver a mensagem chegar.");
+    const mail = isMail ? { smtp_host: smtp.host, smtp_port: smtp.port, smtp_user: smtp.user, smtp_from: smtp.from, smtp_to: smtp.to, smtp_tls: smtp.tls } : {};
+    const ok = await a.run(() => act("/notify", { name, kind, url: wantsURL ? url : "", token, chat: kind === "telegram" ? chat : "", private: priv && (kind === "ntfy" || kind === "webhook"), topics, apps, ...mail }), "Canal criado. Use Testar para ver a mensagem chegar.");
     if (ok) {
       onAdded();
       setName("");
@@ -218,7 +222,7 @@ function AddChannel({ open, onClose, onAdded }: { open: boolean; onClose: () => 
                 </Select.Trigger>
                 <Select.Popover>
                   <ListBox>
-                    {(s?.notify.kinds ?? Object.keys(kindNames)).map((k) => (
+                    {[...new Set(["email", ...(s?.notify.kinds ?? Object.keys(kindNames))])].map((k) => (
                       <ListBox.Item key={k} id={k} textValue={kindNames[k] ?? k}>
                         {kindNames[k] ?? k}
                         <ListBox.ItemIndicator />
@@ -236,13 +240,48 @@ function AddChannel({ open, onClose, onAdded }: { open: boolean; onClose: () => 
                   required
                 />
               )}
+              {isMail && (
+                <>
+                  <div className="grid gap-4 sm:grid-cols-[1fr_120px]">
+                    <Field label="Servidor de e-mail (SMTP)" value={smtp.host} onChange={(v) => setSmtp((o) => ({ ...o, host: v }))} placeholder="smtp.exemplo.com" required />
+                    <Field label="Porta" type="number" value={smtp.port} onChange={(v) => setSmtp((o) => ({ ...o, port: v }))} required />
+                  </div>
+                  <Select value={smtp.tls} onChange={(k) => setSmtp((o) => ({ ...o, tls: String(k), port: k === "implicit" ? "465" : k === "starttls" ? "587" : o.port }))}>
+                    <Label>Segurança da conexão</Label>
+                    <Select.Trigger>
+                      <Select.Value />
+                      <Select.Indicator />
+                    </Select.Trigger>
+                    <Select.Popover>
+                      <ListBox>
+                        {(
+                          [
+                            ["starttls", "STARTTLS (porta 587)"],
+                            ["implicit", "TLS direto (porta 465)"],
+                            ["none", "Sem criptografia (só rede privada)"],
+                          ] as const
+                        ).map(([id, text]) => (
+                          <ListBox.Item key={id} id={id} textValue={text}>
+                            {text}
+                            <ListBox.ItemIndicator />
+                          </ListBox.Item>
+                        ))}
+                      </ListBox>
+                    </Select.Popover>
+                  </Select>
+                  <Field label="Usuário" value={smtp.user} onChange={(v) => setSmtp((o) => ({ ...o, user: v }))} autoComplete="off" />
+                  <Field label="Senha" type="password" value={token} onChange={setToken} autoComplete="new-password" />
+                  <Field label="Remetente" value={smtp.from} onChange={(v) => setSmtp((o) => ({ ...o, from: v }))} placeholder="painel@exemplo.com" required />
+                  <Field label="Destinatários" value={smtp.to} onChange={(v) => setSmtp((o) => ({ ...o, to: v }))} placeholder="voce@exemplo.com, equipe@exemplo.com" hint="Separe por vírgula." required />
+                </>
+              )}
               {kind === "telegram" && (
                 <>
                   <Field label="Token do bot" type="password" value={token} onChange={setToken} required />
                   <Field label="Chat" value={chat} onChange={setChat} hint="O número do chat ou @canal." required />
                 </>
               )}
-              <p className="text-[13px] text-muted">O endereço e o token ficam guardados criptografados e nunca aparecem de novo.</p>
+              <p className="text-[13px] text-muted">O endereço, a senha e o token ficam guardados criptografados e nunca aparecem de novo.</p>
               <Disclosure>
                 <Disclosure.Heading>
                   <Button slot="trigger" variant="ghost" size="sm" className="-ml-2">
