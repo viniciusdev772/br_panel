@@ -260,7 +260,7 @@ function RuleDialog({ rule, channels, onClose, onSaved }: { rule: AlertRule | nu
               <Field label="Nome da regra" value={name} onChange={setName} required placeholder="Processador alto" />
               {isNew && (
                 <>
-                  <Pick label="O que vigiar" value={targetKind} onChange={(v) => { setTargetKind(v as typeof targetKind); setMetric(ruleMetrics[v as typeof targetKind][0].id); }} options={[["host", "Um servidor"], ["app", "Um projeto"], ["db", "Um banco de dados"]]} />
+                  <Pick label="O que vigiar" value={targetKind} onChange={(v) => { setTargetKind(v as typeof targetKind); setMetric(ruleMetrics[v as typeof targetKind][0].id); }} options={[["host", "Um servidor"], ["app", "Um serviço"], ["db", "Um banco de dados"]]} />
                   <Field label="Qual" value={target} onChange={setTarget} hint="O nome. Vazio vale para todos." />
                   <Pick label="Medida" value={metric} onChange={(v) => { setMetric(v); const o = metrics.find((m) => m.id === v)?.op; if (o) setOp(o); else if (v !== metric) setOp(">"); }} options={metrics.map((m) => [m.id, m.label])} />
                   <Pick label="Avisar quando estiver" value={op} onChange={(v) => setOp(v as ">" | "<")} options={[[">", "acima do limite"], ["<", "abaixo do limite"]]} />

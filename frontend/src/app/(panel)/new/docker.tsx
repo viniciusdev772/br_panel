@@ -5,7 +5,7 @@ import Link from "next/link";
 import useSWR from "swr";
 import { getJSON } from "@/lib/api";
 
-// The Docker side of "Novo projeto": a ready image, or a repository that brings its own Dockerfile
+// The Docker side of "Novo serviço": a ready image, or a repository that brings its own Dockerfile
 // or Compose file. It posts the same fields as the classic form (apps_docker.go: applyDockerForm).
 
 export type DockerSource = "image" | "dockerfile" | "compose";
@@ -242,7 +242,7 @@ export function ImageFields({ o, set, tried }: { o: ContainerOpts; set: (p: Part
         {tried && err ? <FieldError>{err}</FieldError> : <Description>Como em docker pull. Prefira uma versão fixa a latest.</Description>}
       </TextField>
       <TextField name="container_port" type="number" value={o.port} onChange={(v) => set({ port: v })} isInvalid={!!portErr}>
-        <Label>Porta do projeto no contêiner</Label>
+        <Label>Porta do serviço no contêiner</Label>
         <Input inputMode="numeric" />
         {portErr ? <FieldError>{portErr}</FieldError> : <Description>{guessPort(o.image) === o.port.trim() && o.port ? "Porta comum desta imagem. " : ""}Em branco, o painel usa a que a imagem declara.</Description>}
       </TextField>

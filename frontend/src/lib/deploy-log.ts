@@ -54,11 +54,11 @@ function explain(reason: string, log: string): string {
   }
   if (r.startsWith("faltam programas no servidor")) return `Falta instalar no servidor: ${reason.split(":").slice(1).join(":").trim()}.`;
   if (r.includes("não consegui detectar") || r.includes("sem comando de início"))
-    return "Não descobrimos como iniciar este projeto. Informe o comando para iniciar e publique de novo.";
-  if (r.startsWith("/bin/sh")) return "A instalação ou a construção do projeto falhou. As últimas linhas abaixo costumam mostrar o motivo.";
+    return "Não descobrimos como iniciar este serviço. Informe o comando para iniciar e publique de novo.";
+  if (r.startsWith("/bin/sh")) return "A instalação ou a construção do serviço falhou. As últimas linhas abaixo costumam mostrar o motivo.";
   if (r.startsWith("systemctl") || r.includes("não respondeu na porta"))
-    return "O projeto foi construído, mas não conseguiu iniciar. Veja as últimas linhas abaixo.";
-  if (r.includes("porta")) return "Há um conflito de portas com outro projeto ou banco.";
+    return "O serviço foi construído, mas não conseguiu iniciar. Veja as últimas linhas abaixo.";
+  if (r.includes("porta")) return "Há um conflito de portas com outro serviço ou banco.";
   if (r.includes("cancelado") || r.includes("context canceled")) return "A publicação foi interrompida.";
   if (!reason) return "A publicação não terminou.";
   return reason.charAt(0).toUpperCase() + reason.slice(1) + (/[.!?]$/.test(reason) ? "" : ".");

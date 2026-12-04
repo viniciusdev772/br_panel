@@ -83,7 +83,7 @@ function KVMCheck(p: { tpl: Tpl; serverName: string; known: boolean; kvm: boolea
       <Alert.Indicator />
       <Alert.Content>
         <Alert.Title>{p.serverName.charAt(0).toUpperCase() + p.serverName.slice(1)} tem virtualização (KVM)</Alert.Title>
-        <Alert.Description>{p.tpl.name} vai funcionar aqui. A tela aparece na aba Tela do projeto.</Alert.Description>
+        <Alert.Description>{p.tpl.name} vai funcionar aqui. A tela aparece na aba Tela do serviço.</Alert.Description>
       </Alert.Content>
     </Alert>
   ) : (
@@ -245,7 +245,7 @@ function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
                   </Select>
                 ) : (
                   <p key={f.name} className="text-[13.5px] text-muted">
-                    <strong className="font-medium text-foreground">{f.label}:</strong> você ainda não tem um banco {(f.db_kinds ?? []).join(" ou ")}. Instale agora e ligue depois nas variáveis do projeto.
+                    <strong className="font-medium text-foreground">{f.label}:</strong> você ainda não tem um banco {(f.db_kinds ?? []).join(" ou ")}. Instale agora e ligue depois nas variáveis do serviço.
                   </p>
                 );
               const pass = f.kind === "password";
@@ -253,7 +253,7 @@ function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
                 <TextField key={f.name} name={f.name} type={pass ? "password" : "text"} value={fieldValue(f)} onChange={(v) => setAnswer(f.name, v)} autoComplete={pass ? "new-password" : "off"} minLength={f.min || undefined}>
                   <Label>{f.label}</Label>
                   <Input placeholder={pass && !f.optional ? "Deixe em branco para o painel criar uma" : undefined} />
-                  <Description>{pass && !f.optional && !/em branco/i.test(f.hint ?? "") ? `Em branco, o painel gera uma senha forte e a mostra no projeto.${f.hint ? " " + f.hint : ""}` : f.hint}</Description>
+                  <Description>{pass && !f.optional && !/em branco/i.test(f.hint ?? "") ? `Em branco, o painel gera uma senha forte e a mostra no serviço.${f.hint ? " " + f.hint : ""}` : f.hint}</Description>
                 </TextField>
               );
   };
@@ -265,7 +265,7 @@ function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
           <CircleCheck className="size-7 text-success" aria-hidden="true" />
           {tpl.name} está sendo instalado
         </h1>
-        <p className="text-muted">A instalação segue em segundo plano e pode levar alguns minutos. Você acompanha pelo projeto.</p>
+        <p className="text-muted">A instalação segue em segundo plano e pode levar alguns minutos. Você acompanha pelo serviço.</p>
         {tpl.after && <p>{tpl.after}</p>}
         <div>
           <a href={`/apps/${encodeURIComponent(done.app)}/`}>
@@ -305,9 +305,9 @@ function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
         </div>
 
         <TextField isRequired name="name" value={name} onChange={setName} autoComplete="off">
-          <Label>Nome do projeto</Label>
+          <Label>Nome do serviço</Label>
           <Input />
-          <Description>Letras minúsculas, números e hífen. Aparece na sua lista de projetos.</Description>
+          <Description>Letras minúsculas, números e hífen. Aparece na sua lista de serviços.</Description>
         </TextField>
 
         {choices.length > 1 && (
@@ -323,7 +323,7 @@ function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
             />
             <p className="text-[13px] text-muted">
               {remote ? "O modelo é instalado no servidor escolhido; o endereço temporário só funciona em \"Este servidor\". " : ""}
-              Depois dá para mudar em Mover, na página do projeto.
+              Depois dá para mudar em Mover, na página do serviço.
             </p>
             {dbBlocked && (
               <Alert status="warning">
@@ -372,7 +372,7 @@ function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
                   </Radio.Control>
                   Só pela porta do servidor
                 </Radio.Content>
-                <Description>Sem endereço. Abre pelo IP do servidor e a porta do projeto.</Description>
+                <Description>Sem endereço. Abre pelo IP do servidor e a porta do serviço.</Description>
               </Radio>
             )}
           </RadioGroup>
@@ -407,7 +407,7 @@ function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
               <h2 id="perguntas" className="text-[16px] font-semibold">
                 Configuração
               </h2>
-              <p className="text-[13.5px] text-muted">Cada resposta vira uma variável do projeto. Você muda depois.</p>
+              <p className="text-[13.5px] text-muted">Cada resposta vira uma variável do serviço. Você muda depois.</p>
             </div>
             {confirmFields.map((f) => (
               <Alert key={f.name} status="warning">
@@ -475,7 +475,7 @@ function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
               )}
               {optFields.length > 0 && (
                 <div className="flex flex-col gap-4 border-t border-separator pt-4">
-                  <p className="text-[13.5px] text-muted">Opcional. Pode deixar em branco e mudar depois nas variáveis do projeto.</p>
+                  <p className="text-[13.5px] text-muted">Opcional. Pode deixar em branco e mudar depois nas variáveis do serviço.</p>
                   {optFields.map(renderField)}
                 </div>
               )}

@@ -31,7 +31,7 @@ export function AdvancedTab({ db, refresh }: { db: DBDetail; refresh: () => unkn
       {db.forward.possible && (
         <Section
           title={`Atender também na porta padrão (${db.forward.port})`}
-          help={`Para projetos que têm localhost:${db.forward.port} escrito no código: o painel passa a ouvir nessa porta, só dentro do servidor, e leva para a porta ${db.port} deste banco, sem mexer no código. Crie neste banco o mesmo banco, usuário e senha que o código usa.`}
+          help={`Para serviços que têm localhost:${db.forward.port} escrito no código: o painel passa a ouvir nessa porta, só dentro do servidor, e leva para a porta ${db.port} deste banco, sem mexer no código. Crie neste banco o mesmo banco, usuário e senha que o código usa.`}
           action={
             <Button
               variant="secondary"
@@ -55,7 +55,7 @@ export function AdvancedTab({ db, refresh }: { db: DBDetail; refresh: () => unkn
 
       <Section
         title="Trocar a senha"
-        help="Gera uma senha nova. Quem usa a antiga deixa de conseguir entrar até ser atualizado. Projetos do painel pegam a nova no próximo publicar."
+        help="Gera uma senha nova. Quem usa a antiga deixa de conseguir entrar até ser atualizado. Serviços do painel pegam a nova no próximo publicar."
         action={
           <Button variant="secondary" onPress={() => setRegen(true)}>
             <KeyRound className="size-4" />
@@ -106,7 +106,7 @@ export function AdvancedTab({ db, refresh }: { db: DBDetail; refresh: () => unkn
         danger={false}
         onConfirm={() => run("regenerate", () => act(`${base}/regenerate`))}
       >
-        <p>A senha antiga para de funcionar na hora. Projetos que usam este banco precisam ser publicados de novo para pegar a nova.</p>
+        <p>A senha antiga para de funcionar na hora. Serviços que usam este banco precisam ser publicados de novo para pegar a nova.</p>
       </Confirm>
       <Confirm
         open={del}

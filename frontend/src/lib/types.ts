@@ -31,7 +31,7 @@ export type DBInfo = {
   refs: string[] | null;
 };
 
-// Novo projeto (GET /api/v1/new-project, POST /apps/detect, GET /api/github/repos, GET /api/templates).
+// Novo serviço (GET /api/v1/new-project, POST /apps/detect, GET /api/github/repos, GET /api/templates).
 
 export type NewProjectInfo = { github: boolean; auto_base?: string; taken: string[] };
 

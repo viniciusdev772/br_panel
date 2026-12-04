@@ -116,7 +116,7 @@ export function Manage({ app, onDone }: { app: AppDetail; onDone: () => void }) 
         </Dropdown.Popover>
       </Dropdown>
       <FormError message={error} />
-      <Confirm open={confirmStop} onClose={() => setConfirmStop(false)} title={`Parar ${app.name}?`} confirmLabel="Parar projeto" onConfirm={() => serviceAction(app.name, "stop").then(onDone)}>
+      <Confirm open={confirmStop} onClose={() => setConfirmStop(false)} title={`Parar ${app.name}?`} confirmLabel="Parar serviço" onConfirm={() => serviceAction(app.name, "stop").then(onDone)}>
         <p>O site sai do ar até você iniciar de novo. Nada é apagado.</p>
       </Confirm>
       <Confirm
@@ -128,7 +128,7 @@ export function Manage({ app, onDone }: { app: AppDetail; onDone: () => void }) 
         onConfirm={() => serviceAction(app.name, "deploy-clean").then(onDone)}
       >
         <p>
-          O código baixado, as dependências instaladas e o cache deste projeto são apagados e tudo é refeito. Demora mais que uma publicação normal e o site pode oscilar durante a construção. As pastas guardadas não são apagadas.
+          O código baixado, as dependências instaladas e o cache deste serviço são apagados e tudo é refeito. Demora mais que uma publicação normal e o site pode oscilar durante a construção. As pastas guardadas não são apagadas.
         </p>
       </Confirm>
     </div>

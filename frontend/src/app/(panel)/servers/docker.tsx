@@ -56,7 +56,7 @@ export function DockerOnServer({ name, online }: { name: string; online: boolean
       {data.error && !done && <p className="text-warning">{data.error}</p>}
       {!data.error && !done && (
         <p>
-          <strong>Sem Docker.</strong> <span className="text-muted">Para publicar projetos em contêiner neste servidor, o painel instala o Docker por você. Leva alguns minutos.</span>
+          <strong>Sem Docker.</strong> <span className="text-muted">Para publicar serviços em contêiner neste servidor, o painel instala o Docker por você. Leva alguns minutos.</span>
         </p>
       )}
       {done && (

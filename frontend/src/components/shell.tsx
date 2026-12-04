@@ -11,7 +11,7 @@ import { Logo } from "./logo";
 import { AssistantButton, LazyOverlays, PaletteButton } from "./overlays";
 import { ThemeToggle } from "./theme-toggle";
 
-// bottom: also on the phone bar (five slots with "Novo projeto"); the rest stays in Ctrl+K and the desktop bar.
+// bottom: also on the phone bar (five slots with "Novo serviço"); the rest stays in Ctrl+K and the desktop bar.
 type NavItem = { href: string; label: string; short?: string; icon: LucideIcon; bottom?: boolean };
 
 // Screens join this list as they move to the new interface (docs/adr/0009).
@@ -50,7 +50,7 @@ export function Shell({ user, children }: { user?: string; children: ReactNode }
         <Link href="/new/" className="no-underline" aria-current={path.startsWith("/new") ? "page" : undefined}>
           <Button fullWidth className="justify-start">
             <Plus className="size-4" />
-            Novo projeto
+            Novo serviço
           </Button>
         </Link>
         <nav aria-label="Principal" className="flex flex-col gap-0.5">

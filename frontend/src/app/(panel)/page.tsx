@@ -36,7 +36,7 @@ export default function Home() {
   return (
     <div className="flex flex-col gap-10">
       <header>
-        <h1 className="text-[28px] leading-[34px] font-[650] tracking-[-0.01em]">Seus projetos</h1>
+        <h1 className="text-[28px] leading-[34px] font-[650] tracking-[-0.01em]">Seus serviços</h1>
         {!loading && <p className="mt-1 text-muted">{summary(apps.data!, overview)}</p>}
       </header>
 
@@ -68,7 +68,7 @@ function live(a: AppInfo, res?: Record<string, Resource>) {
 }
 
 function summary(apps: AppInfo[], overview: Overview | null): string {
-  if (apps.length === 0) return "Nenhum projeto publicado ainda.";
+  if (apps.length === 0) return "Nenhum serviço publicado ainda.";
   let up = 0;
   let bad = 0;
   for (const a of apps) {
@@ -154,7 +154,7 @@ function Projects({ apps, res }: { apps: AppInfo[]; res?: Record<string, Resourc
   return (
     <section aria-labelledby="projetos">
       <SectionTitle>
-        <span id="projetos">Projetos</span>
+        <span id="projetos">Serviços</span>
       </SectionTitle>
       <ul className="divide-y divide-separator overflow-hidden rounded-[14px] border border-border bg-surface">
         {apps.map((a) => {
@@ -194,7 +194,7 @@ function Databases({ dbs, res }: { dbs: DBInfo[]; res?: Record<string, Resource>
       <ul className="divide-y divide-separator overflow-hidden rounded-[14px] border border-border bg-surface">
         {dbs.map((d) => {
           const r = res?.[d.name];
-          const used = d.used_by?.length ? `usado por ${d.used_by.join(", ")}` : "ainda não usado por nenhum projeto";
+          const used = d.used_by?.length ? `usado por ${d.used_by.join(", ")}` : "ainda não usado por nenhum serviço";
           return (
             <li key={d.name}>
               <a href={`/databases/${encodeURIComponent(d.name)}/`} className="group flex items-center gap-4 px-4 py-3.5 text-foreground no-underline transition-colors duration-150 hover:bg-surface-secondary sm:px-5">
@@ -321,7 +321,7 @@ function Activity({ overview }: { overview: Overview | null }) {
 }
 
 function FirstSteps() {
-  // The first two open the "Novo projeto" assistant on their path.
+  // The first two open the "Novo serviço" assistant on their path.
   const options = [
     { href: "/new/?de=github", icon: GitBranch, title: "Do GitHub", text: "Aponte para o repositório. O painel descobre como rodar e publica.", rec: true },
     { href: "/new/?de=modelo", icon: LayoutTemplate, title: "Modelo pronto", text: "n8n, Uptime Kuma, WordPress e outros em um clique." },
@@ -361,7 +361,7 @@ function FirstSteps() {
 
 function ListSkeleton() {
   return (
-    <div className="flex flex-col gap-3" aria-busy="true" aria-label="Carregando projetos">
+    <div className="flex flex-col gap-3" aria-busy="true" aria-label="Carregando serviços">
       {[0, 1, 2].map((i) => (
         <Skeleton key={i} className="h-16 rounded-[14px]" />
       ))}

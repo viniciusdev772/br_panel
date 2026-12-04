@@ -77,7 +77,7 @@ function Connected({ g }: { g: GitHubView }) {
           </Button>
         </Link>
       </div>
-      <p className="text-[13.5px] text-muted">Depois, ligue “Publicar a cada push” no projeto.</p>
+      <p className="text-[13.5px] text-muted">Depois, ligue “Publicar a cada push” no serviço.</p>
     </>
   );
 }
@@ -207,7 +207,7 @@ function Manual({ g }: { g: GitHubView }) {
               <li>Defina um segredo do webhook e salve o mesmo valor em Geral.</li>
               <li>Permissão do repositório: Contents, somente leitura. Evento: Push.</li>
               <li>Gere uma chave privada (.pem) e cole o conteúdo e o App ID em Geral.</li>
-              <li>Instale o App nos repositórios e ligue “Publicar a cada push” no projeto.</li>
+              <li>Instale o App nos repositórios e ligue “Publicar a cada push” no serviço.</li>
             </ul>
             <p className="text-[13.5px] text-muted">Webhook: {g.webhook_enabled ? "ativo" : "desligado"}.</p>
           </Disclosure.Body>

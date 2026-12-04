@@ -70,7 +70,7 @@ export function DrainServer({ s, servers, onDone }: { s: ServerView; servers: Se
                 <DrainResult r={report} />
               ) : (
                 <>
-                  <p>O painel move os projetos deste servidor para outro, um de cada vez. Cada um sobe no destino e só depois sai daqui, sem tirar o site do ar. O que não puder mover fica, e você vê o motivo.</p>
+                  <p>O painel move os serviços deste servidor para outro, um de cada vez. Cada um sobe no destino e só depois sai daqui, sem tirar o site do ar. O que não puder mover fica, e você vê o motivo.</p>
                   <ServerSelect label="Para onde levar" value={to} onChange={setTo} choices={choices} />
                   <FormError message={error} />
                 </>
@@ -128,7 +128,7 @@ function DrainResult({ r }: { r: DrainReport }) {
       )}
       {r.moving.length > 0 && (
         <p className="text-[13px] text-muted">
-          A mudança continua em segundo plano. O resultado de cada projeto aparece em{" "}
+          A mudança continua em segundo plano. O resultado de cada serviço aparece em{" "}
           <Link href="/#acoes" className="font-semibold text-accent no-underline hover:underline">
             Últimas ações
           </Link>

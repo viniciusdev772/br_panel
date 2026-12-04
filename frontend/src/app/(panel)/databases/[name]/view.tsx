@@ -197,7 +197,7 @@ function Manage({ db, onDone }: { db: DBDetail; onDone: () => void }) {
           await act(`/databases/${encodeURIComponent(db.name)}/stop`);
           onDone();
         }}>
-        <p>Os projetos ligados a este banco perdem o acesso até você iniciar de novo.</p>
+        <p>Os serviços ligados a este banco perdem o acesso até você iniciar de novo.</p>
       </Confirm>
     </div>
   );

@@ -21,16 +21,16 @@ export function WhereIsEverything({ app }: { app: AppDetail }) {
   const docker = app.runtime === "docker";
   const rows: [string, string, string][] = [
     ["arquivos", docker ? "Pastas que não podem se perder (volumes)" : "Pastas que não podem se perder", "Arquivos"],
-    ["variaveis", "Senhas, chaves e endereços que o projeto lê (variáveis)", "Variáveis"],
+    ["variaveis", "Senhas, chaves e endereços que o serviço lê (variáveis)", "Variáveis"],
     ["dominios", "Endereço do site (domínio) e HTTPS", "Domínios"],
     ["publicacoes", docker ? "Versões anteriores, para voltar atrás" : "Histórico das publicações", "Publicações"],
-    ["logs", "O que o projeto está escrevendo agora (registros)", "Logs"],
+    ["logs", "O que o serviço está escrevendo agora (registros)", "Logs"],
   ];
   return (
     <section className="rounded-[14px] border border-border bg-surface p-4 sm:p-5">
       <h2 className="text-[15px] leading-[22px] font-semibold">Onde fica cada coisa</h2>
       <p className="mt-0.5 text-[13px] text-muted">
-        {docker ? "O contêiner (a caixa onde o projeto roda) se configura aqui embaixo. O resto fica nestas abas:" : "Os comandos, a pasta e os limites ficam aqui embaixo. O resto fica nestas abas:"}
+        {docker ? "O contêiner (a caixa onde o serviço roda) se configura aqui embaixo. O resto fica nestas abas:" : "Os comandos, a pasta e os limites ficam aqui embaixo. O resto fica nestas abas:"}
       </p>
       <ul className="mt-3 divide-y divide-separator">
         {rows.map(([id, what, tab]) => (
@@ -224,14 +224,14 @@ export function ContainerSettings({ app, refresh }: { app: AppDetail; refresh: (
   return (
     <Section
       title="Contêiner (Docker)"
-      help={`Este projeto roda dentro de um contêiner: uma caixa fechada, criada a partir de ${sourceText[source] ?? source}. A cada publicação a caixa é jogada fora e criada de novo. As mudanças daqui valem na próxima publicação.`}
+      help={`Este serviço roda dentro de um contêiner: uma caixa fechada, criada a partir de ${sourceText[source] ?? source}. A cada publicação a caixa é jogada fora e criada de novo. As mudanças daqui valem na próxima publicação.`}
     >
       <div className="flex max-w-[620px] flex-col gap-6">
-        <Group n={1} title="O que roda na caixa" help={source === "image" ? "A imagem é o programa já pronto, baixado de um registro como o Docker Hub." : source === "auto" ? "O painel olha o projeto (Node, Python, Go…) e monta a imagem sozinho. Os comandos ficam em Como publicar, logo abaixo." : compose ? "O arquivo Compose descreve vários serviços juntos (por exemplo, o site e o banco). O painel liga todos." : "O painel constrói a imagem com o Dockerfile, a receita que está no seu repositório."}>
+        <Group n={1} title="O que roda na caixa" help={source === "image" ? "A imagem é o programa já pronto, baixado de um registro como o Docker Hub." : source === "auto" ? "O painel olha o código (Node, Python, Go…) e monta a imagem sozinho. Os comandos ficam em Como publicar, logo abaixo." : compose ? "O arquivo Compose descreve vários serviços juntos (por exemplo, o site e o banco). O painel liga todos." : "O painel constrói a imagem com o Dockerfile, a receita que está no seu repositório."}>
           {source === "image" && <Field label="Imagem" value={f.image} onChange={(v) => set("image", v)} mono placeholder="nginx:1.27" hint="Como no docker pull. Prefira uma versão fixa (nginx:1.27) a latest: assim nada muda sem você saber." />}
           {source === "dockerfile" &&
             (inline ? (
-              <p className="rounded-[10px] bg-surface-secondary p-3 text-[13px]">O Dockerfile foi colado no painel quando o projeto foi criado: ele não vem do repositório.</p>
+              <p className="rounded-[10px] bg-surface-secondary p-3 text-[13px]">O Dockerfile foi colado no painel quando o serviço foi criado: ele não vem do repositório.</p>
             ) : (
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="Dockerfile" value={f.dockerfile} onChange={(v) => set("dockerfile", v)} mono placeholder="Dockerfile" hint="Caminho a partir da raiz do repositório, como apps/api/Dockerfile." />
@@ -294,7 +294,7 @@ export function ContainerSettings({ app, refresh }: { app: AppDetail; refresh: (
 
         {!compose && (
           <Group n={3} title="Teste de saúde" help="Antes de colocar uma versão nova no ar, o painel confere se ela está funcionando. Se não estiver, a versão antiga continua no ar.">
-            <Field label="Endereço para testar (opcional)" value={f.healthPath} onChange={(v) => set("healthPath", v)} mono placeholder="/health" hint="Uma página do seu projeto que responde quando está tudo bem, como /health. Vazio: basta a porta estar aberta." />
+            <Field label="Endereço para testar (opcional)" value={f.healthPath} onChange={(v) => set("healthPath", v)} mono placeholder="/health" hint="Uma página do seu serviço que responde quando está tudo bem, como /health. Vazio: basta a porta estar aberta." />
             {f.healthPath.trim() && (
               <>
                 <Toggle on={f.healthAny} onChange={(v) => set("healthAny", v)}>

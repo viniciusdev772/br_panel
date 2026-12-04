@@ -107,11 +107,11 @@ function Adopt({ command }: { command: string }) {
       <summary className="cursor-pointer text-[14px] font-medium select-none">Já tem BR Panel nessa VPS?</summary>
       <div className="mt-3 flex flex-col gap-3">
         <p className="text-[13px] text-muted">
-          Em vez do comando acima, rode este na VPS. Os projetos dela passam a aparecer neste painel, continuam rodando sem parar, e o painel antigo é desligado para o agente assumir.
+          Em vez do comando acima, rode este na VPS. Os serviços dela passam a aparecer neste painel, continuam rodando sem parar, e o painel antigo é desligado para o agente assumir.
         </p>
         <CopyBox value={cmd} />
         <p className="text-[13px] text-muted">
-          Não são levados: bancos de dados, projetos em Docker, modelos prontos, pastas guardadas e tarefas agendadas. Se houver algum, o comando avisa e não muda nada; resolva no painel antigo e rode de novo.
+          Não são levados: bancos de dados, serviços em Docker, modelos prontos, pastas guardadas e tarefas agendadas. Se houver algum, o comando avisa e não muda nada; resolva no painel antigo e rode de novo.
         </p>
       </div>
     </details>

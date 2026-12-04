@@ -107,7 +107,7 @@ function State({ info }: { info: DockerInfo }) {
     <Section
       id="estado"
       title="Docker"
-      intro="Opcional: serve para rodar projetos e bancos em contêiner. O que já roda sem Docker continua igual."
+      intro="Opcional: serve para rodar serviços e bancos em contêiner. O que já roda sem Docker continua igual."
       action={
         <Button
           type="button"
@@ -196,7 +196,7 @@ function Exposure() {
 const scopes = [
   { id: "images", label: "Imagens sem nome (restos de builds antigos)" },
   { id: "cache", label: "Cache de build" },
-  { id: "containers", label: "Contêineres parados do painel (versões antigas de projetos)" },
+  { id: "containers", label: "Contêineres parados do painel (versões antigas de serviços)" },
   { id: "all-images", label: "Também imagens que nenhum contêiner usa" },
 ];
 
@@ -209,7 +209,7 @@ function Cleanup() {
     <Section
       id="limpeza"
       title="Limpeza"
-      intro="Libera disco sem tocar nas versões guardadas dos projetos (usadas para voltar atrás). A limpeza espera enquanto houver publicação em andamento."
+      intro="Libera disco sem tocar nas versões guardadas dos serviços (usadas para voltar atrás). A limpeza espera enquanto houver publicação em andamento."
       onSubmit={() => a.run(async () => (await act("/docker/prune", { scope: picked }), refresh()), "Limpeza concluída.")}
       busy={a.busy}
       saveLabel="Limpar agora"
@@ -264,7 +264,7 @@ function Cleanup() {
             refresh();
           }}
         >
-          <p>Remove os volumes que nenhum contêiner usa. Os dados deles são perdidos para sempre. Volumes de projetos do painel ficam de fora.</p>
+          <p>Remove os volumes que nenhum contêiner usa. Os dados deles são perdidos para sempre. Volumes de serviços do painel ficam de fora.</p>
         </ConfirmButton>
         <Outcome error={v.error} done={v.done} />
       </div>
@@ -303,17 +303,17 @@ function Registries({ info }: { info: DockerInfo }) {
                 <p className="font-medium">{g.name}</p>
                 <p className="truncate text-[13.5px] text-muted">
                   {g.server} · {g.username}
-                  {g.used > 0 ? ` · usado por ${g.used} projeto(s)` : ""}
+                  {g.used > 0 ? ` · usado por ${g.used} serviço(s)` : ""}
                 </p>
               </div>
               <ConfirmButton label="Remover" title={`Remover o registro ${g.name}?`} confirmLabel="Remover" onConfirm={async () => (await act(`/docker/registries/${g.id}/delete`), mutate(`${INFO}?log=1`))}>
-                <p>A senha salva é apagada. Se algum projeto ainda usa este registro, o painel recusa.</p>
+                <p>A senha salva é apagada. Se algum serviço ainda usa este registro, o painel recusa.</p>
               </ConfirmButton>
             </li>
           ))}
         </ul>
       )}
-      <Field label="Nome" value={name} onChange={setName} placeholder="ghcr" hint="Como o projeto vai se referir a ele: a-z, 0-9 e -." required />
+      <Field label="Nome" value={name} onChange={setName} placeholder="ghcr" hint="Como o serviço vai se referir a ele: a-z, 0-9 e -." required />
       <Field label="Endereço" value={server} onChange={setServer} placeholder="ghcr.io" hint="Só o host, como ghcr.io ou registry.example.com:5000." required />
       <Field label="Usuário" value={user} onChange={setUser} required />
       <Field label="Senha ou token" type="password" autoComplete="new-password" value={pass} onChange={setPass} hint="GitHub: token com read:packages. Docker Hub: token de acesso." required />

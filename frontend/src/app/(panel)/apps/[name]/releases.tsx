@@ -71,7 +71,7 @@ export function ReleasesTab({ app, refresh }: { app: AppDetail; refresh: () => u
           )}
         </Section>
       ) : (
-        <Section title="Versões anteriores" help="Neste projeto o código é refeito a cada publicação, então não há versões guardadas. Para voltar atrás, publique de novo um commit antigo ou use um projeto em contêiner.">
+        <Section title="Versões anteriores" help="Neste serviço o código é refeito a cada publicação, então não há versões guardadas. Para voltar atrás, publique de novo um commit antigo ou use um serviço em contêiner.">
           <p className="text-[13px]">
             {app.last_deploy ? `Última publicação em ${when(app.last_deploy)}.` : "Ainda não foi publicado."}
           </p>

@@ -57,7 +57,7 @@ export function ScreenTab({ app }: { app: AppDetail }) {
       </div>
       {!running && (
         <p className="rounded-[10px] bg-surface-secondary p-3 text-[13px]">
-          O projeto não está rodando agora. Se acabou de ser instalado, espere a publicação terminar (o primeiro download pode levar vários minutos) e clique em Recarregar.
+          O serviço não está rodando agora. Se acabou de ser instalado, espere a publicação terminar (o primeiro download pode levar vários minutos) e clique em Recarregar.
         </p>
       )}
       <FormError message={error ? errorText(error) : ""} />

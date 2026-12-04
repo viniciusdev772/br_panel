@@ -100,7 +100,7 @@ export default function AccessPage() {
             ))}
           </ul>
         )}
-        <p className="text-[13.5px] text-muted">Um token tem o mesmo poder que esta tela, inclusive apagar projetos e bancos. Trate como senha e revogue o que não usa mais.</p>
+        <p className="text-[13.5px] text-muted">Um token tem o mesmo poder que esta tela, inclusive apagar serviços e bancos. Trate como senha e revogue o que não usa mais.</p>
       </Step>
 
       <Step n={3} title="Entre pelo terminal">
@@ -117,7 +117,7 @@ export default function AccessPage() {
         <h2 id="ia-agentes" className="text-[17px] font-semibold">
           Para agentes de IA
         </h2>
-        <p className="mt-1 text-muted">Um guia curto que qualquer agente entende, com todos os comandos e receitas. Salve como AGENTS.md ou CLAUDE.md do projeto.</p>
+        <p className="mt-1 text-muted">Um guia curto que qualquer agente entende, com todos os comandos e receitas. Salve como AGENTS.md ou CLAUDE.md do seu repositório.</p>
         <div className="mt-4">
           <AgentPrompt />
         </div>

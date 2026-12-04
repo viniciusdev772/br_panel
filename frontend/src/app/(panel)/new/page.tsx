@@ -12,7 +12,7 @@ import { useSession } from "@/lib/session";
 import type { Detection, GitHubRepo, NewProjectInfo, ServersResponse, TemplateInfo } from "@/lib/types";
 import { ContainerAdvanced, DockerStatus, composeRemoteText, ImageFields, dockerFields, emptyContainer, imageError, nameFromImage, type ContainerOpts, type DockerSource } from "./docker";
 
-// "Novo projeto" (DESIGN.md, Assistente): one question per screen, the panel detects and the person
+// "Novo serviço" (DESIGN.md, Assistente): one question per screen, the panel detects and the person
 // confirms, and every screen has a "do it later". It ends in the same POST /apps the classic form,
 // the CLI and the assistant use; nothing here is a rule of its own except friendlier checks.
 
@@ -36,7 +36,7 @@ const nodeTools = ["node", "npm", "pnpm", "yarn"];
 
 function freeName(base: string, taken: string[]): string {
   let n = base.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^[^a-z]+/, "").replace(/-+$/, "").slice(0, 32).replace(/-+$/, "");
-  if (!nameRe.test(n)) n = "projeto";
+  if (!nameRe.test(n)) n = "servico";
   if (!taken.includes(n)) return n;
   for (let i = 2; i < 100; i++) {
     const c = `${n.slice(0, 29)}-${i}`;
@@ -53,7 +53,7 @@ function repoError(repo: string): string {
   const r = repo.trim();
   if (!r) return "Informe o endereço do repositório.";
   if (/\s/.test(r) || r.startsWith("-")) return "O endereço não pode ter espaços.";
-  if (!/^(https:\/\/|ssh:\/\/|git@[^:]+:)/.test(r)) return "Use um endereço que comece com https://, como https://github.com/voce/projeto.";
+  if (!/^(https:\/\/|ssh:\/\/|git@[^:]+:)/.test(r)) return "Use um endereço que comece com https://, como https://github.com/voce/meu-site.";
   if (/^https:\/\/[^/]*@/.test(r)) return "Não coloque usuário ou senha no endereço. Para repositórios privados, conecte o GitHub em Configurações.";
   return "";
 }
@@ -150,7 +150,7 @@ export default function NewProjectPage() {
       setStart(d.start ?? "");
       setPort("");
       setEditing(!d.kind && !(d.apps?.length && !dir));
-      if (!nameEdited) setName(freeName(d.name || repoLabel(repo).split("/").pop() || "projeto", taken));
+      if (!nameEdited) setName(freeName(d.name || repoLabel(repo).split("/").pop() || "servico", taken));
       // Keys found in the code come first, values the person already typed are kept.
       setEnv((rows) => {
         const typed = new Map(rows.map((r) => [r.key, r]));
@@ -251,7 +251,7 @@ export default function NewProjectPage() {
           remote={remote}
           onBack={() => setStep("kind")}
           onNext={() => {
-            if (!nameEdited) setName(freeName(nameFromImage(cont.image) || "projeto", taken));
+            if (!nameEdited) setName(freeName(nameFromImage(cont.image) || "servico", taken));
             setStep("vars");
           }}
         />
@@ -542,8 +542,8 @@ function RepoStep({
           {repos.error && <FormError message={errorText(repos.error)} />}
           <TextField isRequired name="repo" value={repo} onChange={setRepo} isInvalid={tried && !!err} autoFocus>
             <Label>Endereço do repositório</Label>
-            <Input className="mono" placeholder="https://github.com/voce/projeto" autoComplete="off" spellCheck={false} />
-            {tried && err ? <FieldError>{err}</FieldError> : <Description>Repositórios públicos funcionam direto. Endereços git@github.com:voce/projeto também.</Description>}
+            <Input className="mono" placeholder="https://github.com/voce/meu-site" autoComplete="off" spellCheck={false} />
+            {tried && err ? <FieldError>{err}</FieldError> : <Description>Repositórios públicos funcionam direto. Endereços git@github.com:voce/meu-site também.</Description>}
           </TextField>
           {github && list.length > 0 && (
             <button type="button" className="self-start text-[13px] font-semibold text-accent hover:underline" onClick={() => setManual(false)}>
@@ -653,7 +653,7 @@ function DetectStep(p: {
 
   if (p.detecting) {
     return (
-      <StepFrame title="Olhando o seu projeto…" lead="Baixamos uma cópia do código para descobrir como ele roda. Leva alguns segundos." onBack={p.onBack}>
+      <StepFrame title="Olhando o seu código…" lead="Baixamos uma cópia do código para descobrir como ele roda. Leva alguns segundos." onBack={p.onBack}>
         <div className="flex items-center gap-3 rounded-[14px] border border-border bg-surface p-5" aria-live="polite">
           <Spinner size="sm" aria-label="Detectando" />
           <span className="min-w-0 truncate text-muted">{repoLabel(p.repo)}</span>
@@ -683,15 +683,15 @@ function DetectStep(p: {
     });
     return (
       <StepFrame
-        title="Qual projeto deste repositório?"
-        lead="Ele guarda vários projetos. Escolha o que vai ao ar; os outros podem virar projetos separados depois."
+        title="Qual serviço deste repositório?"
+        lead="Ele guarda vários serviços. Escolha o que vai ao ar; os outros podem virar serviços separados depois."
         onBack={det.kind ? () => p.setPickRoot(false) : p.onBack}
         action={<Next onPress={() => chosen && p.onRetry({ root: chosen })} isDisabled={!chosen} />}
       >
         {options.length ? (
           <Choice name="pasta" labelledBy="passo" value={chosen} onChange={setChosen} options={options} />
         ) : (
-          <p className="text-muted">Não encontramos projetos publicáveis nas pastas do repositório.</p>
+          <p className="text-muted">Não encontramos serviços publicáveis nas pastas do repositório.</p>
         )}
       </StepFrame>
     );
@@ -702,7 +702,7 @@ function DetectStep(p: {
   const nodeMissing = missing.filter((m) => nodeTools.includes(m));
   const otherMissing = missing.filter((m) => !nodeTools.includes(m));
   const label = det.framework || det.kind;
-  const startErr = tried && !p.start.trim() ? "Informe o comando que inicia o projeto." : "";
+  const startErr = tried && !p.start.trim() ? "Informe o comando que inicia o serviço." : "";
   const next = () => {
     setTried(true);
     if (p.container || p.start.trim()) p.onNext();
@@ -712,7 +712,7 @@ function DetectStep(p: {
 
   return (
     <StepFrame
-      title={inBox ? "Vamos rodar em contêiner" : unknown ? "Não reconhecemos o tipo do projeto" : `Detectamos ${label}`}
+      title={inBox ? "Vamos rodar em contêiner" : unknown ? "Não reconhecemos o tipo do código" : `Detectamos ${label}`}
       lead={
         inBox
           ? dockerHint.source === "compose"
@@ -720,7 +720,7 @@ function DetectStep(p: {
             : "O painel constrói a imagem com o Dockerfile do repositório e só troca de versão quando o contêiner novo estiver saudável."
           : unknown
             ? "Diga como ele inicia. Se tiver um Procfile ou um brpanel.json no repositório, o painel usa."
-            : "Confira como o projeto vai rodar. Se algo estiver errado, altere."
+            : "Confira como o serviço vai rodar. Se algo estiver errado, altere."
       }
       onBack={p.onBack}
       action={<Next onPress={next} />}
@@ -806,7 +806,7 @@ function DetectStep(p: {
                     </TextField>
                   </div>
                   <TextField name="container_port" type="number" value={p.opts.port} onChange={(v) => p.setOpts({ port: v })}>
-                    <Label>Porta do projeto no contêiner (opcional)</Label>
+                    <Label>Porta do serviço no contêiner (opcional)</Label>
                     <Input inputMode="numeric" />
                     <Description>Em branco, o painel usa a do EXPOSE do Dockerfile.</Description>
                   </TextField>
@@ -827,7 +827,7 @@ function DetectStep(p: {
           )}
           {candidates.length > 0 && (
             <button type="button" className="text-[13px] font-semibold text-accent hover:underline" onClick={() => p.setPickRoot(true)}>
-              Escolher outro projeto do repositório
+              Escolher outro serviço do repositório
             </button>
           )}
         </div>
@@ -836,12 +836,12 @@ function DetectStep(p: {
             <TextField name="start_cmd" value={p.start} onChange={p.setStart} isRequired isInvalid={!!startErr}>
               <Label>Comando para iniciar</Label>
               <Input className="mono" placeholder="node server.js" autoComplete="off" spellCheck={false} />
-              {startErr ? <FieldError>{startErr}</FieldError> : <Description>Use $PORT para a porta que o painel entrega ao projeto.</Description>}
+              {startErr ? <FieldError>{startErr}</FieldError> : <Description>Use $PORT para a porta que o painel entrega ao serviço.</Description>}
             </TextField>
             <TextField name="build_cmd" value={p.build} onChange={p.setBuild}>
               <Label>Comando antes de iniciar (opcional)</Label>
               <Input className="mono" placeholder="npm ci && npm run build" autoComplete="off" spellCheck={false} />
-              <Description>Instala as dependências e constrói o projeto a cada publicação.</Description>
+              <Description>Instala as dependências e constrói o serviço a cada publicação.</Description>
             </TextField>
             <TextField name="port" type="number" value={p.port} onChange={p.setPort}>
               <Label>Porta (opcional)</Label>
@@ -887,11 +887,11 @@ function VarsStep({ env, setEnv, onBack, onNext }: { env: EnvRow[]; setEnv: (f: 
 
   return (
     <StepFrame
-      title={found.length ? "O projeto usa estas variáveis" : "O projeto precisa de variáveis?"}
+      title={found.length ? "O serviço usa estas variáveis" : "O serviço precisa de variáveis?"}
       lead={
         found.length
           ? "Encontramos os nomes no código. Preencha o que souber; o resto dá para completar depois."
-          : "Não encontramos nenhuma no código. Se o projeto precisa de uma chave ou senha, adicione aqui."
+          : "Não encontramos nenhuma no código. Se o serviço precisa de uma chave ou senha, adicione aqui."
       }
       onBack={onBack}
       action={<Next onPress={next}>{env.some((r) => r.value) ? "Continuar" : "Pular por agora"}</Next>}
@@ -936,7 +936,7 @@ function VarsStep({ env, setEnv, onBack, onNext }: { env: EnvRow[]; setEnv: (f: 
       </Button>
       <p className="text-[13px] text-muted">
         Para usar um banco criado no painel, escreva <code>{"${{nome-do-banco.DATABASE_URL}}"}</code> no valor.
-        {emptyRequired > 0 && " Variáveis sem valor ficam de fora; o painel avisa na página do projeto."}
+        {emptyRequired > 0 && " Variáveis sem valor ficam de fora; o painel avisa na página do serviço."}
       </p>
     </StepFrame>
   );
@@ -1001,7 +1001,7 @@ function AddressStep({
             ),
           },
           { value: "domain", title: "Tenho um domínio", text: "O painel configura o site e o HTTPS sozinho." },
-          { value: "later", title: "Decidir depois", text: "O projeto roda só na porta do servidor, sem endereço público por enquanto." },        ]}
+          { value: "later", title: "Decidir depois", text: "O serviço roda só na porta do servidor, sem endereço público por enquanto." },        ]}
       />
       {address === "domain" && (
         <TextField isRequired name="domain" value={domain} onChange={setDomain} isInvalid={tried && !!err} autoFocus>
@@ -1062,7 +1062,7 @@ function WhereStep({
   return (
     <StepFrame
       title="Onde vai rodar?"
-      lead="Escolha em qual servidor o projeto vai ficar. Depois de publicado, dá para mudar em Mover, na página do projeto."
+      lead="Escolha em qual servidor o serviço vai ficar. Depois de publicado, dá para mudar em Mover, na página do serviço."
       onBack={onBack}
       action={<Next onPress={onNext} />}
     >
@@ -1105,7 +1105,7 @@ function ReviewStep(p: {
   const nameErr = !nameRe.test(p.name)
     ? "Use de 2 a 32 letras minúsculas, números e -, começando com letra."
     : p.taken.includes(p.name)
-      ? "Já existe um projeto ou banco com esse nome."
+      ? "Já existe um serviço ou banco com esse nome."
       : "";
   const where =
     p.address === "auto" ? (
@@ -1136,7 +1136,7 @@ function ReviewStep(p: {
   return (
     <StepFrame
       title="Tudo pronto para publicar"
-      lead="Confira o resumo. Tudo isso pode ser mudado depois, na página do projeto."
+      lead="Confira o resumo. Tudo isso pode ser mudado depois, na página do serviço."
       onBack={() => p.goTo("address")}
       action={
         <Button onPress={p.onPublish} isDisabled={!!nameErr} isPending={p.publishing}>
@@ -1151,7 +1151,7 @@ function ReviewStep(p: {
     >
       <FormError message={p.error} />
       <TextField isRequired name="name" value={p.name} onChange={(v) => p.setName(v.trim().toLowerCase())} isInvalid={!!nameErr}>
-        <Label>Nome do projeto</Label>
+        <Label>Nome do serviço</Label>
         <Input className="mono" autoComplete="off" spellCheck={false} />
         {nameErr ? <FieldError>{nameErr}</FieldError> : <Description>Aparece no painel e no endereço temporário.</Description>}
       </TextField>

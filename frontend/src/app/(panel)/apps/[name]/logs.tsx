@@ -59,7 +59,7 @@ export function LogsTab({ app }: { app: AppDetail }) {
       <pre
         ref={ref}
         tabIndex={0}
-        aria-label="Registro do projeto"
+        aria-label="Registro do serviço"
         className="h-[460px] overflow-auto rounded-[14px] border border-border bg-surface-secondary p-4 font-mono text-[12px] leading-[18px] whitespace-pre-wrap break-all"
       >
         {error ? "Não foi possível ler o registro agora." : data === undefined ? "Carregando…" : data.trim() || "Nada registrado ainda."}

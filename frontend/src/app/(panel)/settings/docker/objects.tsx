@@ -18,10 +18,10 @@ const kinds: { id: Kind; label: string }[] = [
 ];
 
 const notes: Record<Kind, string> = {
-  containers: "Contêineres de projetos e bancos do painel só mudam pela página deles. Os demais podem ser parados, iniciados e removidos aqui. Variáveis e comandos nunca aparecem.",
-  images: "As imagens brpanel/… são as versões dos projetos (servem para voltar atrás) e só saem pela aba Versões do projeto.",
-  volumes: "Volumes de projetos do painel somem junto com o projeto.",
-  networks: "As redes brpanel-* isolam cada projeto e cada banco; o painel as cria e remove sozinho.",
+  containers: "Contêineres de serviços e bancos do painel só mudam pela página deles. Os demais podem ser parados, iniciados e removidos aqui. Variáveis e comandos nunca aparecem.",
+  images: "As imagens brpanel/… são as versões dos serviços (servem para voltar atrás) e só saem pela aba Versões do serviço.",
+  volumes: "Volumes de serviços do painel somem junto com o serviço.",
+  networks: "As redes brpanel-* isolam cada serviço e cada banco; o painel as cria e remove sozinho.",
 };
 
 /** Objects is the read-only inventory of the Engine, with the removals the panel allows. */
@@ -94,7 +94,7 @@ function List({ kind }: { kind: Kind }) {
         key={i.id}
         title={i.tags[0] ?? `sem nome · ${i.id}`}
         sub={`${bytes(i.size)} · criada ${ago(new Date(i.created * 1000).toISOString())}${i.containers ? ` · usada por ${i.containers}` : ""}`}
-        extra={i.protected ? "versão de projeto" : i.dangling ? "sem nome" : ""}
+        extra={i.protected ? "versão de serviço" : i.dangling ? "sem nome" : ""}
         actions={i.protected ? null : <Remove name={i.tags[0] ?? i.id} onConfirm={() => act(`/docker/images/${i.id}/remove`).then(() => mutate())} />}
       />
     ));
@@ -104,7 +104,7 @@ function List({ kind }: { kind: Kind }) {
         key={v.name}
         title={v.name}
         sub={`${v.size >= 0 ? bytes(v.size) : "tamanho desconhecido"}${v.created ? ` · criado ${ago(v.created)}` : ""}`}
-        extra={v.owner ? `do projeto ${v.owner}` : v.in_use ? "em uso" : "sem uso"}
+        extra={v.owner ? `do serviço ${v.owner}` : v.in_use ? "em uso" : "sem uso"}
         actions={v.owner ? null : <Remove name={v.name} onConfirm={() => act(`/docker/volumes/${encodeURIComponent(v.name)}/remove`).then(() => mutate())} />}
       />
     ));

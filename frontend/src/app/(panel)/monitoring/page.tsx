@@ -31,7 +31,7 @@ export default function MonitoringPage() {
         <header className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <h1 className="text-[28px] leading-[34px] font-[650] tracking-[-0.01em]">Monitoramento</h1>
-            <p className="mt-1 max-w-[600px] text-muted">Como estão seus servidores e projetos agora e nas últimas semanas. O painel mesmo anota tudo: não precisa instalar mais nada.</p>
+            <p className="mt-1 max-w-[600px] text-muted">Como estão seus servidores e serviços agora e nas últimas semanas. O painel mesmo anota tudo: não precisa instalar mais nada.</p>
           </div>
           <Link href="/monitoring/alerts/" className="inline-flex items-center gap-2 rounded-[10px] bg-default px-3.5 py-2 font-medium no-underline hover:bg-surface-tertiary">
             <BellRing className="size-4" aria-hidden="true" />
@@ -191,7 +191,7 @@ function HostCard({ h, points }: { h: MonitorTarget; points?: [number, number, n
           </div>
         </>
       ) : (
-        <p className="mt-3 text-[13px] text-muted">O servidor não responde. Os projetos dele continuam rodando; o painel só não consegue ver o uso.</p>
+        <p className="mt-3 text-[13px] text-muted">O servidor não responde. Os serviços dele continuam rodando; o painel só não consegue ver o uso.</p>
       )}
     </a>
   );
@@ -275,7 +275,7 @@ function TopSpenders({ items }: { items: MonitorTarget[] }) {
         </div>
       </div>
       {sorted.length === 0 ? (
-        <p className="rounded-[14px] border border-dashed border-border px-4 py-5 text-muted">Nenhum projeto ou banco rodando agora.</p>
+        <p className="rounded-[14px] border border-dashed border-border px-4 py-5 text-muted">Nenhum serviço ou banco rodando agora.</p>
       ) : (
         <>
           <ul className="divide-y divide-separator rounded-[14px] border border-border bg-surface">
@@ -291,7 +291,7 @@ function TopSpenders({ items }: { items: MonitorTarget[] }) {
                       {t.name}
                     </a>
                     <span className="text-[12.5px] text-muted">
-                      {t.kind === "db" ? "banco" : "projeto"}
+                      {t.kind === "db" ? "banco" : "serviço"}
                       {t.server && t.server !== "local" ? ` · ${t.server}` : ""}
                     </span>
                   </div>

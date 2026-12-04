@@ -42,7 +42,7 @@ function Panels({ compact }: { compact: boolean }) {
         />
         <MetricChart
           title="Memória"
-          help="Quanto o projeto usa e, se existir, o limite dele."
+          help="Quanto o serviço usa e, se existir, o limite dele."
           unit="bytes"
           yFloor={64 << 20}
           limit={{ metric: "mem.limit", title: "Limite" }}
@@ -52,7 +52,7 @@ function Panels({ compact }: { compact: boolean }) {
         {!compact && has(m, "cpu.throttled", true) && (
           <MetricChart
             title="Estrangulado pelo limite de processador"
-            help="Por quanto do tempo o projeto quis mais processador e o limite configurado não deixou. Se sobe, aumente o limite em Configurações."
+            help="Por quanto do tempo o serviço quis mais processador e o limite configurado não deixou. Se sobe, aumente o limite em Configurações."
             unit="%"
             yFloor={10}
             yCap={100}

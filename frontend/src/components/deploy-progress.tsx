@@ -108,7 +108,7 @@ export function DeployProgress({ app, onChange }: { app: AppInfo; onChange: () =
           <div aria-live="polite">
             {done ? (
               <>
-                <h2 className="text-[20px] leading-[28px] font-semibold">{url ? "Seu site está no ar" : "Seu projeto está rodando"}</h2>
+                <h2 className="text-[20px] leading-[28px] font-semibold">{url ? "Seu site está no ar" : "Seu serviço está rodando"}</h2>
                 <p className="mt-1 text-pretty text-muted">
                   {url ? (
                     <>
@@ -135,7 +135,7 @@ export function DeployProgress({ app, onChange }: { app: AppInfo; onChange: () =
             ) : (
               <>
                 <h2 className="text-[20px] leading-[28px] font-semibold">Ainda não publicado</h2>
-                <p className="mt-1 text-muted">Publique para colocar o projeto no ar.</p>
+                <p className="mt-1 text-muted">Publique para colocar o serviço no ar.</p>
               </>
             )}
           </div>

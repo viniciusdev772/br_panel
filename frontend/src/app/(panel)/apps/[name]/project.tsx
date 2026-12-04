@@ -89,9 +89,9 @@ export function Project() {
   if (!valid || (error instanceof ApiError && error.status === 404)) {
     return (
       <div className="max-w-[640px]">
-        <h1 className="text-[28px] leading-[34px] font-[650] tracking-[-0.01em]">Projeto não encontrado</h1>
+        <h1 className="text-[28px] leading-[34px] font-[650] tracking-[-0.01em]">Serviço não encontrado</h1>
         <p className="mt-2 text-muted">
-          Não há um projeto chamado <code>{name || "—"}</code> neste painel.{" "}
+          Não há um serviço chamado <code>{name || "—"}</code> neste painel.{" "}
           <Link href="/" className="font-semibold text-accent no-underline hover:underline">
             Voltar ao início
           </Link>
@@ -108,7 +108,7 @@ export function Project() {
     <div className="mx-auto flex w-full max-w-[960px] flex-col gap-6">
       <Link href="/" className="inline-flex w-fit items-center gap-1.5 text-[13px] text-muted no-underline hover:text-foreground">
         <ArrowLeft className="size-4" aria-hidden="true" />
-        Projetos
+        Serviços
       </Link>
 
       <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-4">
@@ -132,7 +132,7 @@ export function Project() {
               </p>
               {app.node && (live?.state ?? app.state) === "unknown" && (
                 <p className="max-w-[560px] text-[13px] text-muted">
-                  O painel não consegue falar com o servidor {app.node} agora. O projeto provavelmente continua rodando lá; só não dá para ver o estado nem mudar nada até o servidor voltar.
+                  O painel não consegue falar com o servidor {app.node} agora. O serviço provavelmente continua rodando lá; só não dá para ver o estado nem mudar nada até o servidor voltar.
                 </p>
               )}
             </div>
@@ -149,7 +149,7 @@ export function Project() {
       </header>
 
       {error && !(error instanceof ApiError && error.status === 404) ? (
-        <p className="text-danger">Não foi possível carregar o projeto. Recarregue a página.</p>
+        <p className="text-danger">Não foi possível carregar o serviço. Recarregue a página.</p>
       ) : !app ? (
         <Skeleton className="h-72 rounded-[14px]" />
       ) : (
@@ -159,7 +159,7 @@ export function Project() {
 
           <Tabs selectedKey={tab} onSelectionChange={(k) => pick(String(k))}>
             <Tabs.ListContainer className="overflow-x-auto">
-              <Tabs.List aria-label="Seções do projeto">
+              <Tabs.List aria-label="Seções do serviço">
                 {(app.template === "stalwart" ? [tabs[0], mailTab, ...tabs.slice(1)] : app.screen ? [tabs[0], screenTab, ...tabs.slice(1)] : tabs).map(([id, label]) => (
                   <Tabs.Tab key={id} id={id} className="whitespace-nowrap">
                     {label}

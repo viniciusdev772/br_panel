@@ -105,15 +105,15 @@ export function SettingsTab({ app, refresh }: { app: AppDetail; refresh: () => u
           help={
             docker
               ? app.source === "auto"
-                ? "O painel monta o contêiner com estes comandos. Vazios: ele descobre sozinho pelo tipo do projeto."
+                ? "O painel monta o contêiner com estes comandos. Vazios: ele descobre sozinho pelo tipo do código."
                 : "De onde vem o código. O que roda no contêiner fica na seção Contêiner, logo abaixo."
-              : "Os comandos que o painel rodou ao detectar o projeto. Mude só se souber o que está fazendo."
+              : "Os comandos que o painel definiu ao analisar o código. Mude só se souber o que está fazendo."
           }
         >
           <div className="flex max-w-[620px] flex-col gap-4">
             {usesFolder && <Field label="Comando para construir" value={f.build} onChange={(v) => set("build", v)} mono placeholder="npm run build" hint="Roda depois de baixar o código. Pode ficar vazio se não há o que construir." />}
             {usesFolder && <Field label="Comando para iniciar" value={f.start} onChange={(v) => set("start", v)} mono placeholder="npm start" hint="Use $PORT e $HOST: o painel define os dois." />}
-            {usesFolder && <Field label="Pasta do projeto" value={f.root} onChange={(v) => set("root", v)} mono placeholder="apps/site" hint="Só para repositórios com mais de um projeto. Vazio publica a raiz." />}
+            {usesFolder && <Field label="Pasta do código" value={f.root} onChange={(v) => set("root", v)} mono placeholder="apps/site" hint="Só para repositórios com mais de um serviço. Vazio publica a raiz." />}
             {fromRepo && <Field label="Branch" value={f.branch} onChange={(v) => set("branch", v)} mono placeholder="main" hint="O ramo do repositório que vai ao ar." />}
             {fromRepo && (
               <Toggle on={f.auto} onChange={(v) => set("auto", v)}>
@@ -128,7 +128,7 @@ export function SettingsTab({ app, refresh }: { app: AppDetail; refresh: () => u
 
       <Section title="Cópias e ajuste automático" help="Mais cópias atendem mais gente ao mesmo tempo e trocam uma de cada vez a cada publicação, sem tirar o site do ar.">
         <div className="flex max-w-[520px] flex-col gap-4">
-          <Field label="Cópias do projeto" type="number" value={f.replicas} onChange={(v) => set("replicas", v)} hint="1 já basta para a maioria dos sites." />
+          <Field label="Cópias do serviço" type="number" value={f.replicas} onChange={(v) => set("replicas", v)} hint="1 já basta para a maioria dos sites." />
           <Toggle on={f.scale} onChange={(v) => set("scale", v)}>
             Ajustar sozinho (mais cópias quando o uso sobe)
           </Toggle>
@@ -149,7 +149,7 @@ export function SettingsTab({ app, refresh }: { app: AppDetail; refresh: () => u
           <Field label="Limite de requisições por segundo" type="number" value={f.rate} onChange={(v) => set("rate", v)} hint="Por visitante. Vazio: sem limite." />
           <Field label="Memória por cópia (MB)" type="number" value={f.mem} onChange={(v) => set("mem", v)} hint="Vazio: sem limite." />
           <Field label="Processador por cópia (%)" type="number" value={f.cpu} onChange={(v) => set("cpu", v)} hint="100 = um núcleo. Vazio: sem limite." />
-          {usesFolder && <Field className="sm:col-span-2" label="Outras pastas que também publicam" value={f.watch} onChange={(v) => set("watch", v)} multiline rows={2} mono hint="Uma por linha. Só em repositórios com mais de um projeto." />}
+          {usesFolder && <Field className="sm:col-span-2" label="Outras pastas que também publicam" value={f.watch} onChange={(v) => set("watch", v)} multiline rows={2} mono hint="Uma por linha. Só em repositórios com mais de um serviço." />}
         </div>
       </details>
 
@@ -184,9 +184,9 @@ export function SettingsTab({ app, refresh }: { app: AppDetail; refresh: () => u
 
       <section className="flex flex-wrap items-start justify-between gap-3 rounded-[14px] border border-danger/40 bg-surface p-4 sm:p-5">
         <div className="max-w-[620px]">
-          <h2 className="text-[15px] font-semibold">Excluir projeto</h2>
+          <h2 className="text-[15px] font-semibold">Excluir serviço</h2>
           <p className="mt-0.5 text-[13px] text-muted">
-            Remove o serviço, o endereço, os arquivos, as pastas guardadas e as cópias{docker ? ", as imagens e as versões anteriores" : ""}. Não tem volta.
+            Para o serviço e remove o endereço, os arquivos, as pastas guardadas e as cópias{docker ? ", as imagens e as versões anteriores" : ""}. Não tem volta.
           </p>
         </div>
         <Button variant="danger-soft" onPress={() => setDel(true)}>
@@ -206,7 +206,7 @@ export function SettingsTab({ app, refresh }: { app: AppDetail; refresh: () => u
           window.location.assign("/");
         }}
       >
-        <p>O projeto sai do ar e tudo o que é dele neste servidor é apagado.</p>
+        <p>O serviço sai do ar e tudo o que é dele neste servidor é apagado.</p>
       </Confirm>
     </div>
   );

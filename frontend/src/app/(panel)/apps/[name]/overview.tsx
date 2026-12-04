@@ -44,7 +44,7 @@ export function Overview({ app, live, onTab }: { app: AppDetail; live?: Resource
         <p className="flex items-start gap-2 rounded-[10px] bg-surface-secondary p-3 text-[13px]">
           <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
           <span>
-            O código usa {app.missing_env.map((v, i) => <span key={v}>{i > 0 && ", "}<code>{v}</code></span>)} e o projeto não define {app.missing_env.length > 1 ? "nenhuma delas" : "essa variável"}.{" "}
+            O código usa {app.missing_env.map((v, i) => <span key={v}>{i > 0 && ", "}<code>{v}</code></span>)} e o serviço não define{app.missing_env.length > 1 ? "nenhuma delas" : "essa variável"}.{" "}
             <button type="button" onClick={() => onTab("variaveis")} className="cursor-pointer font-semibold text-accent hover:underline">
               Preencher em Variáveis
             </button>
@@ -53,7 +53,7 @@ export function Overview({ app, live, onTab }: { app: AppDetail; live?: Resource
       )}
       {app.monorepo && !app.root_dir && app.monorepo_apps && app.monorepo_apps.length > 0 && (
         <p className="rounded-[10px] bg-surface-secondary p-3 text-[13px]">
-          Este repositório tem mais de um projeto ({app.monorepo_apps.map((p, i) => <span key={p}>{i > 0 && ", "}<code>{p}</code></span>)}). Este projeto publica a raiz. Para publicar uma pasta, crie outro projeto e escolha a pasta.
+          Este repositório tem mais de um serviço ({app.monorepo_apps.map((p, i) => <span key={p}>{i > 0 && ", "}<code>{p}</code></span>)}). Este serviço publica a raiz. Para publicar uma pasta, crie outro serviço e escolha a pasta.
         </p>
       )}
 
@@ -93,7 +93,7 @@ export function Overview({ app, live, onTab }: { app: AppDetail; live?: Resource
 
       <Section
         title="Uso do servidor"
-        help="Quanto este projeto consumiu de processador e memória."
+        help="Quanto este serviço consumiu de processador e memória."
         action={
           <button type="button" onClick={() => onTab("monitoramento")} className="cursor-pointer text-[13.5px] font-medium text-accent hover:underline">
             Ver monitoramento completo
@@ -179,7 +179,7 @@ function Logins({ app }: { app: AppDetail }) {
           </div>
         ))}
       </dl>
-      <p className="text-[13px] text-muted">Vêm das variáveis do projeto: se você trocar a senha dentro do programa, aqui continua o valor inicial.</p>
+      <p className="text-[13px] text-muted">Vêm das variáveis do serviço: se você trocar a senha dentro do programa, aqui continua o valor inicial.</p>
     </div>
   );
 }

@@ -60,8 +60,8 @@ export function CommandPalette({ startOpen = false }: { startOpen?: boolean }) {
 
   const entries = useMemo<Entry[]>(() => {
     const out: Entry[] = [
-      { id: "go-home", group: "Ir para", label: "Início", hint: "Seus projetos", icon: House, href: "/", soft: true },
-      { id: "go-new", group: "Ir para", label: "Novo projeto", hint: "Publicar do GitHub", icon: Plus, href: "/new/", soft: true },
+      { id: "go-home", group: "Ir para", label: "Início", hint: "Seus serviços", icon: House, href: "/", soft: true },
+      { id: "go-new", group: "Ir para", label: "Novo serviço", hint: "Publicar do GitHub", icon: Plus, href: "/new/", soft: true },
       { id: "go-templates", group: "Ir para", label: "Modelos prontos", hint: "n8n, WordPress, Grafana…", icon: LayoutTemplate, href: "/templates/", soft: true },
       { id: "go-servers", group: "Ir para", label: "Servidores", icon: Server, href: "/servers/", soft: true },
       { id: "go-settings", group: "Ir para", label: "Configurações", icon: Settings, href: "/settings/", soft: true },
@@ -70,7 +70,7 @@ export function CommandPalette({ startOpen = false }: { startOpen?: boolean }) {
     for (const a of apps.data ?? []) {
       out.push({
         id: `app:${a.name}`,
-        group: "Projetos",
+        group: "Serviços",
         label: a.name,
         hint: a.domain || a.repo.replace(/^https?:\/\/(www\.)?github\.com\//, "").replace(/\.git$/, ""),
         icon: Rocket,
@@ -95,7 +95,7 @@ export function CommandPalette({ startOpen = false }: { startOpen?: boolean }) {
 
   const shown = useMemo(() => {
     const q = norm(query.trim());
-    if (!q) return entries.filter((e) => e.group === "Ir para" || e.group === "Projetos").slice(0, 14);
+    if (!q) return entries.filter((e) => e.group === "Ir para" || e.group === "Serviços").slice(0, 14);
     const score = (e: Entry) => {
       const l = norm(e.label);
       if (l.startsWith(q)) return 0;
@@ -158,14 +158,14 @@ export function CommandPalette({ startOpen = false }: { startOpen?: boolean }) {
               autoFocus
               type="text"
               role="combobox"
-              aria-label="Buscar projetos, bancos, servidores e telas"
+              aria-label="Buscar serviços, bancos, servidores e telas"
               aria-expanded="true"
               aria-controls={listId}
               aria-activedescendant={shown.length ? optionId(active) : undefined}
               aria-autocomplete="list"
               autoComplete="off"
               spellCheck={false}
-              placeholder="Buscar projetos, bancos, servidores e telas"
+              placeholder="Buscar serviços, bancos, servidores e telas"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={onKey}

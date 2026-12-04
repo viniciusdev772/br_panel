@@ -42,7 +42,7 @@ export function DeployHook({ app, refresh }: { app: AppDetail; refresh: () => un
 
   return (
     <div className="flex flex-col gap-3">
-      <Title help="Um endereço secreto que publica o projeto quando recebe um POST. Use no fim do pipeline do GitHub Actions, GitLab CI etc.">URL de publicação (para CI)</Title>
+      <Title help="Um endereço secreto que publica o serviço quando recebe um POST. Use no fim do pipeline do GitHub Actions, GitLab CI etc.">URL de publicação (para CI)</Title>
       <FormError message={error} />
       <Done message={done} />
       {secret && (
@@ -175,7 +175,7 @@ export function Tasks({ app, refresh }: { app: AppDetail; refresh: () => unknown
 
   return (
     <div className="flex flex-col gap-3">
-      <Title help={`Comandos que rodam sozinhos num horário, no estilo cron: limpeza, relatórios, migrações. ${app.runtime === "docker" ? "Rodam dentro do contêiner (precisa de /bin/sh na imagem)." : "Rodam na pasta do projeto, com as variáveis dele."} Vale o horário do servidor.`}>Tarefas agendadas</Title>
+      <Title help={`Comandos que rodam sozinhos num horário, no estilo cron: limpeza, relatórios, migrações. ${app.runtime === "docker" ? "Rodam dentro do contêiner (precisa de /bin/sh na imagem)." : "Rodam na pasta do código, com as variáveis do serviço."} Vale o horário do servidor.`}>Tarefas agendadas</Title>
       <FormError message={error} />
       <Done message={done} />
       {app.tasks.length === 0 ? (
@@ -236,7 +236,7 @@ export function Tasks({ app, refresh }: { app: AppDetail; refresh: () => unknown
         <div className="mt-4 flex max-w-[520px] flex-col gap-4">
           <Field label="Nome" value={name} onChange={setName} placeholder="limpeza" hint="Letras minúsculas, números, - e _." />
           <Field label="Quando (cron)" value={schedule} onChange={setSchedule} mono placeholder="0 3 * * *" hint="Cinco campos: minuto hora dia mês dia-da-semana. Ex.: */15 * * * * (a cada 15 min) ou @daily." />
-          <Field label="Comando" value={command} onChange={setCommand} multiline rows={3} mono hint="Roda com sh -c. Até 2000 caracteres; para algo longo, coloque um script no projeto." />
+          <Field label="Comando" value={command} onChange={setCommand} multiline rows={3} mono hint="Roda com sh -c. Até 2000 caracteres; para algo longo, coloque um script no código." />
           <Field label="Tempo limite (segundos)" type="number" value={timeout} onChange={setTimeoutValue} hint="Vazio = 600. Máximo 3600." />
           <div>
             <Button

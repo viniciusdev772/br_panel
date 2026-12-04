@@ -3,7 +3,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: { default: "BR Panel", template: "%s · BR Panel" },
-  description: "Publique seus projetos na sua VPS, com endereço próprio e HTTPS.",
+  description: "Publique seus serviços na sua VPS, com endereço próprio e HTTPS.",
   icons: { icon: "/icon.svg" },
   robots: { index: false, follow: false },
 };
