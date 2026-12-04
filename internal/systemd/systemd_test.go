@@ -144,3 +144,15 @@ func TestReplicaUnitNames(t *testing.T) {
 		t.Error("a unit da instância 2 de web não pode colidir com a app r2-web")
 	}
 }
+
+func TestEscapeAndEnvLineNeverEmitLineBreaks(t *testing.T) {
+	for _, in := range []string{"a\nExecStartPre=/bin/evil", "a\rb", "a\x00b"} {
+		if got := Escape(in); strings.ContainsAny(got, "\n\r\x00") {
+			t.Errorf("Escape(%q) = %q has a raw line break", in, got)
+		}
+		line := EnvFileLine("K", in)
+		if strings.ContainsAny(strings.TrimSuffix(line, "\n"), "\n\r\x00") {
+			t.Errorf("EnvFileLine(%q) = %q has a raw line break", in, line)
+		}
+	}
+}

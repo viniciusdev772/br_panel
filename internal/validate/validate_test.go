@@ -90,3 +90,11 @@ func TestValidateScale(t *testing.T) {
 		}
 	}
 }
+
+func TestRepoRefusesOptionLikeHosts(t *testing.T) {
+	for _, r := range []string{"git@-oProxyCommand:x/y", "ssh://-oProxyCommand/x/y", "ssh://git@-v/x/y"} {
+		if Repo(r) == nil {
+			t.Errorf("Repo(%q) deveria ser recusado", r)
+		}
+	}
+}

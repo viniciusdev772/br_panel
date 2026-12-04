@@ -46,7 +46,7 @@ func Slug(repo string) (string, bool) {
 // ValidSignature checks GitHub's X-Hub-Signature-256 header (HMAC-SHA256 of the raw body).
 func ValidSignature(secret string, body []byte, header string) bool {
 	hexSig, ok := strings.CutPrefix(header, "sha256=")
-	if !ok {
+	if !ok || secret == "" { // an empty key would let anyone compute a valid signature
 		return false
 	}
 	got, err := hex.DecodeString(hexSig)

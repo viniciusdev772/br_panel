@@ -153,3 +153,27 @@ func TestPanelVhostHasQuietDeployLocation(t *testing.T) {
 		t.Error("só o vhost do painel tem o bloco de deploy")
 	}
 }
+
+func TestSiteCheckRefusesInjection(t *testing.T) {
+	ok := Site{Key: "web", Domain: "app.exemplo.com", Upstream: "127.0.0.1:3000", MaxBody: "6m"}
+	if err := ok.check(); err != nil {
+		t.Fatalf("site válido recusado: %v", err)
+	}
+	bad := map[string]func(*Site){
+		"domínio com ;":      func(s *Site) { s.Domain = "a.com; root /;" },
+		"domínio com quebra": func(s *Site) { s.Domain = "a.com\nlisten 1" },
+		"upstream":           func(s *Site) { s.Upstream = "127.0.0.1:3000;}\nserver{" },
+		"upstream do grupo":  func(s *Site) { s.Upstreams = []string{"127.0.0.1:1", "x y:2"} },
+		"chave":              func(s *Site) { s.Key = "../x" },
+		"corpo":              func(s *Site) { s.MaxBody = "1m;\nroot /" },
+		"extra":              func(s *Site) { s.Extras = []Extra{{Domain: "b.com", To: "c.com\n}"}} },
+		"usuário":            func(s *Site) { s.Users = []string{"a:b\nc:d"} },
+	}
+	for name, mut := range bad {
+		s := ok
+		mut(&s)
+		if s.check() == nil {
+			t.Errorf("%s: deveria ser recusado", name)
+		}
+	}
+}

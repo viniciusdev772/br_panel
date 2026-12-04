@@ -48,7 +48,8 @@ func DBUnitName(db string) string { return "brpaneldb-" + db + ".service" }
 
 // Escape escapes a string for use inside a double-quoted ExecStart argument.
 func Escape(s string) string {
-	r := strings.NewReplacer(`\`, `\\`, `"`, `\"`, `%`, `%%`, `$`, `$$`)
+	// Line breaks must never reach the unit file as such: they would start a new directive.
+	r := strings.NewReplacer(`\`, `\\`, `"`, `\"`, `%`, `%%`, `$`, `$$`, "\n", `\n`, "\r", `\r`, "\x00", "")
 	return r.Replace(s)
 }
 
@@ -70,7 +71,7 @@ func shellLine(cmd string) string {
 
 // EnvFileLine renders KEY="value" for a systemd EnvironmentFile.
 func EnvFileLine(k, v string) string {
-	r := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`)
+	r := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\r", `\r`, "\x00", "")
 	return fmt.Sprintf("%s=\"%s\"\n", k, r.Replace(v))
 }
 
