@@ -49,6 +49,59 @@ export function Install() {
   );
 }
 
+/** KVMCheck says, before anything is typed, whether the chosen server can run this emulator. */
+function KVMCheck(p: { tpl: Tpl; serverName: string; known: boolean; kvm: boolean; archBlocked: boolean; arch?: string; note?: string }) {
+  if (!p.known) {
+    return (
+      <Alert>
+        <Alert.Indicator />
+        <Alert.Content>
+          <Alert.Title>Não deu para conferir {p.serverName}</Alert.Title>
+          <Alert.Description>
+            {p.tpl.needs_kvm ? `${p.tpl.name} precisa de virtualização de hardware (KVM). ` : ""}O servidor não respondeu agora ou tem uma versão antiga do agente. Dá para instalar; se faltar algo, a publicação avisa.
+          </Alert.Description>
+        </Alert.Content>
+      </Alert>
+    );
+  }
+  if (p.archBlocked) {
+    return (
+      <Alert status="danger">
+        <Alert.Indicator />
+        <Alert.Content>
+          <Alert.Title>Não roda em {p.serverName}</Alert.Title>
+          <Alert.Description>
+            O processador de {p.serverName} é {p.arch} (ARM), e {p.tpl.name} só existe para processadores Intel ou AMD ({p.tpl.arch?.join(", ")}). Escolha outro servidor.
+          </Alert.Description>
+        </Alert.Content>
+      </Alert>
+    );
+  }
+  if (!p.tpl.needs_kvm) return null;
+  return p.kvm ? (
+    <Alert status="success">
+      <Alert.Indicator />
+      <Alert.Content>
+        <Alert.Title>{p.serverName.charAt(0).toUpperCase() + p.serverName.slice(1)} tem virtualização (KVM)</Alert.Title>
+        <Alert.Description>{p.tpl.name} vai funcionar aqui. A tela aparece na aba Tela do projeto.</Alert.Description>
+      </Alert.Content>
+    </Alert>
+  ) : (
+    <Alert status="danger">
+      <Alert.Indicator />
+      <Alert.Content>
+        <Alert.Title>{p.serverName.charAt(0).toUpperCase() + p.serverName.slice(1)} não tem virtualização (KVM)</Alert.Title>
+        <Alert.Description>
+          {p.tpl.name} liga uma máquina virtual e precisa dela. {p.note}{" "}
+          <a href="/templates/desktop-linux/" className="font-semibold">
+            O Desktop Linux no navegador funciona sem KVM.
+          </a>
+        </Alert.Description>
+      </Alert.Content>
+    </Alert>
+  );
+}
+
 function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
   const { data: servers } = useSWR("/api/v1/servers", getJSON<ServersResponse>);
   const choices = serverChoices(servers?.servers);
@@ -92,6 +145,12 @@ function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
   const needsOwn = tpl.needs_domain || tpl.needs_https;
   // A template that creates its own database container only installs on this server (templatenode.go).
   const dbBlocked = remote && runtime === "docker" && (tpl.databases?.length ?? 0) > 0;
+  // Emulators need hardware virtualization (KVM) and an amd64 processor on the chosen server
+  // (server/emulators.go refuses the install too; here the person sees it before filling the form).
+  const target = servers?.servers.find((s) => (node === "local" ? s.local : s.name === node));
+  const virt = target?.host?.virt;
+  const archBlocked = !!virt && (tpl.arch?.length ?? 0) > 0 && !tpl.arch!.includes(virt.arch);
+  const kvmBlocked = !!tpl.needs_kvm && !!virt && !virt.kvm;
 
   const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -131,6 +190,27 @@ function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
   };
 
   const renderField = (f: TplField) => {
+              if (f.kind === "choice")
+                return (
+                  <Select key={f.name} name={f.name} selectedKey={answers[f.name] || f.default || null} onSelectionChange={(k) => k != null && setAnswer(f.name, String(k))}>
+                    <Label>{f.label}</Label>
+                    <Select.Trigger>
+                      <Select.Value />
+                      <Select.Indicator />
+                    </Select.Trigger>
+                    <Select.Popover>
+                      <ListBox>
+                        {(f.choices ?? []).map((o) => (
+                          <ListBox.Item key={o.value} id={o.value} textValue={o.label}>
+                            {o.label}
+                            <ListBox.ItemIndicator />
+                          </ListBox.Item>
+                        ))}
+                      </ListBox>
+                    </Select.Popover>
+                    {f.hint && <Description>{f.hint}</Description>}
+                  </Select>
+                );
               if (f.kind === "bool")
                 return (
                   <Switch key={f.name} name={f.name} isSelected={answers[f.name] === "true"} onChange={(on) => setAnswer(f.name, String(on))}>
@@ -255,6 +335,10 @@ function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
               </Alert>
             )}
           </div>
+        )}
+
+        {(tpl.needs_kvm || (tpl.arch?.length ?? 0) > 0) && (
+          <KVMCheck tpl={tpl} serverName={remote ? node : "este servidor"} known={!!virt} kvm={!!virt?.kvm} archBlocked={archBlocked} arch={virt?.arch} note={target?.kvm_note} />
         )}
 
         <fieldset className="flex flex-col gap-3">
@@ -395,7 +479,12 @@ function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
                   {optFields.map(renderField)}
                 </div>
               )}
-              {tpl.memory_mb ? <p className="text-[13.5px] text-muted">Costuma precisar de uns {tpl.memory_mb} MB de memória livre.</p> : null}
+              {tpl.memory_mb ? (
+                <p className="text-[13.5px] text-muted">
+                  Costuma precisar de uns {tpl.memory_mb >= 1024 ? `${Math.round(tpl.memory_mb / 1024)} GB` : `${tpl.memory_mb} MB`} de memória livre
+                  {tpl.disk_gb ? ` e ${tpl.disk_gb} GB de disco livre` : ""}.
+                </p>
+              ) : null}
               {tpl.docs && (
                 <a href={tpl.docs} target="_blank" rel="noopener noreferrer" className="inline-flex w-fit items-center gap-1.5 text-[13.5px]">
                   Documentação do {tpl.name}
@@ -416,7 +505,7 @@ function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
         )}
 
         <div className="flex flex-wrap items-center gap-3">
-          <Button type="submit" isPending={busy} isDisabled={dbBlocked}>
+          <Button type="submit" isPending={busy} isDisabled={dbBlocked || kvmBlocked || archBlocked}>
             {({ isPending }) => (
               <>
                 {isPending && <Spinner color="current" size="sm" />}

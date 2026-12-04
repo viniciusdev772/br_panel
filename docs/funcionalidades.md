@@ -100,6 +100,18 @@ Cada um recebe senhas geradas na hora, um lugar protegido para guardar os dados 
 
 ![Lista de programas prontos](img/28-templates.png)
 
+### Emuladores e telas no navegador
+
+Na categoria **Emuladores**, três modelos mostram uma tela inteira dentro do painel, na aba **Tela** do projeto (com tela cheia e "abrir em outra aba"):
+
+- **Celular Android (emulador)**: o emulador oficial do Android (imagem `budtmo/docker-android`, Android 11 a 14, com ou sem Play Store). Você escolhe o modelo do celular. O celular começa limpo a cada publicação.
+- **Windows (máquina virtual)**: Windows 11, 10, LTSC ou Server (imagem `dockurr/windows`), baixado da Microsoft e instalado sozinho na primeira vez (15 a 40 minutos). Você escolhe memória, núcleos e tamanho do disco; o disco fica numa pasta guardada. A rede sai em modo usuário: a internet funciona, mas o Windows não recebe conexões de fora. A licença do Windows é sua responsabilidade.
+- **Desktop Linux no navegador**: Ubuntu com Xfce e Firefox (imagem `accetto/ubuntu-vnc-xfce-firefox-g3`). Não usa máquina virtual e funciona em qualquer VPS.
+
+**Virtualização (KVM).** Android e Windows ligam uma máquina virtual e precisam da virtualização do processador, que chega ao contêiner pelo `/dev/kvm`. Se ela existe depende de onde o servidor roda: um servidor dedicado com VT-x/AMD-V ligado tem; uma VPS só tem se o provedor liberar a "virtualização aninhada" (muitos não liberam). O painel confere o servidor escolhido antes de instalar e explica o que fazer: carregar o módulo (`modprobe kvm_intel`/`kvm_amd`), pedir ao provedor ou ligar na BIOS. A tela Servidores mostra, em cada servidor, se os emuladores funcionam ali. Os emuladores também só existem para processadores Intel/AMD (amd64).
+
+**Segurança da tela.** O contêiner não ganha modo privilegiado nem `NET_ADMIN`: o único extra é o `/dev/kvm`. A tela não abre porta nenhuma para a internet: ela passa pelo próprio painel (`/tela/<app>/<link assinado>/`), só para quem entrou no painel, e a página do visualizador roda isolada (sandbox), sem conseguir agir como o painel. O painel entrega a senha da tela ao visualizador, então você não precisa digitá-la; ela continua valendo para quem abrir a tela pelo domínio do projeto. macOS e o Redroid (Android sem KVM) ficaram de fora: o primeiro pela licença da Apple, o segundo porque exige contêiner privilegiado e módulos do kernel.
+
 ## Servidor de e-mail
 
 O modelo **Servidor de e-mail** (em Modelos prontos, categoria E-mail) instala o Stalwart como contêiner Docker e liga as portas 25, 465, 587 e 993 para a internet; por isso o formulário pede uma confirmação marcada à mão. O endereço do servidor (por exemplo `mail.exemplo.com.br`) é obrigatório e com cadeado; o domínio dos endereços já vem preenchido (`exemplo.com.br`) e as perguntas do relay ficam em "Avançado". O painel emite o certificado do endereço do servidor, entrega ao contêiner e renova sozinho.

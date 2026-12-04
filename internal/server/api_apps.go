@@ -115,6 +115,7 @@ type appDetail struct {
 	DBVars         []dbVarsView       `json:"db_vars"`
 	Mounts         []mountView        `json:"mounts"`
 	Docker         *dockerView        `json:"docker,omitempty"` // Docker apps only
+	Screen         bool               `json:"screen,omitempty"` // shows its screen inside the panel (aba Tela, screen.go)
 	VolumeBackups  []volumeBackupView `json:"volume_backups"`
 	VolumeSchedule string             `json:"volume_schedule"`
 	VolumeBusy     string             `json:"volume_busy,omitempty"`
@@ -238,6 +239,7 @@ func (s *Server) handleAPIAppDetail(w http.ResponseWriter, r *http.Request) {
 		}
 		out.Mounts = append(out.Mounts, v)
 	}
+	_, out.Screen = screenOf(a)
 	if a.IsDocker() {
 		sp := a.Docker
 		out.Docker = &dockerView{Registry: sp.Registry, Command: sp.Command, User: sp.User, HealthPath: sp.HealthPath, HealthHost: sp.HealthHost,

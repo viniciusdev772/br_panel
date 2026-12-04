@@ -71,6 +71,7 @@ type Server struct {
 	configured atomic.Bool
 	setupToken string // one-time token required by /setup, empty once configured
 	dummyHash  string // verified against when the user does not exist (timing parity)
+	screenKey  []byte // signs the links of the app screens (screen.go); new at every start
 
 	hookFails *auth.Auth // lockout counter of the deploy URLs, apart from the login one
 	notifyQ   chan store.Event
@@ -133,6 +134,7 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 	s.dep.Upload, s.dep.Download = s.uploadBackup, s.downloadBackup // S3 destinations of the backups
 	s.dbm.Upload, s.dbm.Download = s.uploadBackup, s.downloadBackup
 	s.dummyHash, _ = settings.HashPassword(auth.RandomToken(16))
+	s.screenKey = []byte(auth.RandomToken(32))
 	if err := s.applySettings(set); err != nil {
 		return nil, err
 	}
@@ -379,6 +381,11 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/new-project", s.protected(s.handleNewProjectInfo))
 	// interface nova: página do projeto (só leitura; os valores das variáveis só em /secrets)
 	mux.HandleFunc("GET /api/v1/apps/{name}", s.protected(s.handleAPIAppDetail))
+	// Screen of an emulator or remote desktop (screen.go): the link needs a session; the proxy
+	// itself is reached by the signed token in its path, read-only (GET and the WebSocket upgrade).
+	mux.HandleFunc("GET /api/v1/apps/{name}/screen", s.protected(s.handleAPIAppScreen))
+	mux.HandleFunc("GET /tela/{name}/{token}", s.handleScreenRoot)
+	mux.HandleFunc("GET /tela/{name}/{token}/{rest...}", s.handleScreen)
 	mux.HandleFunc("GET /api/v1/apps/{name}/secrets", s.protected(s.handleAPIAppSecrets))
 	mux.HandleFunc("GET /api/v1/session", s.handleSession)
 	mux.HandleFunc("GET /api/v1/events", s.protected(s.handleEvents))

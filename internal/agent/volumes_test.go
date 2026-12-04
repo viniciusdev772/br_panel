@@ -460,3 +460,41 @@ func TestStoragePolicyDockerSocketBind(t *testing.T) {
 		t.Error("não devia chegar ao servidor")
 	}
 }
+
+// An emulator on another server gets /dev/kvm and a bigger /dev/shm; any other device, a device
+// mapped to another path or extra fields are refused, like a hostile panel request would be.
+func TestDockerProxyDevices(t *testing.T) {
+	pol := Policy{Roots: []string{t.TempDir()}}
+	mk := func(hc string) map[string]any {
+		var m map[string]any
+		if err := jsonUnmarshal(`{"Image":"nginx:alpine","Labels":{"brpanel.managed":"1"},"HostConfig":{`+hc+`}}`, &m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	for _, hc := range []string{
+		`"Devices":[{"PathOnHost":"/dev/kvm","PathInContainer":"/dev/kvm","CgroupPermissions":"rwm"}]`,
+		`"ShmSize":1073741824`,
+	} {
+		if err := createOK(mk(hc), pol); err != nil {
+			t.Errorf("%s devia passar: %v", hc, err)
+		}
+	}
+	for _, hc := range []string{
+		`"Devices":[{"PathOnHost":"/dev/sda","PathInContainer":"/dev/sda","CgroupPermissions":"rwm"}]`,
+		`"Devices":[{"PathOnHost":"/dev/mem","PathInContainer":"/dev/mem","CgroupPermissions":"rwm"}]`,
+		`"Devices":[{"PathOnHost":"/dev/kvm","PathInContainer":"/dev/sda","CgroupPermissions":"rwm"}]`,
+		`"Devices":[{"PathOnHost":"/dev/../dev/sda","PathInContainer":"/dev/kvm","CgroupPermissions":"rwm"}]`,
+		`"Devices":[{"PathOnHost":"/dev/kvm","PathInContainer":"/dev/kvm","CgroupPermissions":"rwm","Extra":1}]`,
+		`"Devices":[{"PathOnHost":"/dev/kvm","PathInContainer":"/dev/kvm","CgroupPermissions":"m"}]`,
+		`"Devices":"/dev/kvm"`,
+		`"DeviceCgroupRules":["a *:* rwm"]`,
+		`"ShmSize":-1`,
+		`"ShmSize":99999999999999`,
+		`"ShmSize":"1g"`,
+	} {
+		if err := createOK(mk(hc), pol); err == nil {
+			t.Errorf("%s devia ser recusado", hc)
+		}
+	}
+}

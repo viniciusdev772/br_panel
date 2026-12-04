@@ -343,6 +343,105 @@ var catalog = []Template{
 		},
 		MemoryMB: 256,
 	},
+
+	// ---- Emulators and remote desktops: a screen in the browser, shown inside the panel ----
+	// None runs privileged and none gets NET_ADMIN: the only extra is /dev/kvm (validate.AllowedDevices).
+	{
+		ID: "android", Name: "Celular Android (emulador)", Category: "Emuladores", Icon: "android",
+		Summary:     "Um celular Android de verdade rodando no servidor, com a tela dentro do painel.",
+		Description: "Roda o emulador oficial do Android (imagem budtmo/docker-android) num contêiner Docker e mostra a tela dele no navegador, pela aba Tela do projeto: você clica e digita como num celular. Precisa que o servidor tenha virtualização de hardware (KVM); o painel confere antes de instalar e explica o que fazer quando falta. O celular começa limpo a cada publicação (é como o emulador funciona); o que precisar guardar, guarde fora dele.",
+		Docs:        "https://github.com/budtmo/docker-android",
+		After:       "Abra a aba Tela do projeto. O Android leva de 2 a 5 minutos para ligar na primeira vez. Se a tela pedir senha, use a Senha da tela, em Como acessar.",
+		MainLabel:   "Tela do celular (noVNC)",
+		Fields: []Field{
+			{Key: "EMULATOR_DEVICE", Label: "Modelo do celular", Kind: FieldChoice, Default: "Samsung Galaxy S10",
+				Hint: "Só muda o tamanho e o formato da tela.",
+				Choices: []Choice{{"Samsung Galaxy S10", "Samsung Galaxy S10"}, {"Samsung Galaxy S9", "Samsung Galaxy S9"}, {"Nexus 5", "Nexus 5 (tela menor, mais leve)"},
+					{"Nexus 7", "Nexus 7 (tablet)"}, {"Pixel C", "Pixel C (tablet grande)"}}},
+			{Key: "VNC_PASSWORD", Label: "Senha da tela", Kind: FieldPassword, Min: 6,
+				Hint: "Pedida ao abrir a tela. Em branco, o painel gera uma (ela aparece em Como acessar)."},
+		},
+		Credentials: []Credential{{Label: "Senha da tela", Key: "VNC_PASSWORD", Secret: true}},
+		Docker: &DockerPreset{
+			// The free images are emulator_11.0 to emulator_14.0 (Android 14, API 34); the
+			// emulator_playstore_* ones bring the Google Play Store.
+			Image: "budtmo/docker-android:{{version}}", Version: "emulator_14.0",
+			VersionHint: "emulator_11.0 a emulator_14.0 (versão do Android); com a Play Store: emulator_playstore_14.0",
+			Port:        6080,
+			Env:         []EnvVar{{Key: "WEB_VNC", Value: "true"}},
+			Devices:     []string{KVMDevice},
+			Arch:        []string{"amd64"},
+		},
+		Screen:   &Screen{Path: "vnc.html?autoconnect=true&resize=scale&reconnect=true&path={{base}}websockify", Hint: "Clique na tela para usar o mouse e o teclado. Para voltar, use os botões do próprio Android.", PasswordKey: "VNC_PASSWORD"},
+		MemoryMB: 4096,
+		DiskGB:   20,
+	},
+	{
+		ID: "windows", Name: "Windows (máquina virtual)", Category: "Emuladores", Icon: "desktop_windows",
+		Summary:     "Um computador Windows 11 ou 10 completo rodando no servidor, com a tela dentro do painel.",
+		Description: "Roda o Windows numa máquina virtual dentro de um contêiner Docker (imagem dockurr/windows): na primeira vez, o próprio contêiner baixa o Windows da Microsoft e instala sozinho, sem você clicar em nada. A tela aparece no navegador, pela aba Tela do projeto. Precisa de virtualização de hardware (KVM) no servidor; o painel confere antes de instalar. A rede do Windows sai pela do contêiner (modo usuário): a internet funciona, mas o Windows não recebe conexões de fora. O disco do Windows fica numa pasta guardada e sobrevive às publicações. A licença do Windows é sua responsabilidade.",
+		Docs:        "https://github.com/dockur/windows",
+		After:       "Abra a aba Tela do projeto e acompanhe: o download e a instalação levam de 15 a 40 minutos. Depois o Windows entra sozinho com o usuário e a senha mostrados em Como acessar.",
+		MainLabel:   "Tela do Windows",
+		Fields: []Field{
+			{Key: "VERSION", Label: "Qual Windows", Kind: FieldChoice, Default: "11",
+				Hint: "Baixado direto da Microsoft na primeira vez.",
+				Choices: []Choice{{"11", "Windows 11 Pro"}, {"10", "Windows 10 Pro"}, {"11l", "Windows 11 LTSC (sem apps da loja, mais leve)"},
+					{"10l", "Windows 10 LTSC (mais leve)"}, {"2025", "Windows Server 2025"}, {"2022", "Windows Server 2022"}}},
+			{Key: "RAM_SIZE", Label: "Memória para o Windows", Kind: FieldChoice, Default: "4G",
+				Hint:    "Sai da memória do servidor. Deixe sobrar pelo menos 1 GB para o resto.",
+				Choices: []Choice{{"4G", "4 GB (mínimo para o Windows 11)"}, {"6G", "6 GB"}, {"8G", "8 GB"}, {"12G", "12 GB"}, {"16G", "16 GB"}}},
+			{Key: "CPU_CORES", Label: "Núcleos do processador", Kind: FieldChoice, Default: "2",
+				Choices: []Choice{{"2", "2 núcleos"}, {"4", "4 núcleos"}, {"6", "6 núcleos"}, {"8", "8 núcleos"}}},
+			{Key: "DISK_SIZE", Label: "Tamanho do disco C:", Kind: FieldChoice, Default: "64G",
+				Hint:    "Ocupa espaço no servidor só conforme o Windows usa.",
+				Choices: []Choice{{"64G", "64 GB"}, {"96G", "96 GB"}, {"128G", "128 GB"}, {"256G", "256 GB"}}},
+			{Key: "USERNAME", Label: "Usuário do Windows", Default: "usuario", Min: 3},
+			{Key: "PASSWORD", Label: "Senha do Windows", Kind: FieldPassword, Min: 8,
+				Hint: "Em branco, o painel gera uma senha forte (ela aparece em Como acessar)."},
+			{Key: "LANGUAGE", Label: "Idioma do Windows (opcional)", Optional: true,
+				Hint: "O nome do idioma em inglês, como French ou Spanish (veja a lista na documentação). Em branco, o Windows vem em inglês e você muda depois nas configurações dele."},
+		},
+		Credentials: []Credential{{Label: "Usuário do Windows", Key: "USERNAME"}, {Label: "Senha do Windows", Key: "PASSWORD", Secret: true}},
+		Docker: &DockerPreset{
+			// v6.06 is the latest release (2026-10). The container asks for NET_ADMIN and /dev/net/tun only
+			// for bridged networking; without them it falls back to user-mode networking (passt).
+			Image: "dockurr/windows:{{version}}", Version: "6.06", VersionHint: "uma tag da imagem dockurr/windows, como 6.06",
+			Port:        8006,
+			Mounts:      []DockerMount{{Name: "disco", Target: "/storage"}},
+			Devices:     []string{KVMDevice},
+			StopTimeout: 120, // the guest gets time to shut down cleanly (the image asks for 2 minutes)
+			Arch:        []string{"amd64"},
+		},
+		Screen:   &Screen{Hint: "Clique na tela para usar o mouse e o teclado. Para colar texto, use a barra lateral do visualizador."},
+		MemoryMB: 5120,
+		DiskGB:   70,
+	},
+	{
+		ID: "desktop-linux", Name: "Desktop Linux no navegador", Category: "Emuladores", Icon: "computer",
+		Summary:     "Uma área de trabalho Ubuntu com Firefox, com a tela dentro do painel. Funciona em qualquer VPS.",
+		Description: "Roda uma área de trabalho Ubuntu (Xfce) com o navegador Firefox num contêiner Docker (imagem accetto/ubuntu-vnc-xfce-firefox-g3) e mostra a tela pela aba Tela do projeto. Não usa máquina virtual, por isso não precisa de KVM: é a opção para VPS sem virtualização aninhada. Os arquivos da pasta \"arquivos\" (dentro da pasta pessoal) sobrevivem às publicações; o resto volta ao original.",
+		Docs:        "https://github.com/accetto/ubuntu-vnc-xfce-g3",
+		After:       "Abra a aba Tela do projeto e entre com a Senha da tela, mostrada em Como acessar. Guarde o que for importante na pasta \"arquivos\".",
+		MainLabel:   "Área de trabalho",
+		Fields: []Field{
+			{Key: "VNC_RESOLUTION", Label: "Tamanho da tela", Kind: FieldChoice, Default: "1360x768",
+				Choices: []Choice{{"1280x720", "1280 × 720"}, {"1360x768", "1360 × 768"}, {"1600x900", "1600 × 900"}, {"1920x1080", "1920 × 1080 (Full HD)"}}},
+			{Key: "VNC_PW", Label: "Senha da tela", Kind: FieldPassword, Min: 6,
+				Hint: "Pedida ao abrir a tela. Em branco, o painel gera uma (ela aparece em Como acessar)."},
+		},
+		Credentials: []Credential{{Label: "Senha da tela", Key: "VNC_PW", Secret: true}},
+		Docker: &DockerPreset{
+			Image: "accetto/ubuntu-vnc-xfce-firefox-g3:{{version}}", Version: "latest", VersionHint: "uma tag da imagem accetto/ubuntu-vnc-xfce-firefox-g3, como latest",
+			Port:   6901,
+			Mounts: []DockerMount{{Name: "arquivos", Target: "/home/headless/arquivos"}},
+			ShmMB:  512, // Firefox crashes tabs with Docker's 64 MiB /dev/shm
+			Arch:   []string{"amd64"},
+		},
+		Screen:   &Screen{Path: "vnc.html?autoconnect=true&resize=scale&reconnect=true&path={{base}}websockify", Hint: "Clique na tela para usar o mouse e o teclado.", PasswordKey: "VNC_PW"},
+		MemoryMB: 1024,
+		DiskGB:   4,
+	},
 }
 
 // n8nEnv and giteaEnv are shared by the systemd and the Docker form of the template.

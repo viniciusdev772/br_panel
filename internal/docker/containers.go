@@ -84,13 +84,18 @@ type ContainerSpec struct {
 	CapAdd, CapDrop []string
 	SecurityOpt     []string
 	Init            bool
-	ReadOnly        bool
-	Tmpfs           map[string]string
-	Mounts          []Mount
-	Ulimits         []Ulimit
-	ExtraHosts      []string
-	Sysctls         map[string]string
-	AutoRemove      bool
+	// Devices are host device nodes given to the container at the same path, read-write
+	// (validate.AllowedDevices: /dev/kvm only).
+	Devices []string
+	// ShmSize is the size of /dev/shm in bytes; 0 keeps the daemon default (64 MiB).
+	ShmSize    int64
+	ReadOnly   bool
+	Tmpfs      map[string]string
+	Mounts     []Mount
+	Ulimits    []Ulimit
+	ExtraHosts []string
+	Sysctls    map[string]string
+	AutoRemove bool
 
 	// LogType/LogOpts select the logging driver ("local", max-size, max-file).
 	LogType string
@@ -201,6 +206,16 @@ func (s ContainerSpec) body() map[string]any {
 	}
 	if s.Init {
 		hc["Init"] = true
+	}
+	if len(s.Devices) > 0 {
+		var ds []map[string]any
+		for _, d := range s.Devices {
+			ds = append(ds, map[string]any{"PathOnHost": d, "PathInContainer": d, "CgroupPermissions": "rwm"})
+		}
+		hc["Devices"] = ds
+	}
+	if s.ShmSize > 0 {
+		hc["ShmSize"] = s.ShmSize
 	}
 	if s.ReadOnly {
 		hc["ReadonlyRootfs"] = true

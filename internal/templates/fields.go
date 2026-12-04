@@ -16,7 +16,11 @@ const (
 	FieldPassword = "password" // blank = a random value generated per install
 	FieldBool     = "bool"     // a check box; the variable gets "true" or "false"
 	FieldDatabase = "database" // pick a database of the panel; the variable references it
+	FieldChoice   = "choice"   // pick one of Choices (a Windows version, a phone model)
 )
+
+// Choice is one option of a FieldChoice question: the value written and the text people read.
+type Choice struct{ Value, Label string }
 
 // Field is one question of the install form; the answer becomes the variable Key of the app.
 type Field struct {
@@ -38,6 +42,8 @@ type Field struct {
 	// (references resolved at deploy, with {{db}} for its name: "${{{{db}}.URL}}").
 	DBKinds []string
 	Format  string
+	// Choices are the options of a FieldChoice question; Default must be one of their values.
+	Choices []Choice
 }
 
 // Credential is a login shown on the app page: the value of the app variable Key, or a fixed
@@ -101,6 +107,13 @@ func fieldLinesFor(fields []Field, answers map[string]string, domain string) ([]
 				return nil, fmt.Errorf("%s: nome de banco inválido", f.Label)
 			}
 			v = strings.ReplaceAll(f.Format, "{{db}}", v)
+		case FieldChoice:
+			if v == "" {
+				v = f.Default
+			}
+			if !slices.ContainsFunc(f.Choices, func(c Choice) bool { return c.Value == v }) {
+				return nil, fmt.Errorf("%s: escolha uma das opções da lista", f.Label)
+			}
 		case FieldPassword:
 			if v == "" && f.Optional {
 				continue
@@ -167,6 +180,19 @@ func checkFieldValue(f Field, v string) error {
 	return nil
 }
 
+// validChoices: the options of a choice field are distinct, labelled, safe values (they reach an env
+// file), and the default is one of them.
+func validChoices(f Field) bool {
+	seen := map[string]bool{}
+	for _, c := range f.Choices {
+		if c.Label == "" || seen[c.Value] || checkFieldValue(f, c.Value) != nil {
+			return false
+		}
+		seen[c.Value] = true
+	}
+	return len(f.Choices) > 0 && seen[f.Default]
+}
+
 // withoutKeys drops the variables a field answers, so the field wins over a preset value.
 func withoutKeys(lines []string, fields []Field) []string {
 	return slices.DeleteFunc(lines, func(l string) bool {
@@ -181,7 +207,7 @@ func validateFields(id string, t Template) error {
 		switch {
 		case !envKeyRe.MatchString(f.Key) || seen[f.Key] || f.Label == "":
 			return fmt.Errorf("%s: campo %q precisa de variável válida, única, e rótulo", id, f.Key)
-		case !slices.Contains([]string{FieldText, FieldPassword, FieldBool, FieldDatabase}, f.KindOf()):
+		case !slices.Contains([]string{FieldText, FieldPassword, FieldBool, FieldDatabase, FieldChoice}, f.KindOf()):
 			return fmt.Errorf("%s: tipo de campo inválido: %s", id, f.Kind)
 		case f.KindOf() == FieldBool && f.Default != "true" && f.Default != "false":
 			return fmt.Errorf("%s: campo %s precisa de padrão true ou false", id, f.Key)
@@ -193,6 +219,8 @@ func validateFields(id string, t Template) error {
 			return fmt.Errorf("%s: campo de banco %s precisa de tipos e de um formato com {{db}}", id, f.Key)
 		case f.KindOf() == FieldText && f.Default != "" && checkFieldValue(f, f.Default) != nil:
 			return fmt.Errorf("%s: padrão inválido no campo %s", id, f.Key)
+		case f.KindOf() == FieldChoice && !validChoices(f):
+			return fmt.Errorf("%s: a lista %s precisa de opções com valor e rótulo, e o padrão entre elas", id, f.Key)
 		}
 		seen[f.Key] = true
 	}

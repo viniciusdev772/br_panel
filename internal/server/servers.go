@@ -148,6 +148,9 @@ type serverView struct {
 	UpdateAvailable bool               `json:"update_available"`
 	WGIP            string             `json:"wg_ip,omitempty"` // address in the private network ("" until it was set up)
 	Host            *sysinfo.HostStats `json:"host,omitempty"`
+	// KVMNote explains in plain words whether emulators run there and, if not, what to do
+	// (host.virt has the facts); empty when the server did not say (offline, older agent).
+	KVMNote string `json:"kvm_note,omitempty"`
 	// Health of the private network (api_network.go).
 	LatencyMS int     `json:"latency_ms,omitempty"` // heartbeat round trip through the tunnel
 	WG        *wgView `json:"wg,omitempty"`
@@ -194,6 +197,11 @@ func (s *Server) handleAPIServers(w http.ResponseWriter, r *http.Request) {
 			v.Host = &h
 		}
 		out.Servers = append(out.Servers, v)
+	}
+	for i, v := range out.Servers {
+		if v.Host != nil && v.Host.Virt != nil {
+			out.Servers[i].KVMNote = kvmAdvice(*v.Host.Virt)
+		}
 	}
 	writeJSON(w, out)
 }

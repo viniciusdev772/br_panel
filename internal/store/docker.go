@@ -54,6 +54,11 @@ type DockerSpec struct {
 	ComposeService   string          `json:"compose_service,omitempty"`
 	ComposePort      int             `json:"compose_port,omitempty"`
 	Publish          []PublishedPort `json:"publish,omitempty"` // opt-in raw TCP/UDP ports
+	// Devices and ShmMB are set by templates only (emulators and remote desktops), never by the
+	// form: /dev/kvm for hardware virtualization (validate.AllowedDevices) and a /dev/shm big enough
+	// for a browser.
+	Devices []string `json:"devices,omitempty"`
+	ShmMB   int      `json:"shm_mb,omitempty"`
 	// TLSDir is a folder inside the container where the panel keeps fullchain.pem and privkey.pem
 	// of the app's domain (read-only there); TLSReload says how the app learns of a renewal ("hup").
 	// Set by templates (a mail server terminates TLS itself); never edited by the form.

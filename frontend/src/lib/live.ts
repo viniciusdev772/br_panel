@@ -21,6 +21,8 @@ export type HostStats = {
   disk_total: number;
   disk_used: number;
   cpus: number;
+  // What the server offers to emulators (sysinfo.Virt); absent when an older agent answered.
+  virt?: { arch: string; kvm: boolean; cpu_flag: boolean; in_vm: boolean };
 };
 
 export type PanelEvent = {

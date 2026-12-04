@@ -4,6 +4,13 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 
 ## [Não lançado]
 
+### Adicionado
+Emuladores e telas no navegador:
+- **Modelos Celular Android, Windows e Desktop Linux** (categoria Emuladores): o emulador do Android (`budtmo/docker-android`), o Windows numa máquina virtual que se instala sozinha (`dockurr/windows` 6.06, rede em modo usuário) e um desktop Ubuntu com Firefox (`accetto/ubuntu-vnc-xfce-firefox-g3`, sem KVM, para qualquer VPS). Perguntas em lista (modelo do celular, versão do Windows, memória, núcleos, disco).
+- **Aba Tela**: a tela do emulador aparece dentro do painel, com tela cheia e "abrir em outra aba", por um proxy do próprio painel (`/tela/<app>/<link assinado>/`, com WebSocket). A página do visualizador roda isolada (sandbox, origem opaca) e o painel entrega a senha da tela sozinho.
+- **Virtualização por servidor**: o painel detecta `/dev/kvm`, as flags vmx/svm e se o servidor é uma VPS (`host.virt` e `kvm_note` em `GET /api/v1/servers`). A instalação de um emulador é recusada antes de baixar qualquer coisa quando falta KVM ou o processador é ARM, com o que fazer (módulo, provedor com virtualização aninhada, BIOS). A tela Servidores diz se os emuladores funcionam em cada servidor.
+- Contêineres de modelos podem receber `/dev/kvm` (único dispositivo permitido, também na política do agente) e um `/dev/shm` maior; perguntas de modelo do tipo lista (`choice`).
+
 ### Alterado
 - **Configurações do contêiner depois de criado**: a aba Configurações dos apps Docker ganhou a seção **Contêiner (Docker)**, em linguagem simples e numerada (o que roda, como liga, teste de saúde, troca de versão, portas extras e segurança). Antes, quase tudo isso só aparecia na criação. O topo da aba mostra **Onde fica cada coisa**, com atalhos para as pastas guardadas (volumes), variáveis, domínios, publicações e logs. `GET /api/v1/apps/{name}` traz `docker` (sem senhas) e, em cada pasta, `host` (onde está no servidor) e `env`.
 - **Aba Arquivos**: "Pastas guardadas (volumes)" explica por que guardar pastas, mostra onde cada uma aparece no contêiner e no servidor, e o formulário vem em passos com exemplos clicáveis dos caminhos de imagens comuns. "Cópias das pastas" virou **Cópias de segurança (backup)** e o botão só liga quando há uma pasta que entra na cópia.

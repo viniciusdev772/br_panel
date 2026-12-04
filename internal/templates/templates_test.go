@@ -286,6 +286,12 @@ func TestValidateRejectsBadDockerPresets(t *testing.T) {
 		"socket":                 {Image: "a:1", Port: 80, Mounts: []DockerMount{{Name: "s", Target: "/var/run/docker.sock"}}},
 		"destino relativo":       {Image: "a:1", Port: 80, Mounts: []DockerMount{{Name: "s", Target: "data"}}},
 		"banco desconhecido":     {Image: "a:1", Port: 80, Needs: []DBNeed{{Kind: "oracle", Var: "X"}}},
+		"disco do servidor":      {Image: "a:1", Port: 80, Devices: []string{"/dev/sda"}},
+		"tun":                    {Image: "a:1", Port: 80, Devices: []string{"/dev/net/tun"}},
+		"kvm duas vezes":         {Image: "a:1", Port: 80, Devices: []string{KVMDevice, KVMDevice}},
+		"shm enorme":             {Image: "a:1", Port: 80, ShmMB: 1 << 20},
+		"desligar para sempre":   {Image: "a:1", Port: 80, StopTimeout: 100000},
+		"arquitetura estranha":   {Image: "a:1", Port: 80, Arch: []string{"mips"}},
 	} {
 		tp := base
 		tp.Docker = &d
@@ -297,6 +303,61 @@ func TestValidateRejectsBadDockerPresets(t *testing.T) {
 	tp.Docker = &DockerPreset{Image: "a:1", Port: 80}
 	if err := Validate(tp); err != nil {
 		t.Errorf("receita só Docker válida: %v", err)
+	}
+	for _, path := range []string{"/vnc.html", "//evil.example/x", "https://evil.example", "../x", "a/../../b", "vnc.html?x=<script>", "vnc.html#x", " vnc.html"} {
+		tp := base
+		tp.Docker = &DockerPreset{Image: "a:1", Port: 80}
+		tp.Screen = &Screen{Path: path}
+		if Validate(tp) == nil {
+			t.Errorf("tela %q deveria ser recusada", path)
+		}
+	}
+	tp.Screen = &Screen{Path: "vnc.html?autoconnect=true&resize=scale"}
+	if err := Validate(tp); err != nil {
+		t.Errorf("tela válida: %v", err)
+	}
+	tp.Docker = nil
+	tp.Start = "x"
+	tp.Files = map[string]string{"a": "b"}
+	if Validate(tp) == nil {
+		t.Error("tela sem receita Docker deveria ser recusada")
+	}
+}
+
+// The emulators reach the plan with /dev/kvm, the bigger /dev/shm and the shutdown time, and a
+// list question only accepts its own options (its value lands in an env file).
+func TestEmulatorPresetsAndChoices(t *testing.T) {
+	win, ok := Get("windows")
+	if !ok || !win.NeedsKVM() || win.Screen == nil {
+		t.Fatalf("windows: %+v", win)
+	}
+	p, err := win.Instantiate(Input{Name: "win", Runtime: RuntimeDocker, Fields: map[string]string{"VERSION": "10", "PASSWORD": "senha-de-exemplo"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Docker.Devices) != 1 || p.Docker.Devices[0] != KVMDevice || p.Docker.StopTimeout != 120 {
+		t.Errorf("plano: %+v", p.Docker)
+	}
+	if !strings.Contains(p.Env, "VERSION=10\n") || !strings.Contains(p.Env, "RAM_SIZE=4G") || strings.Contains(p.Env, "LANGUAGE=") {
+		t.Errorf("env:\n%s", p.Env)
+	}
+	for _, bad := range []string{"12", "11; rm -rf /", "11\nX=1", "$(id)"} {
+		if _, err := win.Instantiate(Input{Name: "win", Runtime: RuntimeDocker, Fields: map[string]string{"VERSION": bad}}); err == nil {
+			t.Errorf("versão %q deveria ser recusada", bad)
+		}
+	}
+	desk, _ := Get("desktop-linux")
+	if desk.NeedsKVM() || desk.Docker.ShmMB != 512 {
+		t.Errorf("desktop: %+v", desk.Docker)
+	}
+	bad := Template{ID: "x", Name: "X", Summary: "s", Category: "c", Docker: &DockerPreset{Image: "a:1", Port: 80},
+		Fields: []Field{{Key: "A", Label: "A", Kind: FieldChoice, Default: "z", Choices: []Choice{{"a", "A"}}}}}
+	if Validate(bad) == nil {
+		t.Error("padrão fora das opções deveria ser recusado")
+	}
+	bad.Fields[0].Default, bad.Fields[0].Choices = "a", []Choice{{"a", "A"}, {"a$(id)", "B"}}
+	if Validate(bad) == nil {
+		t.Error("opção com caractere perigoso deveria ser recusada")
 	}
 }
 

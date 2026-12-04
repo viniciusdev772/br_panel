@@ -107,6 +107,14 @@ function ServerCard({ s, servers, onRemoved }: { s: ServerView; servers: ServerV
             <Meter label="Processador" value={h.load[0]} max={h.cpus} detail={`${h.load[0].toLocaleString("pt-BR", { maximumFractionDigits: 1 })} de ${h.cpus} núcleos`} />
             <Meter label="Memória" value={h.mem_used} max={h.mem_total} detail={`${bytes(h.mem_used)} de ${bytes(h.mem_total)}`} />
             <Meter label="Disco" value={h.disk_used} max={h.disk_total} detail={`${bytes(h.disk_used)} de ${bytes(h.disk_total)}`} />
+            {h.virt && (
+              <details className="text-[13px]">
+                <summary className={`cursor-pointer font-medium select-none ${h.virt.kvm ? "text-success" : "text-muted"}`}>
+                  Emuladores (Android, Windows): {h.virt.kvm ? "funcionam aqui (tem KVM)" : "não funcionam aqui (sem KVM)"}
+                </summary>
+                <p className="mt-1 text-muted">{s.kvm_note}</p>
+              </details>
+            )}
           </>
         ) : (
           <p className="text-muted">

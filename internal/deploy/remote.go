@@ -76,6 +76,10 @@ func (d *Deployer) site(a store.App) nginx.Site {
 	return siteFor(a)
 }
 
+// InstanceAddr is host:port where the first instance of the app answers, as seen from this panel
+// (the address the vhost proxies to): loopback here, the private network for another server.
+func (d *Deployer) InstanceAddr(a store.App) string { return d.site(a).Upstream }
+
 // remoteUser is the account commands run as on another server: the agent never runs repository
 // code as root.
 func (d *Deployer) remoteUser() (string, error) {

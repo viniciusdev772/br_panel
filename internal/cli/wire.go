@@ -129,6 +129,8 @@ type TemplateInfo struct {
 	Fields []TemplateField `json:"fields,omitempty"`
 	// NeedsDomain is true when the app only works behind a domain with SSL.
 	NeedsDomain bool `json:"needs_domain,omitempty"`
+	// NeedsKVM is true for emulators: the server needs hardware virtualization (/dev/kvm).
+	NeedsKVM bool `json:"needs_kvm,omitempty"`
 }
 
 // TemplateField is one question of a template install.
