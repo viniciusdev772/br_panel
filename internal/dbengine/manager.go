@@ -326,6 +326,8 @@ type CreateOpts struct {
 	Node string
 	// Extensions are PostgreSQL extension ids turned on at creation (see Extensions()).
 	Extensions []string
+	// Project is the project the new database joins ("" = none); the caller checked it exists.
+	Project string
 }
 
 // Create registers a database that runs as a systemd service and provisions it in the background.
@@ -373,7 +375,7 @@ func (m *Manager) CreateWith(name string, k Kind, o CreateOpts) (store.Database,
 		_ = os.Chmod(d, 0o711)
 	}
 	sp, _ := SpecOf(k)
-	d := store.Database{Name: name, Kind: string(k), Port: m.pickPort(sp.BasePort), Username: defaultUser(k), Password: GeneratePassword(), DBName: defaultDB(k), Version: version, Extensions: exts}
+	d := store.Database{Name: name, Kind: string(k), Port: m.pickPort(sp.BasePort), Username: defaultUser(k), Password: GeneratePassword(), DBName: defaultDB(k), Version: version, Extensions: exts, Project: o.Project}
 	if d.Port == 0 {
 		return d, errors.New("não há porta livre para o banco")
 	}

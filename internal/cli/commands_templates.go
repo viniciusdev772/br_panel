@@ -80,7 +80,8 @@ func cmdTemplatesShow(x *call) error {
 
 func cmdTemplatesInstall(x *call) error {
 	id := strings.ToLower(x.pos[0])
-	form := url.Values{"name": {x.s("name")}, "domain": {x.s("domain")}, "version": {x.s("version")}, "runtime": {x.s("runtime")}, "domain_api": {x.s("api-domain")}}
+	form := url.Values{"name": {x.s("name")}, "domain": {x.s("domain")}, "version": {x.s("version")}, "runtime": {x.s("runtime")}, "domain_api": {x.s("api-domain")},
+		"project": {strings.TrimSpace(x.s("project"))}}
 	for _, kv := range x.list("field") {
 		k, v, ok := strings.Cut(kv, "=")
 		if !ok || k == "" {

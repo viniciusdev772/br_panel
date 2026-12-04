@@ -179,6 +179,10 @@ func (s *Server) handleTemplateInstall(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		err = autoErr
 	}
+	project, perr := s.formProject(r) // the app and the databases it brings join it
+	if err == nil {
+		err = perr
+	}
 	var plan templates.Plan
 	if err == nil {
 		form["domain"] = domain
@@ -195,7 +199,7 @@ func (s *Server) handleTemplateInstall(w http.ResponseWriter, r *http.Request) {
 		err = s.checkEndpointDomains(form["name"], form["domain"], plan.Docker.Endpoints)
 	}
 	a := store.App{Name: form["name"], Repo: plan.Repo, Branch: plan.Branch, BuildCmd: plan.Build, StartCmd: plan.Start,
-		Domain: form["domain"], Env: plan.Env, Replicas: 1, Node: formNode(r, nil)}
+		Domain: form["domain"], Env: plan.Env, Replicas: 1, Node: formNode(r, nil), Project: project}
 	var mounts []store.Mount
 	if err == nil && plan.Runtime == templates.RuntimeDocker {
 		// Before the Docker check: "this VPS has no KVM" is the answer that matters for an emulator.
@@ -274,7 +278,7 @@ func (s *Server) handleTemplateInstall(w http.ResponseWriter, r *http.Request) {
 	var dbs []string
 	if plan.Docker != nil {
 		for _, n := range plan.Docker.Needs {
-			if _, err := s.dbm.CreateWith(n.Name, dbengine.Kind(n.Kind), dbengine.CreateOpts{Runtime: store.RuntimeDocker}); err != nil {
+			if _, err := s.dbm.CreateWith(n.Name, dbengine.Kind(n.Kind), dbengine.CreateOpts{Runtime: store.RuntimeDocker, Project: project}); err != nil {
 				for _, name := range dbs {
 					_ = s.dbm.Delete(name)
 				}

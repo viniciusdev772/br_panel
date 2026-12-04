@@ -66,7 +66,7 @@ func (s *Server) appInfo(a store.App) cli.AppInfo {
 		Name: a.Name, Repo: a.Repo, Branch: a.Branch, RootDir: a.RootDir, WatchPaths: a.WatchPaths, BuildCmd: a.BuildCmd, StartCmd: a.StartCmd, Port: a.Port,
 		Domain: a.Domain, AutoDeploy: a.AutoDeploy, Env: a.Env, Replicas: a.Replicas, MemoryMB: a.MemoryMB,
 		CPUPercent: a.CPUPercent, RateLimit: a.RateLimit, Kind: a.Kind, Status: a.Status,
-		State: s.dep.State(a), Deploying: a.Deploying(), Node: a.Node,
+		State: s.dep.State(a), Deploying: a.Deploying(), Node: a.Node, Project: a.Project,
 		Domains: []cli.DomainInfo{}, AuthUsers: []string{},
 		Maintenance: a.Web.Maintenance, MaintTitle: a.Web.MaintTitle, MaintText: a.Web.MaintText,
 		UploadMB: a.Web.MaxBodyMB, ReadTimeout: a.Web.ReadTimeout,
@@ -136,20 +136,25 @@ func (s *Server) handleAPIApp(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAPIDatabases(w http.ResponseWriter, r *http.Request) {
 	out := []cli.DBInfo{}
 	for _, d := range s.store.ListDatabases() {
-		info := cli.DBInfo{Name: d.Name, Kind: d.Kind, Port: d.Port, Status: d.Status, State: s.dbm.State(d), Runtime: dbRuntime(d), Image: d.Image, Node: d.Node,
-			Public: d.Public, Schedule: d.BackupSchedule, Created: d.CreatedAt.Format(time.RFC3339), UsedBy: s.appsUsing(d.Name), Refs: []string{}}
-		for _, n := range dbengine.VarNames(d) {
-			info.Refs = append(info.Refs, "${{"+d.Name+"."+n+"}}")
-		}
-		if info.UsedBy == nil {
-			info.UsedBy = []string{}
-		}
-		e := s.dbm.DescribeEngine(d, time.Now())
-		info.Version, info.EOL, info.EOLDate = strings.TrimSpace(e.Label+" "+e.Version), e.State, e.Date
-		info.Extensions, info.MemoryMB, info.CPUPercent = dbengine.SplitExtensions(d.Extensions), d.MemoryMB, d.CPUPercent
-		out = append(out, info)
+		out = append(out, s.dbInfo(d))
 	}
 	writeJSON(w, out)
+}
+
+// dbInfo is one database as /api/databases (and the project page) show it.
+func (s *Server) dbInfo(d store.Database) cli.DBInfo {
+	info := cli.DBInfo{Name: d.Name, Kind: d.Kind, Port: d.Port, Status: d.Status, State: s.dbm.State(d), Runtime: dbRuntime(d), Image: d.Image, Node: d.Node,
+		Project: d.Project, Public: d.Public, Schedule: d.BackupSchedule, Created: d.CreatedAt.Format(time.RFC3339), UsedBy: s.appsUsing(d.Name), Refs: []string{}}
+	for _, n := range dbengine.VarNames(d) {
+		info.Refs = append(info.Refs, "${{"+d.Name+"."+n+"}}")
+	}
+	if info.UsedBy == nil {
+		info.UsedBy = []string{}
+	}
+	e := s.dbm.DescribeEngine(d, time.Now())
+	info.Version, info.EOL, info.EOLDate = strings.TrimSpace(e.Label+" "+e.Version), e.State, e.Date
+	info.Extensions, info.MemoryMB, info.CPUPercent = dbengine.SplitExtensions(d.Extensions), d.MemoryMB, d.CPUPercent
+	return info
 }
 
 // ---- the guide for agents ----

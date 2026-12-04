@@ -86,12 +86,15 @@ func (s *Server) handleDBCreate(w http.ResponseWriter, r *http.Request) {
 	runtime := strings.TrimSpace(r.PostFormValue("runtime"))
 	version := strings.TrimSpace(r.PostFormValue("version"))
 	extensions := r.PostForm["extensions"] // ids, repeated or comma separated
-	nodeName, err := s.formDatabaseNode(r, runtime)
+	project, err := s.formProject(r)
+	var nodeName string
 	if err == nil {
-		_, err = s.dbm.CreateWith(name, kind, dbengine.CreateOpts{Runtime: runtime, Version: version, Node: nodeName, Extensions: extensions})
+		nodeName, err = s.formDatabaseNode(r, runtime)
+	}
+	if err == nil {
+		_, err = s.dbm.CreateWith(name, kind, dbengine.CreateOpts{Runtime: runtime, Version: version, Node: nodeName, Extensions: extensions, Project: project})
 	}
 	if err != nil {
-
 		w.WriteHeader(http.StatusUnprocessableEntity)
 		s.render(w, r, page{Error: err.Error()})
 		return

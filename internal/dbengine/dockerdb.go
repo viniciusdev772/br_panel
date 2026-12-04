@@ -562,7 +562,7 @@ func (m *Manager) createDocker(name string, k Kind, o CreateOpts) (store.Databas
 	}
 	sp, _ := SpecOf(k)
 	d := store.Database{Name: name, Kind: string(k), Port: m.pickPort(sp.BasePort), Username: defaultUser(k), Password: GeneratePassword(),
-		DBName: defaultDB(k), Runtime: store.RuntimeDocker, Image: image, Version: version, Extensions: exts}
+		DBName: defaultDB(k), Runtime: store.RuntimeDocker, Image: image, Version: version, Extensions: exts, Project: o.Project}
 	if k == MySQL {
 		d.Username = "root"
 	}
