@@ -177,6 +177,9 @@ func (b dockerBackend) artifactOf(ctx context.Context, dk *docker.Client, a stor
 type dockerSetup struct {
 	mounts dockerMounts
 	dbc    dbContext
+	// projNet is the network of the app's project ("" when none): the containers join it under
+	// the app's name, so the other services of the project reach them by name (docker_project.go).
+	projNet string
 }
 
 // cand is a container this deploy created.
@@ -208,6 +211,9 @@ func (d *Deployer) prepareSetup(ctx context.Context, dk *docker.Client, a store.
 		return su, fmt.Errorf("criar a rede do app: %w", err)
 	}
 	var err error
+	if su.projNet, err = ensureProjectNetwork(ctx, dk, a); err != nil {
+		return su, err
+	}
 	if a.Remote() { // databases are reached at their address in the private network
 		if su.dbc, err = d.remoteDBContextOpen(a); err != nil {
 			return su, err
@@ -260,6 +266,11 @@ func (d *Deployer) startSet(ctx context.Context, log io.Writer, dk *docker.Clien
 		for _, n := range su.dbc.Networks {
 			if err := dk.ConnectNetwork(ctx, n, created.ID, nil); err != nil {
 				return fail(fmt.Errorf("conectar %s à rede %s: %w", spec.Name, n, err))
+			}
+		}
+		if su.projNet != "" {
+			if err := dk.ConnectNetwork(ctx, su.projNet, created.ID, []string{a.Name}); err != nil {
+				return fail(fmt.Errorf("conectar %s à rede do projeto: %w", spec.Name, err))
 			}
 		}
 		if err := dk.StartContainer(ctx, created.ID); err != nil {

@@ -13,6 +13,8 @@ export type AppInfo = {
   deploying: boolean;
   last_deploy?: string;
   runtime?: string;
+  source?: string; // Docker: image | dockerfile | auto | compose
+  container_port?: number;
   image?: string;
   replicas: number;
   missing_env?: string[];
