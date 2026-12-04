@@ -29,14 +29,16 @@ function nameFromPath(path: string): string {
 
 export function DatabaseView() {
   const name = nameFromPath(usePathname());
-  const { data, error, mutate } = useSWR(name && name !== "_" ? `/api/v1/databases/${encodeURIComponent(name)}` : null, getJSON<DBDetail>, { refreshInterval: 5000 });
+  // The panel's rule for names (validate.Name): anything else (".." included) never reaches the API.
+  const valid = /^[a-z][a-z0-9-]{1,31}$/.test(name);
+  const { data, error, mutate } = useSWR(valid ? `/api/v1/databases/${encodeURIComponent(name)}` : null, getJSON<DBDetail>, { refreshInterval: 5000 });
   const { overview } = useLive();
 
-  if (error) {
+  if (error || (!valid && name !== "_")) {
     return (
       <div className="flex flex-col gap-4">
         <Back />
-        <p className="font-semibold">{errorText(error).includes("404") ? "Esse banco não existe." : "Não foi possível abrir este banco."}</p>
+        <p className="font-semibold">{!valid || errorText(error).includes("404") ? "Esse banco não existe." : "Não foi possível abrir este banco."}</p>
         <p className="text-muted">Ele pode ter sido excluído. Volte para a lista e escolha outro.</p>
       </div>
     );
