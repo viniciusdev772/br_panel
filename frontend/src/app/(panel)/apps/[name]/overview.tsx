@@ -10,7 +10,7 @@ import { errorText, getJSON } from "@/lib/api";
 import { ago, bytes, percent } from "@/lib/format";
 import type { Resource } from "@/lib/live";
 import type { AppDetail, AppSecrets, Login } from "@/lib/types";
-import { UsageChart } from "./chart";
+import { UsageCharts } from "./usage";
 
 function duration(s: number): string {
   if (s < 60) return "menos de 1 minuto";
@@ -91,8 +91,16 @@ export function Overview({ app, live, onTab }: { app: AppDetail; live?: Resource
         </dl>
       </Section>
 
-      <Section title="Uso do servidor" help="Quanto este projeto consumiu de processador e memória.">
-        <UsageChart name={app.name} />
+      <Section
+        title="Uso do servidor"
+        help="Quanto este projeto consumiu de processador e memória."
+        action={
+          <button type="button" onClick={() => onTab("monitoramento")} className="cursor-pointer text-[13.5px] font-medium text-accent hover:underline">
+            Ver monitoramento completo
+          </button>
+        }
+      >
+        <UsageCharts name={app.name} compact />
       </Section>
 
       <Access app={app} />

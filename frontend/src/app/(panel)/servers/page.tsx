@@ -118,6 +118,9 @@ function ServerCard({ s, servers, onRemoved }: { s: ServerView; servers: ServerV
         {!s.local && <DockerOnServer name={s.name} online={s.online} />}
         <Network s={s} />
         <FirewallBadge f={s.firewall} />
+        <a href={`/servers/${s.local ? "local" : encodeURIComponent(s.name)}/`} className="w-fit text-[13.5px] font-medium text-accent no-underline hover:underline">
+          Ver monitoramento detalhado
+        </a>
         {s.wg_ip && (
           <p className="text-[12px] text-muted">
             Endereço privado: <code>{s.wg_ip}</code>

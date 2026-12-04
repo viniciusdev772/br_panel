@@ -6,7 +6,7 @@ Direção das dependências (só para a direita/baixo; nunca o contrário):
 
 ```
 cmd/brpanel → server, store, cli, secretbox      cmd/brpanel-cli → cli (só a CLI; compila em Windows/macOS)
-server      → ai, auth, autoscale, buildcache, cli, monorepo, templates, cloudflare, mailserver, mailcheck, nodeenv, dbengine, deploy, detect, githubapp, monitor, nginx, settings, store, sysinfo, systemd, validate, volume, docker, execx, notify, s3, cron, secretbox, sshinstall, web
+server      → ai, alerts, auth, autoscale, buildcache, cli, monorepo, templates, cloudflare, mailserver, mailcheck, nodeenv, dbengine, deploy, detect, githubapp, monitor, nginx, settings, store, sysinfo, systemd, validate, volume, docker, execx, notify, s3, cron, secretbox, sshinstall, web
 deploy      → templates, buildcache, cloudflare, nodeenv, dbengine, detect, execx, githubapp, nginx, node, settings, store, sysinfo, systemd, validate, volume, docker, cron
 node        → mailcheck, execx, systemd, sysinfo, detect, volume, nodeenv, buildcache   (nunca store, settings, deploy nem server)
 cluster     → node (+ yamux)           agent → cluster, node, validate, docker, detect (+ yamux)   cmd/brpanel → agent (modo `brpanel agent`)
@@ -14,6 +14,7 @@ server      → cluster, node            (o resto da linha de server acima conti
 monitor     → store, sysinfo, systemd, docker, node
 dbengine    → execx, settings, store, systemd, validate, docker, node   (node: bancos em outro servidor, ADR 0010; nunca agent, cluster nem server — só os testes importam agent)
 autoscale   → store
+alerts      → store, notify   (lê métricas por uma interface `Source`; nunca importa server, deploy nem settings)
 nginx       → execx, settings, validate store → settings, secretbox     settings → ai, cloudflare, githubapp, nodeenv, validate
 docker      → execx, validate          (nunca importa store, settings nem deploy: recebe valores simples)
 ai          → cli (só o catálogo)

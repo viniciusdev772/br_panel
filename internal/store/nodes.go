@@ -231,6 +231,7 @@ func (s *Store) DeleteNode(name string) error {
 		return err
 	}
 	_, _ = s.db.Exec(`DELETE FROM node_invites WHERE node = ?`, name)
+	_ = s.DeleteTargetPoints("host:" + name)
 	if n, _ := res.RowsAffected(); n == 0 {
 		return sql.ErrNoRows
 	}

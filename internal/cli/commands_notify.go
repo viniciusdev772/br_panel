@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -75,6 +76,23 @@ func cmdNotifyAdd(x *call) error {
 		"topics": {strings.Join(x.list("topics"), ",")}, "apps": {strings.Join(x.list("apps"), ",")}}
 	if x.on("private") {
 		form.Set("private", "on")
+	}
+	if x.s("type") == "email" {
+		for flag, field := range map[string]string{"host": "host", "port": "port", "user": "user", "from": "from", "tls": "tls"} {
+			form.Set(field, x.s(flag))
+		}
+		form.Set("to", strings.Join(x.list("to"), ","))
+		switch {
+		case x.on("password-stdin"):
+			line, _ := bufio.NewReader(x.in).ReadString('\n')
+			if pass := strings.TrimRight(line, "\r\n"); pass != "" {
+				form.Set("password", pass)
+			} else {
+				return usageErr(x.cmd, "a entrada padrão veio vazia: envie a senha, por exemplo com printf '%s' 'senha' | brpanel notify add ... --password-stdin")
+			}
+		case x.set("user"):
+			return usageErr(x.cmd, "com --user, envie a senha pela entrada padrão e use --password-stdin (a senha não vai na linha de comando)")
+		}
 	}
 	if _, _, err := x.c.act("POST", "/notify", form); err != nil {
 		return err

@@ -61,6 +61,16 @@
   --surface-shadow: 0 1px 2px 0 oklch(0.25 0.03 158 / 5%);
   --overlay-shadow: 0 4px 12px 0 oklch(0.25 0.03 158 / 8%), 0 16px 32px -8px oklch(0.25 0.03 158 / 14%);
   --field-shadow: none;
+
+  /* Chart series (monitoring). Distinct hues, same weight; never the only cue: the legend names them. */
+  --chart-1: oklch(0.5 0.12 158);
+  --chart-2: oklch(0.55 0.15 250);
+  --chart-3: oklch(0.7 0.15 85);
+  --chart-4: oklch(0.52 0.17 305);
+  --chart-5: oklch(0.62 0.16 48);
+  --chart-6: oklch(0.6 0.1 205);
+  --chart-7: oklch(0.58 0.17 350);
+  --chart-8: oklch(0.55 0.02 158);
 }
 
 .dark,
@@ -107,6 +117,15 @@
 
   --surface-shadow: none;
   --overlay-shadow: 0 4px 12px 0 oklch(0.05 0.01 158 / 40%), 0 16px 32px -8px oklch(0.05 0.01 158 / 50%);
+
+  --chart-1: oklch(0.76 0.13 158);
+  --chart-2: oklch(0.74 0.12 250);
+  --chart-3: oklch(0.84 0.14 88);
+  --chart-4: oklch(0.74 0.13 305);
+  --chart-5: oklch(0.76 0.13 50);
+  --chart-6: oklch(0.78 0.09 205);
+  --chart-7: oklch(0.76 0.13 350);
+  --chart-8: oklch(0.7 0.02 158);
 }
 
 /* No choice saved: follow the system, without a script deciding before paint. */
@@ -141,5 +160,13 @@
     --backdrop: oklch(0.08 0.01 158 / 65%);
     --surface-shadow: none;
     --overlay-shadow: 0 4px 12px 0 oklch(0.05 0.01 158 / 40%), 0 16px 32px -8px oklch(0.05 0.01 158 / 50%);
+    --chart-1: oklch(0.76 0.13 158);
+    --chart-2: oklch(0.74 0.12 250);
+    --chart-3: oklch(0.84 0.14 88);
+    --chart-4: oklch(0.74 0.13 305);
+    --chart-5: oklch(0.76 0.13 50);
+    --chart-6: oklch(0.78 0.09 205);
+    --chart-7: oklch(0.76 0.13 350);
+    --chart-8: oklch(0.7 0.02 158);
   }
 }

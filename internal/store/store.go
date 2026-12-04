@@ -372,12 +372,69 @@ ALTER TABLE databases ADD COLUMN version TEXT NOT NULL DEFAULT '';
 ALTER TABLE databases ADD COLUMN extensions TEXT NOT NULL DEFAULT '';
 ALTER TABLE databases ADD COLUMN memory_mb INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE databases ADD COLUMN cpu_percent INTEGER NOT NULL DEFAULT 0;
+`, `
+CREATE TABLE series (
+	id     INTEGER PRIMARY KEY,
+	target TEXT NOT NULL,
+	name   TEXT NOT NULL,
+	label  TEXT NOT NULL DEFAULT '',
+	UNIQUE (target, name, label)
+);
+CREATE TABLE points (
+	series INTEGER NOT NULL,
+	tier   INTEGER NOT NULL,
+	ts     INTEGER NOT NULL,
+	avg    INTEGER NOT NULL, -- value x 100: integers are 2-6 bytes on disk, a REAL is always 8
+	max    INTEGER NOT NULL,
+	PRIMARY KEY (series, tier, ts)
+) WITHOUT ROWID;
+`, `
+CREATE TABLE alert_rules (
+	id          INTEGER PRIMARY KEY AUTOINCREMENT,
+	builtin_key TEXT NOT NULL DEFAULT '',
+	name        TEXT NOT NULL,
+	kind        TEXT NOT NULL,
+	target_kind TEXT NOT NULL DEFAULT 'host',
+	target      TEXT NOT NULL DEFAULT '',
+	metric      TEXT NOT NULL DEFAULT '',
+	label       TEXT NOT NULL DEFAULT '',
+	op          TEXT NOT NULL DEFAULT '>',
+	threshold   REAL NOT NULL DEFAULT 0,
+	for_seconds INTEGER NOT NULL DEFAULT 0,
+	severity    TEXT NOT NULL DEFAULT 'warn',
+	channels    TEXT NOT NULL DEFAULT '',
+	enabled     INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE alerts (
+	id            INTEGER PRIMARY KEY AUTOINCREMENT,
+	rule_id       INTEGER NOT NULL,
+	rule_name     TEXT NOT NULL,
+	severity      TEXT NOT NULL,
+	target        TEXT NOT NULL,
+	metric        TEXT NOT NULL DEFAULT '',
+	label         TEXT NOT NULL DEFAULT '',
+	value         REAL NOT NULL DEFAULT 0,
+	threshold     REAL NOT NULL DEFAULT 0,
+	started       INTEGER NOT NULL,
+	resolved      INTEGER NOT NULL DEFAULT 0,
+	last_notified INTEGER NOT NULL DEFAULT 0,
+	message       TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX alerts_open ON alerts (resolved, started);
+CREATE TABLE alert_meta (
+	key   TEXT PRIMARY KEY,
+	value TEXT NOT NULL
+);
 `}
 
 // Store is the panel's SQLite database: settings and apps.
 type Store struct {
 	db  *sql.DB
 	box atomic.Pointer[secretbox.Box] // seals registry passwords and release env; nil until UseKey
+
+	seriesIDs   sync.Map   // "target\x00name\x00label" -> series id (points.go)
+	compactMu   sync.Mutex // CompactPoints (points.go)
+	compactedTo [TierCount]int64
 
 	subMu  sync.RWMutex
 	subs   []chan Event // one queue per Subscribe, see AddEventT
@@ -575,6 +632,9 @@ func (s *Store) Delete(name string) error {
 		return err
 	}
 	defer tx.Rollback()
+	if err := s.deleteTargetPoints(tx, "app:"+name); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(`DELETE FROM metrics WHERE app = ?`, name); err != nil {
 		return err
 	}
@@ -912,6 +972,9 @@ func (s *Store) DeleteDatabase(name string) error {
 		return err
 	}
 	defer tx.Rollback()
+	if err := s.deleteTargetPoints(tx, "db:"+name); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(`DELETE FROM metrics WHERE app = ?`, "db:"+name); err != nil {
 		return err
 	}
