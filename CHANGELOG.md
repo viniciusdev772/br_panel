@@ -4,6 +4,15 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 
 ## [Não lançado]
 
+### Segurança
+Revisão de segurança do projeto inteiro (detalhes em `docs/security.md`):
+- **Links e pipes plantados**: o painel (root) não segue mais links nem trava em pipes nas pastas que as aplicações e os bancos controlam (estado do deploy, arquivos de modelos, volumes, pastas de montagem, detecção, configurações dos bancos, ferramentas de leitura do assistente). A pasta de cada banco e de cada app Docker volta a ser do root; `backups/` dos bancos é só do root.
+- **Senhas**: a nova senha do PostgreSQL e do MySQL vai pela entrada padrão, não na linha de comando (visível em `/proc`). O navegador não preenche mais a senha do painel nos campos de chave da IA, Cloudflare, Telegram, ntfy, S3, SSH e variáveis. Sair do painel apaga a conversa do assistente guardada na aba.
+- **Abuso de recursos**: limites de tempo no servidor HTTP e na porta do cluster, no máximo 4 verificações de senha ao mesmo tempo, tamanho máximo nas respostas do Docker, do agente, da IA e das métricas de outros servidores. Downloads de backup grandes não são mais cortados em 30 s, e a aba Tela não cai mais.
+- **Entradas hostis**: o assistente de instalação recusa código vazio; o endereço do painel no convite não vem mais do cabeçalho `Host`; HSTS quando o acesso é HTTPS; a lista de apps não traz as variáveis; nginx e systemd recusam valores fora do formato mesmo se a validação anterior falhar; webhook com segredo vazio é inválido; repositório com host começando por `-` é recusado.
+- **Outros servidores e adoção**: a adoção valida todos os campos Docker das apps e das versões, portas publicadas e destinos de backup; o agente confere os tipos dos campos de criação de contêiner e só aceita logs locais; exec num daemon remoto não mata processo do painel.
+- **Integrações**: a IA e a Cloudflare não seguem redirecionamentos; notificações recusam também CGNAT, NAT64, 6to4 e Teredo; no assistente, uma aprovação nunca vale por duas ações. A CLI filtra sequências de controle do terminal vindas do servidor.
+
 ### Adicionado
 Projetos, como no EasyPanel:
 - **Rede do projeto**: os serviços em contêiner do mesmo projeto (e do mesmo servidor) se encontram pelo nome, como no EasyPanel (`http://api:3000` de dentro do site), numa rede só deles (`brpanel-proj-<projeto>`). Entrar ou sair do projeto conecta ou desconecta na hora, sem publicar de novo; a rede de um projeto excluído some. A página do projeto mostra **Como os serviços se falam**, com o endereço interno de cada serviço. Testado com Docker de verdade: um nginx chama o outro pelo nome, e deixa de achar quando ele sai do projeto.
