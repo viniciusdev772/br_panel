@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -255,7 +256,12 @@ type RepoDetection struct {
 	Snapshot string
 	// Dockerfile and Compose are the files of the project folder that make Docker the natural
 	// runtime ("" when absent): the form suggests runtime=docker with source dockerfile or compose.
+	// They are relative to the repository ("apps/api/Dockerfile" for a monorepo app), because a
+	// Docker app has no project folder of its own: its paths start at the repository root.
 	Dockerfile, Compose string
+	// DockerContext is the build context the Dockerfile was written for, relative to the
+	// repository: "." or the Dockerfile's folder (see detect.DockerContext).
+	DockerContext string
 }
 
 // DetectRepo makes a shallow, temporary clone of repo@branch and reports what detect finds in
@@ -311,7 +317,14 @@ func (d *Deployer) detectRepo(ctx context.Context, repo, branch, root string, sn
 	if res.Det = detect.DetectApp(src, root); res.Det != nil {
 		res.Missing = detect.MissingRequirements(res.Det, exec.LookPath)
 	}
-	res.Dockerfile, res.Compose = dockerFiles(filepath.Join(src, filepath.FromSlash(root)))
+	df, cf := dockerFiles(filepath.Join(src, filepath.FromSlash(root)))
+	if df != "" {
+		res.Dockerfile = path.Join(root, df)
+		res.DockerContext = detect.DockerContext(src, res.Dockerfile)
+	}
+	if cf != "" {
+		res.Compose = path.Join(root, cf)
+	}
 	if snapshot {
 		res.Snapshot = detect.Snapshot(filepath.Join(src, filepath.FromSlash(root)))
 	}

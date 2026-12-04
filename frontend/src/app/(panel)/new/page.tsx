@@ -144,6 +144,7 @@ export default function NewProjectPage() {
     try {
       const d = (await act("/apps/detect", { repo: repo.trim(), branch: branch.trim() || "main", root_dir: dir, ai: opts.ai ? "1" : undefined })) as unknown as Detection;
       setDet(d);
+      setContainer({ file: d.docker?.file ?? "", context: d.docker?.context ?? "" });
       setRoot(d.root ?? dir);
       setBuild(d.build ?? "");
       setStart(d.start ?? "");
@@ -784,18 +785,32 @@ function DetectStep(p: {
             </Switch.Content>
           </Switch>
           <p className="text-[13px] text-muted">
-            O repositório tem {dockerHint.source === "compose" ? `o arquivo ${dockerHint.file}` : "um Dockerfile"}.
+            O repositório tem {dockerHint.source === "compose" ? `o arquivo ${dockerHint.file}` : dockerHint.file && dockerHint.file !== "Dockerfile" ? <>um Dockerfile em <code>{dockerHint.file}</code></> : "um Dockerfile"}.
             {p.container ? " Os comandos de build e início abaixo não são usados." : " Ligue para usá-lo no lugar dos comandos detectados."}
           </p>
           {p.container && (
             <>
               <DockerStatus />
               {dockerHint.source === "dockerfile" && (
-                <TextField name="container_port" type="number" value={p.opts.port} onChange={(v) => p.setOpts({ port: v })}>
-                  <Label>Porta do projeto no contêiner (opcional)</Label>
-                  <Input inputMode="numeric" />
-                  <Description>Em branco, o painel usa a do EXPOSE do Dockerfile.</Description>
-                </TextField>
+                <>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <TextField name="dockerfile" value={p.opts.file} onChange={(v) => p.setOpts({ file: v })}>
+                      <Label>Dockerfile</Label>
+                      <Input className="mono" placeholder="Dockerfile" />
+                      <Description>Caminho a partir da raiz do repositório.</Description>
+                    </TextField>
+                    <TextField name="docker_context" value={p.opts.context} onChange={(v) => p.setOpts({ context: v })}>
+                      <Label>Pasta do build</Label>
+                      <Input className="mono" placeholder="." />
+                      <Description>O que o Dockerfile pode copiar. &quot;.&quot; é o repositório todo.</Description>
+                    </TextField>
+                  </div>
+                  <TextField name="container_port" type="number" value={p.opts.port} onChange={(v) => p.setOpts({ port: v })}>
+                    <Label>Porta do projeto no contêiner (opcional)</Label>
+                    <Input inputMode="numeric" />
+                    <Description>Em branco, o painel usa a do EXPOSE do Dockerfile.</Description>
+                  </TextField>
+                </>
               )}
               <ContainerAdvanced o={p.opts} set={p.setOpts} remote={p.remote} />
             </>

@@ -57,7 +57,7 @@ export type Detection = {
   env_vars?: EnvVarHint[] | null;
   error?: string;
   ai?: boolean;
-  docker?: { runtime: string; source: string; file?: string; message: string };
+  docker?: { runtime: string; source: string; file?: string; context?: string; message: string };
 };
 
 export type TemplateInfo = { id: string; name: string; category: string; summary: string };
@@ -135,6 +135,8 @@ export type AppDetail = AppInfo & {
   autoscale: { enabled: boolean; min: number; max: number; cpu: number; mem: number; out_cd: number; in_cd: number };
   source?: string;
   container_port?: number;
+  dockerfile?: string; // source=dockerfile: path from the repository root ("" = Dockerfile)
+  docker_context?: string; // source=dockerfile: build context from the repository root ("" = the root)
   strategy?: string;
   active_release?: number;
   badge: string;

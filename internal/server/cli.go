@@ -79,7 +79,7 @@ func (s *Server) appInfo(a store.App) cli.AppInfo {
 	if a.IsDocker() {
 		info.Runtime, info.Source, info.Image = a.Runtime, a.Docker.Source, a.Docker.Image
 		info.ContainerPort, info.Strategy = a.Docker.ContainerPort, cmp.Or(a.Docker.Strategy, store.DockerStrategyBlueGreen)
-		info.Dockerfile, info.BuildSecrets = a.Docker.Dockerfile, a.Docker.BuildSecrets
+		info.Dockerfile, info.DockerContext, info.BuildSecrets = a.Docker.Dockerfile, a.Docker.Context, a.Docker.BuildSecrets
 		info.ComposeFile, info.ComposeInline = a.Docker.ComposeFile, a.Docker.ComposeInline != ""
 		info.ComposeService, info.ComposePort = a.Docker.ComposeService, a.Docker.ComposePort
 		for _, p := range a.Docker.Publish {

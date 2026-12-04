@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"os/exec"
+	"path"
 	"strings"
 	"time"
 
@@ -130,9 +131,13 @@ func writeJSONStatus(w http.ResponseWriter, code int, v any) {
 
 // dockerHint is the "run it in Docker" suggestion of the detection.
 type dockerHint struct {
-	Runtime string `json:"runtime"`        // always "docker"
-	Source  string `json:"source"`         // dockerfile | compose
-	File    string `json:"file,omitempty"` // the file found at the top of the project folder
+	Runtime string `json:"runtime"` // always "docker"
+	Source  string `json:"source"`  // dockerfile | compose
+	// File is the file found at the top of the project folder, relative to the repository
+	// ("apps/api/Dockerfile" in a monorepo): a Docker app's paths start at the repository root.
+	File string `json:"file,omitempty"`
+	// Context is the build context that Dockerfile was written for ("." = the repository root).
+	Context string `json:"context,omitempty"`
 	Message string `json:"message"`
 }
 
@@ -142,9 +147,16 @@ type dockerHint struct {
 func hintDocker(res deploy.RepoDetection) *dockerHint {
 	var h *dockerHint
 	switch {
-	case res.Dockerfile != "":
-		h = &dockerHint{Runtime: "docker", Source: "dockerfile", File: res.Dockerfile,
+	case res.Dockerfile == "Dockerfile":
+		h = &dockerHint{Runtime: "docker", Source: "dockerfile", File: res.Dockerfile, Context: ".",
 			Message: "O repositório tem um Dockerfile: crie a aplicação em Docker com a origem Dockerfile para construir a imagem dele."}
+	case res.Dockerfile != "":
+		where := "a pasta " + path.Dir(res.Dockerfile)
+		if res.DockerContext == "." {
+			where = "a raiz do repositório"
+		}
+		h = &dockerHint{Runtime: "docker", Source: "dockerfile", File: res.Dockerfile, Context: cmp.Or(res.DockerContext, "."),
+			Message: "O repositório tem um Dockerfile em " + res.Dockerfile + " (o build usa " + where + "): crie a aplicação em Docker com a origem Dockerfile para construir a imagem dele."}
 	case res.Compose != "":
 		h = &dockerHint{Runtime: "docker", Source: "compose", File: res.Compose,
 			Message: "O repositório tem um arquivo " + res.Compose + ": ele descreve uma pilha Docker Compose."}

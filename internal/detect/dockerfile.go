@@ -244,6 +244,11 @@ func firstVersion(s string) (major, minor int, ok bool) {
 
 var serverDeps = []string{"next", "nuxt", "express", "fastify", "koa", "hono", "@hono/node-server", "@nestjs/core", "@sveltejs/kit", "@remix-run/node", "@remix-run/serve", "hapi", "@hapi/hapi", "restify", "astro"}
 
+// DefaultNodeMajor is the Node.js line of a generated Dockerfile when the project pins none. It
+// matches nodeenv.DefaultVersion (a test in deploy checks it), so a project behaves the same
+// natively and in a container: Node 24 runs TypeScript with no build step, 22 needs a flag.
+const DefaultNodeMajor = 24
+
 func (g *gen) nodeMajor(engines string) int {
 	for _, d := range []string{g.dir, g.root} {
 		for _, f := range []string{".nvmrc", ".node-version"} {
@@ -256,11 +261,11 @@ func (g *gen) nodeMajor(engines string) int {
 	}
 	if maj, _, ok := firstVersion(engines); ok && maj >= 16 && maj <= 30 {
 		if strings.Contains(engines, ">") { // ">=18" is satisfied by the current LTS
-			return max(maj, 22)
+			return max(maj, DefaultNodeMajor)
 		}
 		return maj
 	}
-	return 22
+	return DefaultNodeMajor
 }
 
 func (g *gen) node() (*DockerPlan, error) {
@@ -334,7 +339,7 @@ func (g *gen) node() (*DockerPlan, error) {
 	case workspace:
 		g.w("COPY --chown=node:node . /app/")
 		g.w("RUN %s%s", mount, det.Build)
-		g.notes = append(g.notes, det.Notes...)
+		g.notes = append(g.notes, det.Notes...) // here, so a workspace SPA keeps them too
 	default:
 		files := []string{g.src("package.json")}
 		for _, l := range lockFiles {
@@ -366,7 +371,9 @@ func (g *gen) node() (*DockerPlan, error) {
 	if g.o.Start != "" {
 		start = g.o.Start
 	}
-	g.notes = append(g.notes, det.Notes...)
+	if !workspace || g.o.Build != "" { // the workspace case above already added them
+		g.notes = append(g.notes, det.Notes...)
+	}
 	g.w("ENV NODE_ENV=production")
 	port := cmpOr(det.Port, 3000)
 	g.w("EXPOSE %d", cmpOr(g.o.Port, port))

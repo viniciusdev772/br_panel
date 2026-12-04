@@ -4,10 +4,13 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/viniciusdev772/br_panel/internal/detect"
 	"github.com/viniciusdev772/br_panel/internal/docker/dockertest"
+	"github.com/viniciusdev772/br_panel/internal/nodeenv"
 	"github.com/viniciusdev772/br_panel/internal/settings"
 	"github.com/viniciusdev772/br_panel/internal/store"
 )
@@ -36,7 +39,7 @@ func TestAutoSourceGeneratesDockerfileAndBuildsIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(df), "FROM mirror.gcr.io/library/node:22-slim") || !strings.Contains(string(df), "npm ci") {
+	if !strings.Contains(string(df), "FROM mirror.gcr.io/library/node:24-slim") || !strings.Contains(string(df), "npm ci") {
 		t.Errorf("Dockerfile gerado:\n%s", df)
 	}
 	if ig, err := os.ReadFile(filepath.Join(src, "Dockerfile.brpanel.dockerignore")); err != nil || !strings.Contains(string(ig), "node_modules") {
@@ -163,24 +166,43 @@ func TestDetectRepoReportsDockerfileAndComposeFiles(t *testing.T) {
 	if err := os.WriteFile(outside, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// A monorepo app whose Dockerfile copies the root lockfile (zapleads): the paths must start at
+	// the repository root, which is where a Docker app's build runs.
+	mono := map[string]string{"package.json": `{"workspaces":["apps/*"]}`, "package-lock.json": "{}",
+		"apps/api/package.json": `{"name":"api"}`, "apps/web/package.json": `{"name":"web"}`,
+		"apps/api/Dockerfile":  "FROM node:24-slim\nCOPY package.json package-lock.json ./\nCOPY apps/api apps/api\n",
+		"apps/web/Dockerfile":  "FROM node:24-slim\nCOPY package.json ./\nCOPY . .\n",
+		"apps/web/compose.yml": "services: {}"}
 	for _, c := range []struct {
 		name         string
 		files, links map[string]string
+		root         string
 		dockerfile   string
+		context      string
 		compose      string
 	}{
-		{"só Dockerfile", map[string]string{"package.json": `{}`, "Dockerfile": "FROM x"}, nil, "Dockerfile", ""},
-		{"compose", map[string]string{"package.json": `{}`, "docker-compose.yml": "services: {}"}, nil, "", "docker-compose.yml"},
-		{"nada", map[string]string{"package.json": `{}`}, nil, "", ""},
-		{"atalho não conta", map[string]string{"package.json": `{}`}, map[string]string{"Dockerfile": outside}, "", ""},
+		{"só Dockerfile", map[string]string{"package.json": `{}`, "Dockerfile": "FROM x"}, nil, "", "Dockerfile", ".", ""},
+		{"compose", map[string]string{"package.json": `{}`, "docker-compose.yml": "services: {}"}, nil, "", "", "", "docker-compose.yml"},
+		{"nada", map[string]string{"package.json": `{}`}, nil, "", "", "", ""},
+		{"atalho não conta", map[string]string{"package.json": `{}`}, map[string]string{"Dockerfile": outside}, "", "", "", ""},
+		{"monorepo: Dockerfile para o repositório todo", mono, nil, "apps/api", "apps/api/Dockerfile", ".", ""},
+		{"monorepo: Dockerfile para a própria pasta", mono, nil, "apps/web", "apps/web/Dockerfile", "apps/web", "apps/web/compose.yml"},
 	} {
 		repo := gitRepo(t, c.files, c.links)
-		res, err := d.DetectRepo(context.Background(), repo, "main", "")
+		res, err := d.DetectRepo(context.Background(), repo, "main", c.root)
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
-		if res.Dockerfile != c.dockerfile || res.Compose != c.compose {
-			t.Errorf("%s: Dockerfile=%q Compose=%q", c.name, res.Dockerfile, res.Compose)
+		if res.Dockerfile != c.dockerfile || res.DockerContext != c.context || res.Compose != c.compose {
+			t.Errorf("%s: Dockerfile=%q contexto=%q Compose=%q", c.name, res.Dockerfile, res.DockerContext, res.Compose)
 		}
+	}
+}
+
+// The generated Dockerfile and the native runtime must use the same Node.js line, or a project
+// that runs natively (TypeScript with no build, on Node 24) breaks in a container.
+func TestGeneratedDockerfileNodeMatchesNative(t *testing.T) {
+	if got := strconv.Itoa(detect.DefaultNodeMajor); got != nodeenv.DefaultVersion {
+		t.Errorf("detect.DefaultNodeMajor = %s, nodeenv.DefaultVersion = %s", got, nodeenv.DefaultVersion)
 	}
 }

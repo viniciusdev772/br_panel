@@ -20,9 +20,13 @@ export type ContainerOpts = {
   healthPath: string;
   publish: string; // extra TCP/UDP ports, one HOST:CONTAINER[/udp] per line (0.0.0.0: = open to the internet)
   publishPublic: boolean;
+  // Dockerfile or Compose file and build context, relative to the REPOSITORY: a Docker app has no
+  // project folder, so a monorepo app's Dockerfile is "apps/api/Dockerfile". Filled by the detection.
+  file: string;
+  context: string;
 };
 
-export const emptyContainer: ContainerOpts = { image: "", port: "", registry: "", hardening: "standard", caps: [], readOnly: false, healthPath: "", publish: "", publishPublic: false };
+export const emptyContainer: ContainerOpts = { image: "", port: "", registry: "", hardening: "standard", caps: [], readOnly: false, healthPath: "", publish: "", publishPublic: false, file: "", context: "" };
 
 const imageRe = /^[A-Za-z0-9][A-Za-z0-9._\-/:@]{0,254}$/;
 const capList = ["NET_RAW", "SYS_NICE", "SYS_CHROOT", "SETPCAP", "SETFCAP", "FSETID", "MKNOD", "AUDIT_WRITE", "IPC_LOCK"];
@@ -101,6 +105,11 @@ export function dockerFields(source: DockerSource, o: ContainerOpts, hasDomain: 
     f.image = o.image.trim();
     if (o.registry) f.registry = o.registry;
   }
+  if (source === "dockerfile") {
+    if (o.file.trim()) f.dockerfile = o.file.trim();
+    if (o.context.trim()) f.docker_context = o.context.trim();
+  }
+  if (source === "compose" && o.file.trim()) f.compose_file = o.file.trim();
   return f;
 }
 
