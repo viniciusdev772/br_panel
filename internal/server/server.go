@@ -75,8 +75,8 @@ type Server struct {
 	hookFails *auth.Auth // lockout counter of the deploy URLs, apart from the login one
 	notifyQ   chan store.Event
 	alertEval *alerts.Evaluator // alert rules (api_alerts.go)
-	// alertSource is where the evaluator reads metrics; nil until the metrics store is wired, and
-	// then the rules are kept but nothing is evaluated.
+	// alertSource is where the evaluator reads metrics; startAlerts defaults it to the stored
+	// points (alertsource.go) and tests may replace it.
 	alertSource alerts.Source
 	live        liveHub // one overview loop shared by the new interface's event streams
 

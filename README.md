@@ -13,7 +13,7 @@ Ele foi pensado para quem tem um servidor (uma VPS) e quer cuidar dele sem virar
 - Atualizar o site a cada vez que você salva uma mudança no GitHub.
 - Publicar vários projetos de um mesmo repositório, cada um como uma aplicação, e atualizar só os que mudaram.
 - Publicar de novo em menos tempo: o painel guarda o que já baixou e não repete trabalho quando nada mudou.
-- Acompanhar quanto de processador e de memória cada projeto usa, em gráficos das últimas 24 horas.
+- Acompanhar o servidor, os projetos, os bancos e os contêineres (processador, roubo de CPU, memória, disco e rede) em gráficos de 1 hora a 1 ano, e receber avisos por e-mail, Telegram e outros canais quando algo passar do limite, sem Prometheus nem Grafana.
 - Instalar programas prontos com um clique, como serviço do sistema ou contêiner Docker: n8n, Uptime Kuma, Gitea, Vaultwarden, Grafana, File Browser, IT Tools, Adminer, pgweb, MinIO, Umami, WordPress e Ghost.
 - Criar bancos de dados (PostgreSQL, MySQL, MongoDB e Redis) e ligá-los aos seus projetos; os quatro também em contêiner Docker, sem instalar nada no servidor. Escolha a versão (PostgreSQL 14 a 18, Valkey ou Redis), ligue extensões (pgvector, PostGIS…), crie usuários extras, clone um banco, libere o acesso externo só para certos IPs, use pooler de conexões (PgBouncer) e recupere um PostgreSQL até uma data e hora.
 - Guardar arquivos importantes e fazer cópias de segurança, manuais ou agendadas.

@@ -111,7 +111,7 @@ func TestFiresAfterDurationAndResolves(t *testing.T) {
 		t.Fatalf("esperava 1 alerta e 1 aviso: %d, %d", len(open), len(h.out))
 	}
 	m := h.out[0].ev
-	if m.Topic != TopicFiring || m.Level != "warn" || !strings.Contains(m.Message, "CPU alta") || !strings.Contains(m.Message, "95.0%") || !strings.Contains(m.Message, "https://painel.example.com/servers/") {
+	if m.Topic != TopicFiring || m.Level != "warn" || !strings.Contains(m.Message, "CPU alta") || !strings.Contains(m.Message, "95.0%") || !strings.Contains(m.Message, "https://painel.example.com/servers/local/") {
 		t.Errorf("mensagem: %+v", m)
 	}
 

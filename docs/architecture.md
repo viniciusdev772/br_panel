@@ -14,7 +14,8 @@ O BR Panel é um único binário Go (`cmd/brpanel`) que gerencia aplicações co
 | `internal/volume` | Volumes das aplicações: `tar.gz` (criar e extrair, com opção de manter uid/gid numéricos para apps Docker) e arquivos de backup, sem programa externo |
 | `internal/nginx` | Vhosts reverse-proxy, `nginx -t` com rollback, certbot (webroot) |
 | `internal/systemd` | Renderiza units; `systemctl`, `journalctl`; status do serviço |
-| `internal/monitor` | Amostrador de CPU/RAM por cgroup v2 → SQLite |
+| `internal/monitor` | Coleta de métricas a cada 15 s (servidor, apps, bancos, contêineres, outros servidores) → pontos em camadas no SQLite; nomes e unidades em `names.go` |
+| `internal/alerts` | Regras de alerta (15 padrão), avaliador a cada 30 s, estado (dispara, repete, resolve) e histórico; lê as métricas por uma interface `Source` e envia por `notify` (só `store` e `notify`) |
 | `internal/sysinfo` | Leitura de cgroup v2 e `/proc` (RAM, carga, disco, uptime) |
 | `internal/cloudflare` | Registro DNS A do domínio da app via API Token da Cloudflare (só biblioteca padrão) |
 | `internal/mailserver` | Servidor de e-mail do modelo Stalwart: configura e lê o servidor pela API de gestão (só por endereço interno), caixas e registros de DNS (usa só `validate`) |
@@ -44,7 +45,7 @@ graph LR
   cmd[cmd/brpanel] --> server
   cmd --> store
   server --> cron & cloudflare & nodeenv & dbengine & deploy & monitor & auth & settings & store & githubapp & nginx & detect & systemd & sysinfo & validate & volume & web
-  server --> docker & notify & s3 & secretbox
+  server --> docker & notify & s3 & secretbox & alerts
   deploy --> cron & cloudflare & nodeenv & detect & nginx & githubapp & settings & store & systemd & validate & execx & dbengine & volume
   deploy --> docker
   deploy --> node
@@ -54,7 +55,8 @@ graph LR
   agent --> cluster & node & validate & docker & detect
   cmd --> agent & secretbox
   dbengine --> settings & store & systemd & validate & execx & docker
-  monitor --> store & sysinfo & systemd
+  monitor --> store & sysinfo & systemd & node
+  alerts --> store & notify
   monitor --> docker
   nginx --> settings & execx
   volume --> stdlib[Biblioteca padrão]
@@ -141,7 +143,13 @@ O checkout `<data>/apps/<app>/src` é reaproveitado (`git fetch --depth 1` + `re
 **Tamanho e limpeza:** `Cache.Items` soma os arquivos por ferramenta (guardado por 30 s: as telas consultam a cada poucos segundos). `Prune(dias)` apaga arquivos cujo último uso (o maior entre mtime e atime) é mais velho que o limite e as pastas que ficaram vazias; `Clear` esvazia tudo. As duas recusam quando há deploy em andamento (`Deployer.Busy`). O tamanho aparece em **Configurações > Cache de builds**, em `/api/cache`, em `/api/overview` (`cache`) e em `brpanel status`.
 
 ### Monitoramento
-`monitor.Run` lê a cada 15 s `cpu.stat` e `memory.current` (menos `inactive_file`) de `/sys/fs/cgroup/system.slice/brpanel-<app>.service` e grava em `metrics` (24 h). A UI consulta `/apps/{name}/metrics` e `/api/overview`.
+**Coleta.** `monitor.Run` amostra a cada 15 s: o servidor local (`/proc` e `statfs` por `sysinfo`: CPU por modo, inclusive roubo, carga, memória, swap, PSI, rede por interface, disco por dispositivo, sistemas de arquivos reais por ponto de montagem), cada app ou banco (cgroup v2 de `brpanel-<nome>.service`, ou o cgroup do contêiner, com rede lida em `/proc/<pid>/net/dev`) e os contêineres do Docker (total, sem saúde, sem teste de saúde, reiniciados na última hora). Os outros servidores são amostrados pelo agente: `node.Node.HostMetrics` chama `GET /v1/hostmetrics` pelo túnel (`node/hostmetrics.go`, `agent/hostmetrics.go`), e o agente devolve as taxas já calculadas a partir do pedido anterior (a primeira resposta depois que ele inicia não as tem). Os nomes e as unidades ficam em `monitor/names.go` (`UnitOf`, `KnownHostMetric`); alvos: `host:local`, `host:<servidor>`, `app:<nome>`, `db:<nome>`.
+
+**Armazenamento.** As tabelas `series` (alvo, nome, label) e `points` (série, camada, instante; valores em centésimos, inteiros) guardam média e máximo em quatro camadas: 15 s por 24 h, 1 min por 7 dias, 5 min por 30 dias e 1 h por 365 dias. A compactação roda a cada minuto (`Store.CompactPoints`) e a limpeza apaga cada camada no seu prazo. A leitura (`Window`, `QuerySeries`, `SeriesTargets`, `LatestSamples`) escolhe a camada mais fina que cobre o período, com no máximo 720 pontos por série. A tabela antiga `metrics` continua (24 h): o autoscale e `/apps/{name}/metrics` leem dela.
+
+**Leitura.** `server/api_metrics.go`: `GET /api/v1/metrics/targets` (valores mais recentes de cada alvo em `now`; séries com label saem como `nome|label`, por exemplo `fs.used|/` e `net.rx|eth0`; sem label, `fs.used` e `fs.total` são os da raiz; mais `load.percore` e `uptime`; o objeto `fleet` soma os servidores: online/total, CPU média, memória, disco, rede, contêineres e o mais quente), `GET /api/v1/metrics` (séries de um alvo) e `GET /api/v1/metrics/compare` (uma série por servidor, app ou banco). `GET /metrics` (formato Prometheus) responde só a `Authorization: Bearer brp_…`.
+
+**Alertas** (`internal/alerts`, `server/api_alerts.go`, `server/alertsource.go`). O avaliador roda a cada 30 s sobre as regras guardadas (`store.AlertRule`, 15 padrão criadas por `EnsureDefaults`) e lê as séries pela interface `Source`, que o `server` implementa sobre o armazenamento de pontos (`alertSource`): `Window` (a camada mais fina que cobre o período; a previsão de disco usa 24 h) e `Targets` (servidores com último contato, apps, bancos e montagens). As porcentagens `fs.pct`, `mem.avail_pct`, `swap.pct` e `mem.limit_pct` são calculadas pelo avaliador a partir de bytes. A regra dispara depois de `for_seconds`, avisa ao disparar e ao resolver, e repete a cada 6 h (1 h nos críticos); o histórico fica no banco. O envio usa os canais de `notify` (Telegram, Discord, Slack, ntfy, webhook e e-mail SMTP); a mensagem inclui o link da tela (`/servers/<nome>/`, `/apps/<nome>/`, `/databases/<nome>/`).
 
 ### Templates
 
@@ -197,6 +205,16 @@ O modelo `stalwart` roda o Stalwart em contêiner, com as portas 25, 465, 587 e 
 | `GET /api/v1/templates` | sessão | catálogo completo dos modelos (perguntas, endereços extras, versões, bancos existentes) |
 | `GET /api/v1/new-project` | sessão | Assistente "Novo projeto" (`/new/`): GitHub App configurado?, base do endereço automático (`<ip>.sslip.io`, vazia sem IP público) e nomes já usados por apps e bancos. A criação continua em `POST /apps` |
 | `GET /api/v1/servers` | sessão | Este servidor e os outros, com estado (ligado/sem contato) e uso de CPU, memória e disco; convites pendentes; `wg_mode`, latência do túnel, handshake do WireGuard por par (`direct`/`hub`) e estado do firewall (`firewall{applied,backend,ports,warning,error}`) |
+| `GET /monitoring/`, `GET /monitoring/alerts/`, `GET /servers/<nome>/` | — (cada tela pede a sessão) | Telas Monitoramento, Alertas e o servidor (modelo `servers/_`; `local` é este servidor) |
+| `GET /api/v1/metrics/targets` | sessão ou token `brp_` | Alvos (`host:*`, `app:*`, `db:*`) com `now` (chaves `nome\|label` para séries rotuladas) e `fleet` (soma dos servidores) |
+| `GET /api/v1/metrics?target=…&names=a,b&range=1h\|6h\|24h\|7d\|30d\|1y` (ou `from`/`to`) | sessão ou token `brp_` | Séries `{name, label, unit, points:[[ts, média, máximo]]}`; até 720 pontos por série; nomes desconhecidos são ignorados |
+| `GET /api/v1/metrics/compare?kind=host\|app\|db&name=…&label=…&server=…&range=…` | sessão ou token `brp_` | A mesma métrica de cada servidor, app ou banco, uma série por alvo |
+| `GET /metrics` | só token `brp_` (`Authorization: Bearer`) | Valores mais recentes no formato Prometheus (`brpanel_<métrica>{target,label}`); a sessão do navegador não basta |
+| `GET /api/v1/alerts` | sessão ou token `brp_` | `{active, history}` (100 itens): `{id, rule_id, rule_name, severity, target, metric, label, value, threshold, started, resolved, message}` |
+| `GET /api/v1/alerts/rules` | sessão ou token `brp_` | `{rules, channels}` (regras com `builtin`; canais só com id, nome e tipo) |
+| `POST /alerts/rules` | sessão+CSRF | Cria ou edita (`id`) uma regra; em edição só muda o que foi enviado |
+| `POST /alerts/rules/{id}/{delete\|toggle}`, `POST /alerts/rules/defaults` | sessão+CSRF | Remove ou liga/desliga uma regra; restaura as 15 regras padrão |
+| `POST /notify` (`type=email`: `host`, `port`, `user`, `password`, `from`, `to`, `tls=starttls\|tls\|none`, `private`) | sessão+CSRF | Canal de e-mail (SMTP); a senha é selada |
 | `POST /servers/invites/{name}/revoke` | sessão+CSRF | Revoga os convites pendentes do servidor |
 | `POST /servers/{name}/docker-install` | sessão+CSRF | Instala o Docker Engine no servidor pelo agente; texto em fluxo terminando em `[ok]` ou `[erro]` (409 sem contato ou com outra instalação em andamento) |
 | `GET /api/v1/servers/{name}/docker` | sessão | `{contact, present, version, error}`: se o servidor tem Docker (ping pelo agente) |
@@ -211,7 +229,7 @@ O modelo `stalwart` roda o Stalwart em contêiner, com as portas 25, 465, 587 e 
 | `POST /adopt` (porta dos agentes) | convite | Adota um BR Panel existente (`brpanel cluster join`): apps systemd e Docker, modelos, bancos, pastas guardadas, tarefas, domínios extras, senha de acesso, manutenção e destinos de backup (`AdoptRequest`); `dry_run:true` devolve `{name, roots}` sem gastar o convite; conflitos devolvem 409 sem gastar o convite |
 | `POST /renew` (porta dos agentes) | certificado cliente válido e registrado | Renova o certificado do agente (chave nova gerada no servidor) |
 | Porta dos agentes (`cluster_port`, padrão 7443, TLS 1.3) | convite / certificado cliente | `GET /agent/install.sh`, `GET /agent/brpanel-agent?arch=` (outra arquitetura: baixa `brpanel-linux-<arch>` da release, SHA-256 conferido, em cache), `POST /join` (convite + CSR), `GET /tunnel` (upgrade para yamux; só com certificado da CA e impressão digital conhecida) |
-| UDP `wg_port` (padrão 51820) | chave WireGuard | Rede privada `10.77.0.0/24` em estrela com centro neste servidor; pelo túnel o painel também usa as rotas do agente `/v1/exec` (fluxo + trailer `X-Exec-Error`), `/v1/file/mkdir`, `/v1/file/removeall`, `/v1/user`, `/v1/project`, `/v1/wireguard` (modo estrela ou malha), `/v1/wireguard/status` (handshakes e tráfego), `/v1/firewall` (política só de números), `/v1/ports` (portas em escuta), `/v1/packages` (lista fechada), `/v1/runtime` (`node`, `python`, `go`), `/v1/cache` (`ensure`, `info`, `prune`, `clear`), `/v1/volume/prepare`, `/v1/volume/swap`, `/v1/volume/archive` (tar.gz + trailers `X-Volume-Sum`/`X-Volume-Error`), `/v1/volume/extract`, `/v1/mount/file`, `/v1/mount/point`, `/v1/mount/bind`, `/v1/docker/prepare`, `/v1/docker/build`, `/v1/docker/compose`, `/v1/docker/compose/out`, `/v1/docker/version`, `/v1/docker/install`, `/v1/docker/probe`, `/v1/mail/probe` (porta 25 de saída: o corpo só nomeia `gmail`, `outlook` ou `control587`), `/v1/agent/update` (com rollback em 90 s) e o proxy `/docker/…`. Units aceitas pelo agente (`unitRe`): `brpanel-*`, `brpanelr<k>-*`, `brpaneldb-*`, `brpaneldbfw-*` e `brpanelfwd-*.service|socket`; o repasse `brpanelfwdw-<banco>` é do servidor principal e não passa pelo agente |
+| UDP `wg_port` (padrão 51820) | chave WireGuard | Rede privada `10.77.0.0/24` em estrela com centro neste servidor; pelo túnel o painel também usa as rotas do agente `/v1/exec` (fluxo + trailer `X-Exec-Error`), `/v1/file/mkdir`, `/v1/file/removeall`, `/v1/user`, `/v1/project`, `/v1/wireguard` (modo estrela ou malha), `/v1/wireguard/status` (handshakes e tráfego), `/v1/firewall` (política só de números), `/v1/ports` (portas em escuta), `/v1/packages` (lista fechada), `/v1/runtime` (`node`, `python`, `go`), `/v1/cache` (`ensure`, `info`, `prune`, `clear`), `/v1/volume/prepare`, `/v1/volume/swap`, `/v1/volume/archive` (tar.gz + trailers `X-Volume-Sum`/`X-Volume-Error`), `/v1/volume/extract`, `/v1/mount/file`, `/v1/mount/point`, `/v1/mount/bind`, `/v1/docker/prepare`, `/v1/docker/build`, `/v1/docker/compose`, `/v1/docker/compose/out`, `/v1/docker/version`, `/v1/docker/install`, `/v1/docker/probe`, `/v1/hostmetrics` (uma leitura do servidor com as taxas calculadas pelo agente: CPU por modo, memória, carga, PSI, rede, disco e sistemas de arquivos; só leitura, sem entrada do chamador), `/v1/mail/probe` (porta 25 de saída: o corpo só nomeia `gmail`, `outlook` ou `control587`), `/v1/agent/update` (com rollback em 90 s) e o proxy `/docker/…`. Units aceitas pelo agente (`unitRe`): `brpanel-*`, `brpanelr<k>-*`, `brpaneldb-*`, `brpaneldbfw-*` e `brpanelfwd-*.service|socket`; o repasse `brpanelfwdw-<banco>` é do servidor principal e não passa pelo agente |
 | `GET /api/v1/session` | — | painel configurado?, sessão aberta?, usuário e token CSRF |
 | `GET /api/v1/events[?app=NOME]` | sessão | fluxo SSE com `overview` (só quando muda, um laço para todas as abas, até 32 fluxos) e `log` do deploy da app |
 | `GET /api/apps`, `GET /api/apps/{name}`, `GET /api/databases` | sessão | JSON das aplicações e bancos (sem senhas de banco nem hashes); usados pela CLI |

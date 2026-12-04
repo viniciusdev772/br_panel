@@ -619,7 +619,7 @@ func (e *Evaluator) link(target, name string) string {
 	case "db":
 		return " Veja: " + base + "/databases/" + name + "/"
 	}
-	return " Veja: " + base + "/servers/"
+	return " Veja: " + base + "/servers/" + name + "/"
 }
 
 func format(metric string, v float64) string {

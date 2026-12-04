@@ -27,6 +27,9 @@ func (s *Server) startAlerts(ctx context.Context) {
 	if err := alerts.EnsureDefaults(s.store); err != nil {
 		log.Printf("alertas: criando regras padrão: %v", err)
 	}
+	if s.alertSource == nil {
+		s.alertSource = alertSource{s}
+	}
 	ev := &alerts.Evaluator{Store: s.store, Source: s.alertSource, Certs: certLister{s}, Send: s.sendAlert,
 		BaseURL: func() string {
 			if d := s.settings().PanelDomain; d != "" {

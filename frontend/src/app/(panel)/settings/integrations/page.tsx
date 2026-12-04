@@ -178,7 +178,7 @@ function AddChannel({ open, onClose, onAdded }: { open: boolean; onClose: () => 
   const [topics, setTopics] = useState<string[]>([]);
   const [apps, setApps] = useState("");
   const a = useAction();
-  // E-mail (SMTP): the password travels as `token` like the other secrets; the form fields below are the contract with the backend.
+  // E-mail (SMTP): POST /notify takes host, port, user, password, from, to, tls (starttls|tls|none) and private (internal/server/notify.go).
   const [smtp, setSmtp] = useState({ host: "", port: "587", user: "", from: "", to: "", tls: "starttls" });
   const isMail = kind === "email";
   const wantsURL = kind !== "telegram" && !isMail;
@@ -188,8 +188,8 @@ function AddChannel({ open, onClose, onAdded }: { open: boolean; onClose: () => 
   };
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const mail = isMail ? { smtp_host: smtp.host, smtp_port: smtp.port, smtp_user: smtp.user, smtp_from: smtp.from, smtp_to: smtp.to, smtp_tls: smtp.tls } : {};
-    const ok = await a.run(() => act("/notify", { name, kind, url: wantsURL ? url : "", token, chat: kind === "telegram" ? chat : "", private: priv && (kind === "ntfy" || kind === "webhook"), topics, apps, ...mail }), "Canal criado. Use Testar para ver a mensagem chegar.");
+    const mail = isMail ? { host: smtp.host, port: smtp.port, user: smtp.user, password: token, from: smtp.from, to: smtp.to, tls: smtp.tls } : {};
+    const ok = await a.run(() => act("/notify", { name, kind, url: wantsURL ? url : "", token: isMail ? "" : token, chat: kind === "telegram" ? chat : "", private: priv && (kind === "ntfy" || kind === "webhook" || isMail), topics, apps, ...mail }), "Canal criado. Use Testar para ver a mensagem chegar.");
     if (ok) {
       onAdded();
       setName("");
@@ -246,7 +246,13 @@ function AddChannel({ open, onClose, onAdded }: { open: boolean; onClose: () => 
                     <Field label="Servidor de e-mail (SMTP)" value={smtp.host} onChange={(v) => setSmtp((o) => ({ ...o, host: v }))} placeholder="smtp.exemplo.com" required />
                     <Field label="Porta" type="number" value={smtp.port} onChange={(v) => setSmtp((o) => ({ ...o, port: v }))} required />
                   </div>
-                  <Select value={smtp.tls} onChange={(k) => setSmtp((o) => ({ ...o, tls: String(k), port: k === "implicit" ? "465" : k === "starttls" ? "587" : o.port }))}>
+                  <Select
+                    value={smtp.tls}
+                    onChange={(k) => {
+                      setSmtp((o) => ({ ...o, tls: String(k), port: k === "tls" ? "465" : k === "starttls" ? "587" : o.port }));
+                      if (k === "none") setPriv(true); // the backend refuses no-TLS unless the server is marked private
+                    }}
+                  >
                     <Label>Segurança da conexão</Label>
                     <Select.Trigger>
                       <Select.Value />
@@ -257,7 +263,7 @@ function AddChannel({ open, onClose, onAdded }: { open: boolean; onClose: () => 
                         {(
                           [
                             ["starttls", "STARTTLS (porta 587)"],
-                            ["implicit", "TLS direto (porta 465)"],
+                            ["tls", "TLS direto (porta 465)"],
                             ["none", "Sem criptografia (só rede privada)"],
                           ] as const
                         ).map(([id, text]) => (
@@ -307,13 +313,13 @@ function AddChannel({ open, onClose, onAdded }: { open: boolean; onClose: () => 
                     </fieldset>
                     <Field label="Só destes projetos ou bancos" value={apps} onChange={setApps} hint="Nomes separados por vírgula. Vazio = todos." />
                     {kind === "ntfy" && <Field label="Token do tópico (se for protegido)" type="password" value={token} onChange={setToken} />}
-                    {(kind === "ntfy" || kind === "webhook") && (
+                    {(kind === "ntfy" || kind === "webhook" || isMail) && (
                       <Checkbox isSelected={priv} onChange={setPriv}>
                         <Checkbox.Content>
                           <Checkbox.Control>
                             <Checkbox.Indicator />
                           </Checkbox.Control>
-                          Servidor meu, em rede privada (aceita http e endereços internos)
+                          Servidor meu, em rede privada (aceita endereços internos{isMail ? " e conexão sem criptografia" : " e http"})
                         </Checkbox.Content>
                       </Checkbox>
                     )}
