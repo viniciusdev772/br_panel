@@ -372,12 +372,32 @@ ALTER TABLE databases ADD COLUMN version TEXT NOT NULL DEFAULT '';
 ALTER TABLE databases ADD COLUMN extensions TEXT NOT NULL DEFAULT '';
 ALTER TABLE databases ADD COLUMN memory_mb INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE databases ADD COLUMN cpu_percent INTEGER NOT NULL DEFAULT 0;
+`, `
+CREATE TABLE series (
+	id     INTEGER PRIMARY KEY,
+	target TEXT NOT NULL,
+	name   TEXT NOT NULL,
+	label  TEXT NOT NULL DEFAULT '',
+	UNIQUE (target, name, label)
+);
+CREATE TABLE points (
+	series INTEGER NOT NULL,
+	tier   INTEGER NOT NULL,
+	ts     INTEGER NOT NULL,
+	avg    INTEGER NOT NULL, -- value x 100: integers are 2-6 bytes on disk, a REAL is always 8
+	max    INTEGER NOT NULL,
+	PRIMARY KEY (series, tier, ts)
+) WITHOUT ROWID;
 `}
 
 // Store is the panel's SQLite database: settings and apps.
 type Store struct {
 	db  *sql.DB
 	box atomic.Pointer[secretbox.Box] // seals registry passwords and release env; nil until UseKey
+
+	seriesIDs   sync.Map   // "target\x00name\x00label" -> series id (points.go)
+	compactMu   sync.Mutex // CompactPoints (points.go)
+	compactedTo [TierCount]int64
 
 	subMu  sync.RWMutex
 	subs   []chan Event // one queue per Subscribe, see AddEventT
@@ -575,6 +595,9 @@ func (s *Store) Delete(name string) error {
 		return err
 	}
 	defer tx.Rollback()
+	if err := s.deleteTargetPoints(tx, "app:"+name); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(`DELETE FROM metrics WHERE app = ?`, name); err != nil {
 		return err
 	}
@@ -912,6 +935,9 @@ func (s *Store) DeleteDatabase(name string) error {
 		return err
 	}
 	defer tx.Rollback()
+	if err := s.deleteTargetPoints(tx, "db:"+name); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(`DELETE FROM metrics WHERE app = ?`, "db:"+name); err != nil {
 		return err
 	}
