@@ -120,11 +120,8 @@ func (e mysqlEngine) restore(ctx context.Context, r runner, inst Instance, b any
 
 func (e mysqlEngine) setPassword(ctx context.Context, r runner, inst Instance, b any, newPassword string) error {
 	sql := fmt.Sprintf("ALTER USER '%s'@'%%' IDENTIFIED BY '%s'", inst.Username, newPassword)
-	if r.rn != nil { // on another server the new password goes on stdin, not in argv
-		_, err := r.outStdin(ctx, e.env(inst), strings.NewReader(sql+";\n"), b.(mysqlBins).client, e.clientArgs(inst)...)
-		return err
-	}
-	_, err := r.out(ctx, e.env(inst), b.(mysqlBins).client, e.clientArgs(inst, "-e", sql)...)
+	// The new password goes on stdin, never in argv (readable through /proc by local accounts).
+	_, err := r.outStdin(ctx, e.env(inst), strings.NewReader(sql+";\n"), b.(mysqlBins).client, e.clientArgs(inst)...)
 	return err
 }
 
