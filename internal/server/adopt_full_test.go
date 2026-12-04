@@ -201,6 +201,29 @@ func TestAdoptRefusesHostileAndConflicting(t *testing.T) {
 		}, "só apps Docker"},
 		{"versão com imagem maliciosa", func(b *cluster.AdoptBundle) { b.Apps[2].Releases[0].Image = "a b;c" }, "versão 1"},
 		{"segredo de publicação inválido", func(b *cluster.AdoptBundle) { b.Apps[0].DeployTok = "xyz" }, "segredo da URL"},
+		// Fields the form never takes or validates per source: none is recorded unchecked.
+		{"dispositivo do servidor", func(b *cluster.AdoptBundle) {
+			b.Apps[2].Docker = rawOf(t, store.DockerSpec{Source: "image", Image: "nginx:alpine", Registry: "meureg", Devices: []string{"/dev/sda"}})
+		}, "dispositivo"},
+		{"Dockerfile fora do código", func(b *cluster.AdoptBundle) {
+			b.Apps[2].Docker = rawOf(t, store.DockerSpec{Source: "image", Image: "nginx:alpine", Registry: "meureg", Dockerfile: "../../etc/shadow"})
+		}, "Dockerfile"},
+		{"target que vira opção", func(b *cluster.AdoptBundle) {
+			b.Apps[2].Docker = rawOf(t, store.DockerSpec{Source: "image", Image: "nginx:alpine", Registry: "meureg", Target: "--output=/x"})
+		}, "target"},
+		{"pasta do certificado sobre o socket", func(b *cluster.AdoptBundle) {
+			b.Apps[2].Docker = rawOf(t, store.DockerSpec{Source: "image", Image: "nginx:alpine", Registry: "meureg", TLSDir: "/var/run/docker.sock"})
+		}, "pasta do certificado"},
+		{"versão com dispositivo na fotografia", func(b *cluster.AdoptBundle) {
+			b.Apps[2].Releases[0].Snapshot = rawOf(t, store.ReleaseSnapshot{Spec: store.DockerSpec{Source: "image", Devices: []string{"/dev/sda"}}})
+		}, "versão 1"},
+		{"versão com capacidade proibida na fotografia", func(b *cluster.AdoptBundle) {
+			b.Apps[2].Releases[0].Snapshot = rawOf(t, store.ReleaseSnapshot{Spec: store.DockerSpec{Source: "image", CapAdd: []string{"SYS_ADMIN"}}})
+		}, "versão 1"},
+		{"destino de backup nos metadados da nuvem", func(b *cluster.AdoptBundle) { b.Targets[0].Endpoint = "http://169.254.169.254" }, "destino de backup nuvem"},
+		{"destino de backup no próprio servidor", func(b *cluster.AdoptBundle) { b.Targets[0].Endpoint = "http://localhost:9000" }, "destino de backup nuvem"},
+		{"destino de backup em loopback IPv6", func(b *cluster.AdoptBundle) { b.Targets[0].Endpoint = "http://[::1]:9000" }, "destino de backup nuvem"},
+		{"tipo de projeto com quebra de linha", func(b *cluster.AdoptBundle) { b.Apps[0].Kind = "Node\nx" }, "tipo de projeto"},
 	}
 	for _, tc := range cases {
 		b := fullBundle(t, unit)

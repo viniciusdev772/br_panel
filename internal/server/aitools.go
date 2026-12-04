@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/viniciusdev772/br_panel/internal/ai"
@@ -130,47 +131,68 @@ func (s *Server) aiRun(ctx context.Context, name string, args json.RawMessage, a
 	return out
 }
 
-// projectDir is the folder of an app's code, checked: the name must exist and the folder must not
-// be reached through a link (the repository is not trusted and the panel reads it as root).
-func (s *Server) projectDir(app string) (string, error) {
+// openProject opens the checkout of an app for reading. The repository is not trusted, the app
+// user can change it at any moment and the panel reads it as root, so everything goes through an
+// os.Root on the checkout: no path, link or race can make a read leave that folder. base is the
+// app's own folder inside it ("." or the monorepo folder) and src the checkout on disk. The caller
+// closes root.
+func (s *Server) openProject(app string) (root *os.Root, src, base string, err error) {
 	if err := validate.Name(app); err != nil {
-		return "", err
+		return nil, "", "", err
 	}
 	a, ok := s.store.Get(app)
 	if !ok {
-		return "", fmt.Errorf("aplicação %q não encontrada (veja apps_list)", app)
+		return nil, "", "", fmt.Errorf("aplicação %q não encontrada (veja apps_list)", app)
 	}
-	dir := s.dep.ProjectDir(a)
-	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
-		return "", fmt.Errorf("o código de %q ainda não foi baixado (faça um deploy)", app)
+	missing := fmt.Errorf("o código de %q ainda não foi baixado (faça um deploy)", app)
+	src = s.dep.Paths.SrcDir(a.Name)
+	if fi, err := os.Lstat(src); err != nil || !fi.IsDir() {
+		return nil, "", "", missing
 	}
-	return dir, nil
+	if root, err = os.OpenRoot(src); err != nil {
+		return nil, "", "", missing
+	}
+	// The monorepo folder is part of the repository too: a link there (apps/web -> /etc) must not
+	// become the base of the reads.
+	if base, err = insideRoot(root, ".", a.RootDir); err == nil {
+		var fi os.FileInfo
+		if fi, err = root.Lstat(base); err == nil && !fi.IsDir() {
+			err = missing
+		}
+	}
+	if err != nil {
+		_ = root.Close()
+		return nil, "", "", missing
+	}
+	return root, src, base, nil
 }
 
-// inside resolves rel within dir and refuses anything that leaves it, including through links.
-func inside(dir, rel string) (string, error) {
+// insideRoot resolves rel within the folder base of root and returns the path relative to root.
+// It refuses absolute paths, "..", and any symbolic link on the way, even one that stays inside:
+// a link named notes.txt must not be a way to read .env.
+func insideRoot(root *os.Root, base, rel string) (string, error) {
 	rel = filepath.ToSlash(strings.TrimSpace(rel))
-	if rel == "" {
-		return dir, nil
-	}
 	if strings.HasPrefix(rel, "/") || strings.Contains(rel, "\x00") || filepath.IsAbs(rel) {
 		return "", fmt.Errorf("use um caminho relativo à pasta do código")
 	}
+	cur := base
 	for _, part := range strings.Split(rel, "/") {
-		if part == ".." {
+		switch part {
+		case "", ".":
+			continue
+		case "..":
 			return "", fmt.Errorf("caminho fora da pasta do código")
 		}
+		cur = filepath.Join(cur, part)
+		fi, err := root.Lstat(cur)
+		if err != nil {
+			return "", fmt.Errorf("%q não existe", rel)
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("%q passa por um link simbólico, que o assistente não segue", rel)
+		}
 	}
-	full := filepath.Join(dir, filepath.FromSlash(rel))
-	realDir, err1 := filepath.EvalSymlinks(dir)
-	realFull, err2 := filepath.EvalSymlinks(full)
-	if err1 != nil || err2 != nil {
-		return "", fmt.Errorf("%q não existe", rel)
-	}
-	if realFull != realDir && !strings.HasPrefix(realFull, realDir+string(filepath.Separator)) {
-		return "", fmt.Errorf("caminho fora da pasta do código")
-	}
-	return realFull, nil
+	return cur, nil
 }
 
 // secretName reports files the assistant must never read: they hold credentials.
@@ -189,18 +211,20 @@ func secretName(name string) bool {
 }
 
 func (s *Server) toolRepoTree(app, rel string) (string, error) {
-	dir, err := s.projectDir(app)
+	root, src, base, err := s.openProject(app)
 	if err != nil {
 		return "", err
 	}
-	base, err := inside(dir, rel)
+	defer root.Close()
+	dir, err := insideRoot(root, base, rel)
 	if err != nil {
 		return "", err
 	}
-	if fi, err := os.Stat(base); err != nil || !fi.IsDir() {
+	if fi, err := root.Lstat(dir); err != nil || !fi.IsDir() {
 		return "", fmt.Errorf("%q não é uma pasta", rel)
 	}
-	lines, _, cut := detect.Tree(base, aiTreeLimit, aiTreeDepth)
+	// Tree skips every link and returns names only, never content.
+	lines, _, cut := detect.Tree(filepath.Join(src, dir), aiTreeLimit, aiTreeDepth)
 	if len(lines) == 0 {
 		return "(pasta vazia)", nil
 	}
@@ -212,29 +236,32 @@ func (s *Server) toolRepoTree(app, rel string) (string, error) {
 }
 
 func (s *Server) toolRepoRead(app, rel string) (string, error) {
-	dir, err := s.projectDir(app)
-	if err != nil {
-		return "", err
-	}
 	if strings.TrimSpace(rel) == "" {
 		return "", fmt.Errorf("informe o caminho do arquivo")
 	}
-	if secretName(rel) {
+	if secretName(strings.TrimSpace(rel)) {
 		return "", fmt.Errorf("este arquivo pode conter segredos e não é lido pelo assistente")
 	}
-	full, err := inside(dir, rel)
+	root, _, base, err := s.openProject(app)
 	if err != nil {
 		return "", err
 	}
-	fi, err := os.Stat(full)
-	if err != nil || !fi.Mode().IsRegular() {
+	defer root.Close()
+	full, err := insideRoot(root, base, rel)
+	if err != nil {
+		return "", err
+	}
+	// Opened through the root (a link swapped in after the check still cannot leave the checkout)
+	// and without blocking (a FIFO in the repository must not hang the request); what was opened
+	// is what gets checked.
+	f, err := root.OpenFile(full, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
 		return "", fmt.Errorf("%q não é um arquivo", rel)
 	}
-	f, err := os.Open(full)
-	if err != nil {
-		return "", err
-	}
 	defer f.Close()
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		return "", fmt.Errorf("%q não é um arquivo", rel)
+	}
 	buf, _ := io.ReadAll(io.LimitReader(f, aiReadCap+1))
 	if strings.IndexByte(string(buf), 0) >= 0 {
 		return "", fmt.Errorf("arquivo binário")

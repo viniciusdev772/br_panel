@@ -45,6 +45,14 @@ func New(email, token string) *Client {
 	return &Client{Token: token, Email: strings.TrimSpace(email), Base: apiBase}
 }
 
+// noRedirect is the default HTTP client. The API never redirects, and following one would send
+// X-Auth-Key (a Global API Key, which net/http does not strip like Authorization) to another host.
+var noRedirect = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+// idRe is the shape of the zone and record ids the API returns (32 hex characters today). They
+// go into request paths, so anything else is refused instead of trusted.
+var idRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
 func (c *Client) isGlobalKey() bool { return GlobalKeyRe.MatchString(c.Token) }
 
 // Check makes one cheap authenticated read, so a wrong credential is reported when it is
@@ -100,7 +108,7 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 	}
 	hc := c.HTTP
 	if hc == nil {
-		hc = http.DefaultClient
+		hc = noRedirect
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
@@ -154,6 +162,9 @@ func (c *Client) zoneID(ctx context.Context, domain string) (string, error) {
 			return "", err
 		}
 		if len(zones) > 0 {
+			if !idRe.MatchString(zones[0].ID) {
+				return "", errors.New("cloudflare: identificador de zona inesperado na resposta")
+			}
 			return zones[0].ID, nil
 		}
 	}
@@ -194,6 +205,8 @@ func (c *Client) EnsureA(ctx context.Context, domain, ip string) (string, error)
 		return "criado", c.do(ctx, http.MethodPost, "/zones/"+zone+"/dns_records", want, nil)
 	case recs[0].Content == ip:
 		return "já estava correto", nil
+	case !idRe.MatchString(recs[0].ID):
+		return "", errors.New("cloudflare: identificador de registro inesperado na resposta")
 	default:
 		want.Proxied = recs[0].Proxied // keep the user's orange-cloud choice
 		return "atualizado", c.do(ctx, http.MethodPut, "/zones/"+zone+"/dns_records/"+recs[0].ID, want, nil)

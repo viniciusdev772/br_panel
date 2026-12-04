@@ -73,7 +73,8 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		s.setupError(w, r, http.StatusTooManyRequests, "Muitas tentativas. Aguarde um minuto.")
 		return
 	}
-	if !auth.ConstEqual(strings.TrimSpace(r.PostFormValue("token")), s.setupToken) {
+	// An empty token is never a credential: without one announced, nobody may claim the panel.
+	if s.setupToken == "" || !auth.ConstEqual(strings.TrimSpace(r.PostFormValue("token")), s.setupToken) {
 		s.auth.Fail(ip)
 		s.setupError(w, r, http.StatusForbidden, "Código de instalação inválido. Ele aparece na tela do terminal onde o painel foi instalado.")
 		return

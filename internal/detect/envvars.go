@@ -108,7 +108,7 @@ func EnvVars(dir, root string) []EnvVar {
 			return nil
 		}
 		files++
-		f, err := os.Open(p)
+		f, err := openRegular(filepath.Dir(p), name)
 		if err != nil {
 			return nil
 		}

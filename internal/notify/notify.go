@@ -198,11 +198,38 @@ func refusePrivate(_, address string, _ syscall.RawConn) error {
 	if err != nil {
 		return err
 	}
-	ip = ip.Unmap()
-	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
+	if internalAddr(ip) {
 		return errors.New("endereço de rede privada não permitido para este canal")
 	}
 	return nil
+}
+
+// reservedNets are ranges that are not the public internet and that netip's own predicates do not
+// cover: carrier-grade NAT (what cloud providers and Tailscale use for internal addresses), "this
+// network", the IETF protocol and benchmark blocks, the reserved class E with broadcast, and the
+// IPv6 prefixes that carry an IPv4 address inside (NAT64, 6to4, Teredo), which would otherwise
+// reach a private IPv4 through a gateway.
+var reservedNets = func() []netip.Prefix {
+	var out []netip.Prefix
+	for _, s := range []string{"0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "198.18.0.0/15", "240.0.0.0/4",
+		"64:ff9b::/96", "64:ff9b:1::/48", "2002::/16", "2001::/32"} {
+		out = append(out, netip.MustParsePrefix(s))
+	}
+	return out
+}()
+
+// internalAddr reports whether ip is anything but a public unicast address.
+func internalAddr(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	if !ip.IsValid() || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
+		return true
+	}
+	for _, p := range reservedNets {
+		if p.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 // sameHostRedirect follows at most 3 redirects, and only to the same host over the same or a

@@ -12,6 +12,11 @@ func ownerOf(path string) (owner, bool) {
 	if err != nil {
 		return owner{}, false
 	}
+	return ownerOfInfo(info)
+}
+
+// ownerOfInfo reads the owner out of a FileInfo (of Stat, Lstat or an open file).
+func ownerOfInfo(info os.FileInfo) (owner, bool) {
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
 		return owner{}, false

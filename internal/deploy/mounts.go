@@ -90,6 +90,7 @@ func (d *Deployer) prepareMounts(ctx context.Context, a store.App) (mountSetup, 
 			}
 		}
 		target := mo.Target
+		var terr error
 		if !filepath.IsAbs(target) {
 			target = filepath.Join(src, target)
 			// The checkout belongs to the repository: a committed symlink would make root
@@ -97,9 +98,14 @@ func (d *Deployer) prepareMounts(ctx context.Context, a store.App) (mountSetup, 
 			if err := noSymlinks(src, target); err != nil {
 				return m, fmt.Errorf("montagem %q: %w", mo.Name, err)
 			}
+			// And the app may be running while this happens: the creation itself cannot leave the
+			// app's folder even if a folder turns into a link after the check above.
+			terr = makeMountTargetIn(d.Paths.AppDir(a.Name), target, mo.Kind == store.MountFile)
+		} else {
+			terr = makeMountTarget(target, mo.Kind == store.MountFile)
 		}
-		if err := makeMountTarget(target, mo.Kind == store.MountFile); err != nil {
-			return m, fmt.Errorf("montagem %q: %w", mo.Name, err)
+		if terr != nil {
+			return m, fmt.Errorf("montagem %q: %w", mo.Name, terr)
 		}
 		if mo.Kind == store.MountFile {
 			m.ReadOnly = append(m.ReadOnly, source+":"+target)

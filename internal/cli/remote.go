@@ -58,7 +58,88 @@ func saveConfig(c config) error {
 		return err
 	}
 	b, _ := json.Marshal(c)
-	return os.WriteFile(p, b, 0o600) // the token is a password: owner only (Windows keeps it in the user profile)
+	if err := os.WriteFile(p, b, 0o600); err != nil { // the token is a password: owner only (Windows keeps it in the user profile)
+		return err
+	}
+	// WriteFile keeps the mode of a file that already existed (an older login, a copied config).
+	return os.Chmod(p, 0o600)
+}
+
+// termSafe is what Run prints through when the output is a terminal. App names, log lines and
+// error texts come from the server, and logs come from whatever the apps print: an escape sequence
+// in them could rewrite the screen (hide a line, fake an "OK:"), set the window title or, on some
+// terminals, answer back as if typed. Colours (SGR) pass; every other control character is dropped.
+// Output that is piped or redirected is left byte for byte.
+type termSafe struct {
+	w    io.Writer
+	pend []byte // an unfinished sequence at the end of the last write
+}
+
+func (t *termSafe) Write(p []byte) (int, error) {
+	data := append(t.pend, p...)
+	t.pend = nil
+	out := make([]byte, 0, len(data))
+	for i := 0; i < len(data); {
+		b := data[i]
+		switch {
+		case b == 0x1b:
+			k := i + 1
+			if k < len(data) && data[k] != '[' {
+				i++ // not a CSI sequence: only the ESC goes, the rest is plain text
+				continue
+			}
+			for k++; k < len(data) && (data[k] == ';' || data[k] >= '0' && data[k] <= '9'); k++ {
+			}
+			switch {
+			case k >= len(data) && k-i <= 32:
+				t.pend = append([]byte{}, data[i:]...)
+				i = len(data)
+			case k < len(data) && data[k] == 'm':
+				out = append(out, data[i:k+1]...)
+				i = k + 1
+			default:
+				i++
+			}
+		case b == 0xc2: // U+0080..U+009F, the 8-bit controls (CSI is U+009B), as UTF-8
+			switch {
+			case i+1 >= len(data):
+				t.pend = []byte{b}
+				i++
+			case data[i+1] >= 0x80 && data[i+1] <= 0x9f:
+				i += 2
+			default:
+				out = append(out, b)
+				i++
+			}
+		case b == '\r': // kept only as part of a line ending: alone it overwrites the line
+			switch {
+			case i+1 >= len(data):
+				t.pend = []byte{b}
+			case data[i+1] == '\n':
+				out = append(out, b)
+			}
+			i++
+		case b < 0x20 && b != '\n' && b != '\t', b == 0x7f:
+			i++
+		default:
+			out = append(out, b)
+			i++
+		}
+	}
+	if _, err := t.w.Write(out); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+// forTerminal wraps w in termSafe when it is a terminal.
+func forTerminal(w io.Writer) io.Writer {
+	if f, ok := w.(*os.File); ok {
+		if st, err := f.Stat(); err == nil && st.Mode()&os.ModeCharDevice != 0 {
+			return &termSafe{w: w}
+		}
+	}
+	return w
 }
 
 // bearerRT adds the access token to every request.

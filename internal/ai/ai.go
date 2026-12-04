@@ -67,7 +67,11 @@ func New(format, baseURL, key, model string) (Provider, error) {
 	if model == "" || baseURL == "" {
 		return nil, errors.New("a IA não está configurada (modelo e endereço)")
 	}
-	e := endpoint{base: strings.TrimRight(baseURL, "/"), key: key, model: model, hc: &http.Client{}}
+	// No redirects: Go only drops Authorization when a redirect changes host, so the x-api-key of
+	// the Messages format, and the whole conversation in the body of a 307/308, would follow the
+	// redirect to wherever it points. An API root never needs one.
+	hc := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	e := endpoint{base: strings.TrimRight(baseURL, "/"), key: key, model: model, hc: hc}
 	switch format {
 	case FormatChat, "":
 		return chat{e}, nil
@@ -128,8 +132,12 @@ func (e endpoint) stream(ctx context.Context, path string, body obj, hdr map[str
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return fmt.Errorf("a IA respondeu %d: %s", resp.StatusCode, apiError(raw))
 	}
-	return sse(resp.Body, fn)
+	return sse(io.LimitReader(resp.Body, maxStream), fn)
 }
+
+// maxStream bounds what is read from one answer: the adapters keep the text and the tool
+// arguments in memory, and the endpoint is somebody else's server.
+const maxStream = 16 << 20
 
 // apiError pulls the message out of the error bodies of all three APIs.
 func apiError(raw []byte) string {

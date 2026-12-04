@@ -177,6 +177,9 @@ func (c *Client) write(ctx context.Context, zone, id string, rec record) error {
 	if id == "" {
 		return c.do(ctx, http.MethodPost, "/zones/"+zone+"/dns_records", rec, nil)
 	}
+	if !idRe.MatchString(id) {
+		return errors.New("cloudflare: identificador de registro inesperado na resposta")
+	}
 	return c.do(ctx, http.MethodPut, "/zones/"+zone+"/dns_records/"+id, rec, nil)
 }
 

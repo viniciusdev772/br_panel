@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"os"
 	"os/exec"
@@ -524,7 +525,12 @@ func (d *Deployer) deploy(ctx context.Context, a store.App, log io.Writer, opts 
 	if err := os.MkdirAll(appDir, 0o755); err != nil {
 		return err
 	}
-	if d.Settings().AppUser != "" {
+	if a.IsDocker() {
+		// Only the checkout is the apps' account's: see sealAppDir.
+		if err := d.sealAppDir(a.Name); err != nil {
+			return err
+		}
+	} else if d.Settings().AppUser != "" {
 		if err := chownTo(ctx, d.Settings().AppUser, appDir); err != nil {
 			return err
 		}
@@ -646,6 +652,12 @@ func (d *Deployer) fetchGit(ctx context.Context, a store.App, appDir, src string
 	}
 
 	if _, err := os.Stat(src); os.IsNotExist(err) {
+		if a.IsDocker() {
+			// apps/<app> is the panel's for a container app: git gets an empty folder of its own.
+			if err := d.makeCheckoutDir(src); err != nil {
+				return err
+			}
+		}
 		return d.run(ctx, log, appDir, gitEnv, "git", "clone", "--depth", "1", "--branch", a.Branch, "--", a.Repo, src)
 	}
 	if err := d.run(ctx, log, src, gitEnv, "git", "fetch", "--depth", "1", "origin", a.Branch); err != nil {
@@ -672,27 +684,62 @@ func (d *Deployer) cleanApp(name string, log io.Writer) {
 
 // writeTemplateFiles lays the template's own files over the project folder. They are rewritten on
 // every deploy; what the build installed next to them (node_modules, a downloaded binary) stays.
-func (d *Deployer) writeTemplateFiles(ctx context.Context, t templates.Template, src string, log io.Writer) error {
+func (d *Deployer) writeTemplateFiles(_ context.Context, t templates.Template, src string, log io.Writer) error {
 	fmt.Fprintf(log, "template %s: gravando %d arquivo(s)\n", t.Name, len(t.Files))
-	if err := os.MkdirAll(src, 0o755); err != nil {
+	// The project folder belongs to the apps' account, and the app that runs there (third-party
+	// software) can plant a link under any of these names: a plain write followed by a chown would
+	// overwrite the link's target and hand it to that account. Everything goes through an os.Root of
+	// the app's folder (nothing leaves it), each file is created anew and the owner is set without
+	// following links.
+	if err := os.MkdirAll(filepath.Dir(src), 0o755); err != nil {
 		return err
 	}
-	paths := []string{src}
-	for name, content := range t.Files {
-		p := filepath.Join(src, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			return err
-		}
-		if err := writeFile(p, content, 0o644); err != nil {
-			return err
-		}
-		paths = append(paths, p)
+	root, err := os.OpenRoot(filepath.Dir(src))
+	if err != nil {
+		return err
 	}
-	if user := d.Settings().AppUser; user != "" {
-		for _, p := range paths {
-			if err := chownTo(ctx, user, p); err != nil {
-				return err
-			}
+	defer root.Close()
+	uid, gid, chown, err := d.appIDs()
+	if err != nil {
+		return err
+	}
+	own := func(rel string) error {
+		if !chown {
+			return nil
+		}
+		return root.Lchown(rel, uid, gid)
+	}
+	base := filepath.Base(src)
+	if err := root.MkdirAll(base, 0o755); err != nil {
+		return fmt.Errorf("pasta do template: %w", err)
+	}
+	if err := own(base); err != nil {
+		return err
+	}
+	for name, content := range t.Files {
+		if !filepath.IsLocal(filepath.FromSlash(name)) {
+			return fmt.Errorf("arquivo de template inválido: %q", name)
+		}
+		rel := filepath.Join(base, filepath.FromSlash(name))
+		if err := root.MkdirAll(filepath.Dir(rel), 0o755); err != nil {
+			return fmt.Errorf("arquivo de template %s: %w", name, err)
+		}
+		if err := root.Remove(rel); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("arquivo de template %s: %w", name, err)
+		}
+		f, err := root.OpenFile(rel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if err != nil {
+			return fmt.Errorf("arquivo de template %s: %w", name, err)
+		}
+		_, werr := io.WriteString(f, content)
+		if cerr := f.Close(); werr == nil {
+			werr = cerr
+		}
+		if werr != nil {
+			return fmt.Errorf("arquivo de template %s: %w", name, werr)
+		}
+		if err := own(rel); err != nil {
+			return err
 		}
 	}
 	return nil

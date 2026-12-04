@@ -352,7 +352,7 @@ func describe(repo, d string) Candidate {
 			DevDependencies map[string]string `json:"devDependencies"`
 		}
 		_ = json.Unmarshal([]byte(readSmall(dir, "package.json")), &pkg)
-		c.Name = pkg.Name
+		c.Name = clipText(pkg.Name, 100)
 		app := pkg.Scripts["start"] != ""
 		for _, f := range webFrameworks {
 			if _, ok := pkg.Dependencies[f]; ok {
@@ -367,7 +367,7 @@ func describe(repo, d string) Candidate {
 		c.Kind, c.Deployable = "Android/Java/Flutter", false // built elsewhere: there is nothing to run as a service
 	case exists(dir, "go.mod"):
 		if m := goModuleRe.FindStringSubmatch(readSmall(dir, "go.mod")); m != nil {
-			c.Name = m[1]
+			c.Name = clipText(m[1], 100)
 		}
 		c.Deployable = hasRootMain(dir) || isDir(dir, "cmd")
 	case exists(dir, "Cargo.toml"):

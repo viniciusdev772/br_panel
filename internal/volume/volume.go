@@ -16,12 +16,13 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
 // Archive writes the contents of dir (not dir itself) to w as tar.gz. Directories, regular files
 // and symbolic links are stored; links are never followed, and a file swapped for a link while the
-// archive is being written is skipped, because the archive runs as root over a folder the app
+// archive is being written is refused, because the archive runs as root over a folder the app
 // controls.
 func Archive(dir string, w io.Writer) error { return archive(dir, w, false) }
 
@@ -30,25 +31,39 @@ func Archive(dir string, w io.Writer) error { return archive(dir, w, false) }
 // host, so a backup that zeroed it would hand the files to root on restore.
 func ArchiveNumeric(dir string, w io.Writer) error { return archive(dir, w, true) }
 
+// archive reads everything through an os.Root. The app (or the root of a container) owns the
+// folder and may be running: with plain paths it could swap a directory for a link to /etc after
+// the walk listed it, and the backup, made as root, would then carry files of the host that a
+// restore hands back to the app. An os.Root refuses every lookup that leaves dir.
 func archive(dir string, w io.Writer, numeric bool) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
 	gz := gzip.NewWriter(w)
 	tw := tar.NewWriter(gz)
-	err := filepath.WalkDir(dir, func(p string, de fs.DirEntry, err error) error {
+	err = fs.WalkDir(root.FS(), ".", func(p string, de fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		rel, err := filepath.Rel(dir, p)
-		if err != nil || rel == "." {
-			return err
+		if p == "." {
+			return nil
 		}
-		info, err := de.Info()
+		name := filepath.FromSlash(p)
+		info, err := root.Lstat(name)
 		if err != nil {
 			return err
+		}
+		// The walk decided to descend (or not) from the listing; an entry that changed kind since
+		// then would be stored as one thing and walked as another.
+		if de.IsDir() != info.IsDir() {
+			return fmt.Errorf("%s mudou durante o backup", p)
 		}
 		link := ""
 		switch {
 		case info.Mode()&fs.ModeSymlink != 0:
-			if link, err = os.Readlink(p); err != nil {
+			if link, err = root.Readlink(name); err != nil {
 				return err
 			}
 		case !info.Mode().IsRegular() && !info.IsDir():
@@ -58,7 +73,7 @@ func archive(dir string, w io.Writer, numeric bool) error {
 		if err != nil {
 			return err
 		}
-		hdr.Name = filepath.ToSlash(rel)
+		hdr.Name = p
 		if info.IsDir() {
 			hdr.Name += "/"
 		}
@@ -72,7 +87,8 @@ func archive(dir string, w io.Writer, numeric bool) error {
 		if !info.Mode().IsRegular() {
 			return nil
 		}
-		f, err := os.Open(p)
+		// O_NONBLOCK: a file swapped for a named pipe must fail the check below, not hang the open.
+		f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 		if err != nil {
 			return err
 		}
@@ -80,7 +96,7 @@ func archive(dir string, w io.Writer, numeric bool) error {
 		// descriptors before the walk ended.
 		if st, err := f.Stat(); err != nil || !os.SameFile(info, st) {
 			_ = f.Close()
-			return fmt.Errorf("%s mudou durante o backup", rel)
+			return fmt.Errorf("%s mudou durante o backup", p)
 		}
 		_, cerr := io.CopyN(tw, f, hdr.Size)
 		if err := errors.Join(cerr, f.Close()); err != nil {
@@ -98,8 +114,10 @@ func archive(dir string, w io.Writer, numeric bool) error {
 }
 
 // Extract unpacks a tar.gz made by Archive into dir, which must already exist. Entries that try to
-// leave dir, hard links and special files are refused. Symbolic links are created last, so no
-// entry can be written through a link.
+// leave dir, hard links and special files are refused. Symbolic links are created last, and every
+// write goes through an os.Root, so no entry can be written through a link: neither one that was
+// already in the folder nor one the archive itself brought (a link "a" to /etc followed by an
+// entry "a/b").
 func Extract(r io.Reader, dir string) error { return extract(r, dir, false) }
 
 // ExtractNumeric is Extract that also gives every entry (symbolic links included) the uid/gid
@@ -113,6 +131,11 @@ func extract(r io.Reader, dir string, numeric bool) error {
 		return fmt.Errorf("não é um backup válido: %w", err)
 	}
 	defer gz.Close()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
 	tr := tar.NewReader(gz)
 	type link struct {
 		path, target string
@@ -128,34 +151,33 @@ func extract(r io.Reader, dir string, numeric bool) error {
 		if err != nil {
 			return err
 		}
-		rel, err := safeName(hdr.Name)
+		p, err := safeName(hdr.Name)
 		if err != nil {
 			return err
 		}
-		if rel == "" {
+		if p == "" {
 			continue
 		}
-		p, err := safeJoin(dir, rel)
-		if err != nil {
+		if err := noLinks(root, p); err != nil {
 			return err
 		}
 		mode := fs.FileMode(hdr.Mode).Perm()
 		switch hdr.Typeflag {
 		case tar.TypeDir:
-			if err := os.MkdirAll(p, 0o700); err != nil {
+			if err := root.MkdirAll(p, 0o700); err != nil {
 				return err
 			}
 			if numeric {
-				if err := os.Lchown(p, hdr.Uid, hdr.Gid); err != nil {
+				if err := root.Lchown(p, hdr.Uid, hdr.Gid); err != nil {
 					return err
 				}
 			}
 			dirs[p] = mode
 		case tar.TypeReg:
-			if err := mkParents(dir, filepath.Dir(p), numeric, hdr.Uid, hdr.Gid); err != nil {
+			if err := mkParents(root, filepath.Dir(p), numeric, hdr.Uid, hdr.Gid); err != nil {
 				return err
 			}
-			f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+			f, err := root.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 			if err != nil {
 				return err
 			}
@@ -163,9 +185,9 @@ func extract(r io.Reader, dir string, numeric bool) error {
 			// chown before chmod: changing the owner clears the setuid/setgid bits.
 			var oerr error
 			if numeric {
-				oerr = os.Lchown(p, hdr.Uid, hdr.Gid)
+				oerr = root.Lchown(p, hdr.Uid, hdr.Gid)
 			}
-			if err := errors.Join(cerr, f.Close(), oerr, os.Chmod(p, mode)); err != nil {
+			if err := errors.Join(cerr, f.Close(), oerr, root.Chmod(p, mode)); err != nil {
 				return err
 			}
 		case tar.TypeSymlink:
@@ -175,14 +197,19 @@ func extract(r io.Reader, dir string, numeric bool) error {
 		}
 	}
 	for _, l := range links {
-		if err := os.MkdirAll(filepath.Dir(l.path), 0o700); err != nil {
+		// Checked again here: a link created a moment ago by this same loop may now be a parent of
+		// this one, and root (the panel) would create the entry wherever it points.
+		if err := noLinks(root, l.path); err != nil {
 			return err
 		}
-		if err := os.Symlink(l.target, l.path); err != nil {
+		if err := mkParents(root, filepath.Dir(l.path), false, 0, 0); err != nil {
+			return err
+		}
+		if err := root.Symlink(l.target, l.path); err != nil {
 			return err
 		}
 		if numeric {
-			if err := os.Lchown(l.path, l.uid, l.gid); err != nil {
+			if err := root.Lchown(l.path, l.uid, l.gid); err != nil {
 				return err
 			}
 		}
@@ -194,35 +221,35 @@ func extract(r io.Reader, dir string, numeric bool) error {
 	}
 	sort.Slice(paths, func(i, j int) bool { return len(paths[i]) > len(paths[j]) })
 	for _, p := range paths {
-		if err := os.Chmod(p, dirs[p]); err != nil {
+		if err := root.Chmod(p, dirs[p]); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// mkParents creates the missing directories between root and d (0700). In numeric mode each one
-// it creates is given the entry's uid/gid, so an archive that lists only files (made by another
-// tool) does not leave a root-owned 0700 directory the container user cannot enter. Directories
-// that already exist are left alone; an explicit directory entry in the archive still wins later.
-func mkParents(root, d string, numeric bool, uid, gid int) error {
+// mkParents creates the missing directories of d, a path relative to root (0700). In numeric mode
+// each one it creates is given the entry's uid/gid, so an archive that lists only files (made by
+// another tool) does not leave a root-owned 0700 directory the container user cannot enter.
+// Directories that already exist are left alone; an explicit directory entry in the archive still
+// wins later.
+func mkParents(root *os.Root, d string, numeric bool, uid, gid int) error {
+	if d == "." {
+		return nil
+	}
 	if !numeric {
-		return os.MkdirAll(d, 0o700)
+		return root.MkdirAll(d, 0o700)
 	}
-	rel, err := filepath.Rel(root, d)
-	if err != nil || rel == "." {
-		return err
-	}
-	cur := root
-	for _, seg := range strings.Split(rel, string(filepath.Separator)) {
+	cur := ""
+	for _, seg := range strings.Split(d, string(filepath.Separator)) {
 		cur = filepath.Join(cur, seg)
-		if _, err := os.Lstat(cur); err == nil {
+		if _, err := root.Lstat(cur); err == nil {
 			continue
 		}
-		if err := os.Mkdir(cur, 0o700); err != nil {
+		if err := root.Mkdir(cur, 0o700); err != nil {
 			return err
 		}
-		if err := os.Lchown(cur, uid, gid); err != nil {
+		if err := root.Lchown(cur, uid, gid); err != nil {
 			return err
 		}
 	}
@@ -249,24 +276,25 @@ func safeName(name string) (string, error) {
 	return rel, nil
 }
 
-// safeJoin returns dir/rel after checking that no component under dir is a symbolic link. A link
-// planted in the folder (the app controls it) would otherwise send a write made by root outside it.
-func safeJoin(dir, rel string) (string, error) {
-	p := dir
+// noLinks refuses rel when one of its components, the last included, already exists under root as
+// a symbolic link. The os.Root alone stops a link that leaves the folder; this also stops the ones
+// that stay inside, so an entry is always written where its name says.
+func noLinks(root *os.Root, rel string) error {
+	p := ""
 	for _, seg := range strings.Split(filepath.ToSlash(rel), "/") {
-		p = filepath.Join(p, filepath.FromSlash(seg))
-		fi, err := os.Lstat(p)
+		p = filepath.Join(p, seg)
+		fi, err := root.Lstat(p)
 		if os.IsNotExist(err) {
-			continue
+			return nil // nothing below a missing component exists either
 		}
 		if err != nil {
-			return "", err
+			return err
 		}
 		if fi.Mode()&fs.ModeSymlink != 0 {
-			return "", fmt.Errorf("atalho no caminho do backup: %q", seg)
+			return fmt.Errorf("atalho no caminho do backup: %q", seg)
 		}
 	}
-	return filepath.Join(dir, rel), nil
+	return nil
 }
 
 // ChownTree gives dir and everything inside it to the named system user, without following links.

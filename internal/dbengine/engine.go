@@ -183,11 +183,15 @@ func engineOf(k Kind) (engine, error) {
 //
 // For a database on another server (rn) every program runs there through the agent, always as the
 // database user and in the database's folder (rdir): see remote.go.
+//
+// root is the folder of a database of this server: the files the panel (root) reads and writes
+// below it go through os.Root, because the database user owns the subfolders (see safefile.go).
 type runner struct {
 	runUser string
 	ct      *containerRunner
 	rn      node.Node
 	rdir    string
+	root    string
 }
 
 func (r runner) command(ctx context.Context, asUser bool, env []string, name string, args ...string) *exec.Cmd {

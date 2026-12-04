@@ -149,7 +149,12 @@ func (s *Server) handleScreen(w http.ResponseWriter, r *http.Request) {
 		},
 		ModifyResponse: func(res *http.Response) error {
 			for _, k := range []string{"Set-Cookie", "X-Frame-Options", "Content-Security-Policy", "Access-Control-Allow-Origin",
-				"Access-Control-Allow-Credentials", "Strict-Transport-Security"} {
+				"Access-Control-Allow-Credentials", "Strict-Transport-Security",
+				// These act on the panel's origin whatever the sandbox says: the first would log the
+				// admin out (cookies, storage), the others would let the image set reporting and
+				// isolation rules for the panel's address.
+				"Clear-Site-Data", "Content-Security-Policy-Report-Only", "Report-To", "Reporting-Endpoints", "NEL",
+				"Cross-Origin-Opener-Policy", "Cross-Origin-Embedder-Policy", "Service-Worker-Allowed"} {
 				res.Header.Del(k)
 			}
 			// A redirect to "/x" inside the container means "/tela/<app>/<token>/x" here.

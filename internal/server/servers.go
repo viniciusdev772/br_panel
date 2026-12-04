@@ -127,10 +127,18 @@ func (s *Server) panelHost(r *http.Request) string {
 	if viaCLI(r) && !hasBearer(r) { // on the local socket Host is a placeholder, not an address
 		return ""
 	}
-	if h, _, err := net.SplitHostPort(r.Host); err == nil {
-		return h
+	// The Host header is the caller's text and ends up in a shell command (the invitation, which
+	// the SSH install runs as root): Go accepts ";", "$", "(" and quotes in it, so only a plain
+	// name or address is taken.
+	h := r.Host
+	if x, _, err := net.SplitHostPort(h); err == nil {
+		h = x
 	}
-	return r.Host
+	h = strings.TrimSuffix(strings.TrimPrefix(h, "["), "]")
+	if !sshHostRe.MatchString(h) {
+		return ""
+	}
+	return h
 }
 
 // serverView is one server on the Servidores screen.

@@ -1,6 +1,7 @@
 package detect
 
 import (
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -93,14 +94,16 @@ func Snapshot(dir string) string {
 			b.WriteString("\n(demais arquivos omitidos por tamanho)\n")
 			break
 		}
-		f, err := os.Open(filepath.Join(dir, filepath.FromSlash(p)))
+		// openRegular: the entry was a plain file when listed, but the source folder belongs to
+		// the app user, who can swap it for a link or a FIFO before this read.
+		f, err := openRegular(dir, filepath.FromSlash(p))
 		if err != nil {
 			continue
 		}
-		buf := make([]byte, snapshotFileCap+1)
-		m, _ := f.Read(buf)
+		buf, _ := io.ReadAll(io.LimitReader(f, snapshotFileCap+1))
 		_ = f.Close()
-		text := strings.ToValidUTF8(string(buf[:m]), "")
+		m := len(buf)
+		text := strings.ToValidUTF8(string(buf), "")
 		cutNote := ""
 		if m > snapshotFileCap {
 			text, cutNote = text[:snapshotFileCap], "\n… (arquivo cortado)"

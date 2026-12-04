@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/viniciusdev772/br_panel/internal/auth"
 	"github.com/viniciusdev772/br_panel/internal/nginx"
 )
 
@@ -34,7 +35,7 @@ func (s *Server) handleAPIGitHub(w http.ResponseWriter, r *http.Request) {
 	scheme, host := "http", r.Host
 	if set.PanelDomain != "" {
 		scheme, host = "https", set.PanelDomain
-	} else if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+	} else if auth.IsHTTPS(r) { // X-Forwarded-Proto only counts from the local Nginx
 		scheme = "https"
 	}
 	v := githubView{

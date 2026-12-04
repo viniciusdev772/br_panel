@@ -3,6 +3,9 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -122,5 +125,45 @@ func TestAPIAppDetailDockerAndMountPaths(t *testing.T) {
 	}
 	if len(d.Mounts) != 1 || d.Mounts[0].Host != s.dep.Paths.VolumeDir("api", "site") || d.Mounts[0].Env != "VOLUME_SITE" {
 		t.Errorf("pastas: %+v", d.Mounts)
+	}
+}
+
+// The list the overview polls never carries the variables; one app, asked by name, still does
+// (the CLI's `apps env` reads it there).
+func TestAPIAppsListHasNoEnvValues(t *testing.T) {
+	s, h := newTestServer(t)
+	c := setup(t, s, h, nil)
+	if err := s.store.Create(store.App{Name: "loja", Repo: "https://github.com/example/loja", Branch: "main", StartCmd: "x", Port: 3100, Replicas: 1,
+		Env: "API_KEY=valor-secreto-123"}); err != nil {
+		t.Fatal(err)
+	}
+	w := do(h, "GET", "/api/apps", nil, c)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"loja"`) {
+		t.Fatalf("lista: %d %s", w.Code, w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), "valor-secreto-123") {
+		t.Fatal("a lista de apps não pode levar os valores das variáveis")
+	}
+	if w := do(h, "GET", "/api/apps/loja", nil, c); !strings.Contains(w.Body.String(), "valor-secreto-123") {
+		t.Fatalf("o app pedido pelo nome leva as variáveis (apps env da CLI): %s", w.Body.String())
+	}
+}
+
+// The kind of GET /databases/install/status names a log file: a path in it must not be read.
+func TestInstallStatusRefusesPathInKind(t *testing.T) {
+	s, h := newTestServer(t)
+	c := setup(t, s, h, nil)
+	// <data>/segredo.log would be reached by kind=x/../../segredo
+	if err := os.WriteFile(filepath.Join(s.cfg.DataDir, "segredo.log"), []byte("LINHA-DE-OUTRO-LOG"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"x/../../segredo", "../segredo", "postgres/../../segredo", "oracle", ""} {
+		w := do(h, "GET", "/databases/install/status?kind="+url.QueryEscape(kind), nil, c)
+		if w.Code != http.StatusNotFound || strings.Contains(w.Body.String(), "LINHA-DE-OUTRO-LOG") {
+			t.Errorf("kind=%q: %d %s", kind, w.Code, w.Body.String())
+		}
+	}
+	if w := do(h, "GET", "/databases/install/status?kind=postgres", nil, c); w.Code != http.StatusOK {
+		t.Fatalf("um tipo conhecido responde: %d %s", w.Code, w.Body.String())
 	}
 }

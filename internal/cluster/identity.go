@@ -187,11 +187,9 @@ func (id *Identity) SignAgent(name string, csrDER []byte) ([]byte, error) {
 	return id.SignAgentFor(name, csrDER, 0)
 }
 
-// SignAgentFor is SignAgent with an explicit validity (zero means ClientCertLife).
-func (id *Identity) SignAgentFor(name string, csrDER []byte, life time.Duration) ([]byte, error) {
-	if life <= 0 {
-		life = ClientCertLife
-	}
+// parseCSR reads a certificate request and checks what SignAgentFor requires of it: its own
+// signature (the agent holds the private key) and an ed25519 key.
+func parseCSR(csrDER []byte) (*x509.CertificateRequest, error) {
 	csr, err := x509.ParseCertificateRequest(csrDER)
 	if err != nil {
 		return nil, fmt.Errorf("pedido de certificado inválido: %w", err)
@@ -201,6 +199,24 @@ func (id *Identity) SignAgentFor(name string, csrDER []byte, life time.Duration)
 	}
 	if _, ok := csr.PublicKey.(ed25519.PublicKey); !ok {
 		return nil, errors.New("o agente deve usar uma chave ed25519")
+	}
+	return csr, nil
+}
+
+// checkCSR reports whether SignAgentFor would accept the request.
+func checkCSR(csrDER []byte) error {
+	_, err := parseCSR(csrDER)
+	return err
+}
+
+// SignAgentFor is SignAgent with an explicit validity (zero means ClientCertLife).
+func (id *Identity) SignAgentFor(name string, csrDER []byte, life time.Duration) ([]byte, error) {
+	if life <= 0 {
+		life = ClientCertLife
+	}
+	csr, err := parseCSR(csrDER)
+	if err != nil {
+		return nil, err
 	}
 	now := time.Now()
 	tpl := &x509.Certificate{

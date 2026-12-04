@@ -116,7 +116,7 @@ func (d *Deployer) syncTLS(ctx context.Context, a store.App, dk *docker.Client, 
 	sum.Write(key)
 	fp := hex.EncodeToString(sum.Sum(nil))
 	hashFile := d.Paths.tlsHashFile(a.Name)
-	if old, err := os.ReadFile(hashFile); err == nil && strings.TrimSpace(string(old)) == fp && !force {
+	if old, err := readRegularFile(hashFile, maxStateBytes); err == nil && strings.TrimSpace(string(old)) == fp && !force {
 		return false, nil
 	}
 	srv := d.serverFor(a)
@@ -133,7 +133,7 @@ func (d *Deployer) syncTLS(ctx context.Context, a store.App, dk *docker.Client, 
 		}
 	}
 	if err := os.MkdirAll(filepath.Dir(hashFile), 0o750); err == nil {
-		_ = os.WriteFile(hashFile, []byte(fp+"\n"), 0o600)
+		_ = writeStateFile(hashFile, []byte(fp+"\n"), 0o600)
 	}
 	fmt.Fprintf(log, "certificado de %s entregue ao contêiner\n", a.Domain)
 	if a.Docker.TLSReload == "hup" && dk != nil {
