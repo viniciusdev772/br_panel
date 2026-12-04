@@ -3,6 +3,7 @@ package server
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -210,6 +211,7 @@ func (s *Server) handleProjectDelete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "erro ao excluir", http.StatusInternalServerError)
 		return
 	}
+	go s.dep.RemoveProjectNetwork(p.Name) // empty by now; the containers already left it
 	s.store.AddEvent("project", p.Name, "Projeto excluído")
 	http.Redirect(w, r, "/projects?msg="+url.QueryEscape("Projeto excluído."), http.StatusSeeOther)
 }
@@ -282,7 +284,13 @@ func (s *Server) formService(r *http.Request) (service, error) {
 
 func (s *Server) setServiceProject(sv service, project string) error {
 	if sv.kind == serviceApp {
-		return s.store.SetAppProject(sv.name, project)
+		if err := s.store.SetAppProject(sv.name, project); err != nil {
+			return err
+		}
+		// Running containers join the new project's network now (reached by name by their new
+		// neighbours) instead of at the next deploy; best effort, in the background.
+		go s.dep.SyncProjectNetwork(sv.name, sv.project, io.Discard)
+		return nil
 	}
 	return s.store.SetDatabaseProject(sv.name, project)
 }

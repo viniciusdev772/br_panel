@@ -28,11 +28,13 @@ O painel tem tema escuro e tema claro, e troca com um clique.
 
 ## Projetos: serviços agrupados
 
-Cada aplicação e cada banco de dados é um **serviço**. Um **projeto** junta os serviços de um mesmo sistema, como no EasyPanel: por exemplo, o site, a API e o banco de uma loja. O projeto é só uma forma de organizar: não muda como cada serviço roda, nem o endereço, nem as variáveis.
+Cada aplicação e cada banco de dados é um **serviço**. Um **projeto** junta os serviços de um mesmo sistema, como no EasyPanel: por exemplo, o site, a API e o banco de uma loja. O projeto não muda como cada serviço roda, nem o endereço, nem as variáveis; o que ele acrescenta é a rede do projeto, abaixo.
+
+- **Rede do projeto**: os serviços em contêiner (imagem, Dockerfile ou automático) do mesmo projeto e do mesmo servidor ficam numa rede só deles (`brpanel-proj-<projeto>`) e se encontram **pelo nome do serviço**, como no EasyPanel: a API chama `http://api:3000` de dentro do site, sem domínio e sem abrir porta. Entrar ou sair do projeto liga ou desliga isso na hora, sem publicar de novo. Bancos continuam pelas referências `${{banco.URL}}` nas Variáveis; serviços sem contêiner falam pelo `127.0.0.1` e a porta. A página do projeto mostra esses endereços em **Como os serviços se falam**. Pilhas Docker Compose têm a rede própria delas, e serviços em outro servidor não entram (uma rede Docker não atravessa máquinas).
 
 - Na tela **Início**, o botão **Novo projeto** cria um projeto vazio, com um nome e, se quiser, título e descrição.
 - A página do projeto mostra os serviços dele, quantos estão rodando e quantos com falha. Dali você cria um serviço novo já dentro do projeto (publicar do GitHub, programa pronto, imagem Docker ou banco) ou põe nele um serviço que já existe. Os bancos que um programa pronto cria junto entram no mesmo projeto.
-- Cada serviço fica em no máximo um projeto. Pôr um serviço em outro projeto o tira do anterior; tirar do projeto não apaga nada. Nada é reiniciado.
+- Cada serviço fica em no máximo um projeto. Pôr um serviço em outro projeto o tira do anterior; tirar do projeto não apaga nada. Nada é reiniciado; um serviço em contêiner só entra ou sai da rede do projeto.
 - Um projeto só pode ser excluído quando estiver vazio: o painel nunca apaga serviços junto com o projeto.
 
 Pela linha de comando: `brpanel projects list`, `show`, `create`, `edit`, `delete`, `add` e `remove`, e a opção `--project` em `apps create`, `dbs create` e `templates install`.

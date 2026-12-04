@@ -389,6 +389,11 @@ function StepFrame({
   backLabel?: string;
   action?: ReactNode;
 }) {
+  // The first step goes back to where the person came from: the project (?project=) or the home.
+  const [project, setProjectBack] = useState("");
+  useEffect(() => {
+    setProjectBack(projectFromURL());
+  }, []);
   return (
     <section aria-labelledby="passo" className="flex flex-col gap-6">
       <header>
@@ -405,10 +410,10 @@ function StepFrame({
             {backLabel}
           </Button>
         ) : (
-          <Link href="/" className="no-underline">
+          <Link href={project ? `/projects/${encodeURIComponent(project)}/` : "/"} className="no-underline">
             <Button variant="ghost">
               <ArrowLeft className="size-4" />
-              Início
+              {project ? "Voltar ao projeto" : "Início"}
             </Button>
           </Link>
         )}

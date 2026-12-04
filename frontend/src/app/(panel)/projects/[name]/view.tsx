@@ -11,6 +11,7 @@ import { Field } from "@/components/field";
 import { FormError } from "@/components/form-error";
 import { Done, Section, useRun } from "@/components/section";
 import { ServiceList, health } from "@/components/services";
+import { InternalAddresses } from "./internal";
 import { ApiError, act, errorText, getJSON } from "@/lib/api";
 import { useLive } from "@/lib/live";
 import {
@@ -171,6 +172,8 @@ export function ProjectView() {
           <p className="text-[13px] text-muted">Tirar do projeto não apaga nem para o serviço: ele só volta para a lista de serviços sem projeto.</p>
         </section>
       )}
+
+      {total > 0 && <InternalAddresses apps={data.apps} dbs={data.databases} />}
 
       <ProjectSettings project={data} total={total} refresh={refresh} />
 

@@ -141,6 +141,12 @@ func (d *Deployer) reconcileNode(ctx context.Context, node string) {
 					_ = dk.RemoveNetwork(ctx, n.Name)
 				}
 			}
+			// The network of a deleted project (the daemon refuses while a container is on it).
+			if p := n.Labels[labelProject]; n.Labels[labelKind] == "net" && p != "" {
+				if _, ok := d.Store.GetProject(p); !ok {
+					_ = dk.RemoveNetwork(ctx, n.Name)
+				}
+			}
 		}
 	}
 	// "*" does not cross a "/": compose images (brpanel/<app>/<service>) need their own pattern.
