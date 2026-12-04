@@ -194,6 +194,8 @@ O modelo `stalwart` roda o Stalwart em contêiner, com as portas 25, 465, 587 e 
 | `GET /integrations`, `/docker`, `/github`, `/cli`, `/apps/new`, `/ai`, `/apps/{name}/edit` | — | Endereços das páginas clássicas, que não existem mais: redirecionam (301) para `/settings/integrations/`, `/settings/docker/`, `/settings/github/`, `/settings/access/`, `/new/`, `/` e `/apps/{name}/#configuracoes` |
 | `GET /api/v1/apps/{name}` | sessão | detalhe do projeto (como acessar, pastas com o caminho no servidor e a variável, cópias, destinos, versões, tarefas, domínios com SSL, URL de CI, `docker` com a configuração do contêiner), sem valores de variáveis nem senhas |
 | `GET /api/v1/apps/{name}/secrets` | sessão | Texto das variáveis e logins secretos; `Cache-Control: no-store`, só ao mostrar |
+| `GET /api/v1/apps/{name}/screen` | sessão | Link assinado da tela de um emulador ou desktop (`templates.Screen`), válido por 12 h, com a senha do visualizador quando o modelo tem uma (`server/screen.go`) |
+| `GET /tela/{name}/{token}/…` | link assinado | Proxy da tela até a porta do contêiner (HTML, arquivos e o WebSocket do noVNC), só GET; tira prefixo, `Cookie` e `Authorization`; responde com `Content-Security-Policy: sandbox` sem `allow-same-origin` e `frame-ancestors 'self'` |
 | `GET /api/v1/database-kinds` | sessão | tipos de banco com estado de instalação, Docker e nome sugerido |
 | `GET /api/v1/databases/{name}` | sessão | detalhe do banco sem segredos (conexão, backups, repasse, destinos) |
 | `GET /api/v1/databases/{name}/secrets` | sessão | Senha, URLs de conexão e console; `Cache-Control: no-store`, chamado só ao mostrar ou copiar |

@@ -827,6 +827,29 @@ func TestContainerSpecReadOnlyAddsTmpfs(t *testing.T) {
 	}
 }
 
+// An emulator template asks for /dev/kvm and a bigger /dev/shm; a device outside the allow-list (a
+// row edited by hand in the database) stops the deploy instead of reaching the kernel.
+func TestContainerSpecEmulatorFields(t *testing.T) {
+	r := newDockerRig(t)
+	a := store.App{Name: "android", Docker: store.DockerSpec{ContainerPort: 6080, Devices: []string{"/dev/kvm"}, ShmMB: 1024}}
+	spec, err := r.d.containerSpec(a, artifact{Image: "x"}, store.Release{Seq: 1}, 0, 3400, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(spec.Devices) != 1 || spec.Devices[0] != "/dev/kvm" || spec.ShmSize != 1<<30 || !spec.Init {
+		t.Errorf("spec = %+v", spec)
+	}
+	plain, _ := r.d.containerSpec(store.App{Name: "web"}, artifact{Image: "x"}, store.Release{Seq: 1}, 0, 3401, nil, nil)
+	if !plain.Init || plain.Devices != nil || plain.ShmSize != 0 {
+		t.Errorf("app comum mudou: %+v", plain)
+	}
+	for _, bad := range []store.DockerSpec{{Devices: []string{"/dev/sda"}}, {Devices: []string{"/dev/kvm/../sda"}}, {ShmMB: 1 << 20}} {
+		if _, err := r.d.containerSpec(store.App{Name: "x", Docker: bad}, artifact{Image: "x"}, store.Release{Seq: 1}, 0, 3402, nil, nil); err == nil {
+			t.Errorf("%+v devia ser recusado", bad)
+		}
+	}
+}
+
 func TestDockerEnvResolution(t *testing.T) {
 	a := store.App{Env: "A=1\nPORT=9999", Docker: store.DockerSpec{ContainerPort: 8080}}
 	env, err := dockerEnv(a, dbContext{}, [][2]string{{"VOLUME_X", "/data"}})

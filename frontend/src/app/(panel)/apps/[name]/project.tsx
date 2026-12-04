@@ -20,6 +20,7 @@ import { MailTab } from "./mail";
 import { Overview } from "./overview";
 import { ReleasesTab } from "./releases";
 import { UsageCharts } from "./usage";
+import { ScreenTab } from "./screen";
 import { SettingsTab } from "./settings";
 
 // The project page of the new interface: header, publication progress (while it runs or after it
@@ -39,7 +40,9 @@ const tabs = [
 
 // Only apps made from the mail server template get the "E-mail" tab, right after the overview.
 const mailTab = ["email", "E-mail"] as const;
-const tabIds: string[] = [...tabs.map((t) => t[0]), mailTab[0]];
+// Emulators and remote desktops (app.screen) get the "Tela" tab, right after the overview.
+const screenTab = ["tela", "Tela"] as const;
+const tabIds: string[] = [...tabs.map((t) => t[0]), mailTab[0], screenTab[0]];
 
 export function Project() {
   const path = usePathname();
@@ -157,7 +160,7 @@ export function Project() {
           <Tabs selectedKey={tab} onSelectionChange={(k) => pick(String(k))}>
             <Tabs.ListContainer className="overflow-x-auto">
               <Tabs.List aria-label="Seções do projeto">
-                {(app.template === "stalwart" ? [tabs[0], mailTab, ...tabs.slice(1)] : tabs).map(([id, label]) => (
+                {(app.template === "stalwart" ? [tabs[0], mailTab, ...tabs.slice(1)] : app.screen ? [tabs[0], screenTab, ...tabs.slice(1)] : tabs).map(([id, label]) => (
                   <Tabs.Tab key={id} id={id} className="whitespace-nowrap">
                     {label}
                     {id === "variaveis" && app.missing_env && app.missing_env.length > 0 && <span className="ml-1.5 size-1.5 rounded-full bg-warning" aria-label="faltam variáveis" />}
@@ -172,6 +175,11 @@ export function Project() {
             <Tabs.Panel className="pt-6" id="monitoramento">
               <UsageCharts name={app.name} />
             </Tabs.Panel>
+            {app.screen && (
+              <Tabs.Panel className="pt-6" id="tela">
+                <ScreenTab app={app} />
+              </Tabs.Panel>
+            )}
             {app.template === "stalwart" && (
               <Tabs.Panel className="pt-6" id="email">
                 <MailTab app={app} />

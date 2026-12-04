@@ -5,7 +5,8 @@ export type TplField = {
   name: string; // form field name (field_<KEY>)
   label: string;
   hint?: string;
-  kind: "text" | "password" | "bool" | "database" | string;
+  kind: "text" | "password" | "bool" | "database" | "choice" | string;
+  choices?: { value: string; label: string }[]; // options of a "choice" question
   default?: string;
   min?: number;
   db_kinds?: string[];
@@ -44,6 +45,11 @@ export type Tpl = {
   public_ports?: number[]; // ports opened to the whole internet
   endpoints?: TplEndpoint[];
   fields?: TplField[];
+  needs_kvm?: boolean; // runs a virtual machine: the server needs hardware virtualization (KVM)
+  arch?: string[]; // processors the image exists for (amd64)
+  disk_gb?: number;
+  screen?: boolean; // the app page shows its screen (aba Tela)
+  screen_hint?: string;
 };
 
 export type TplCatalog = { templates: Tpl[]; categories: string[]; auto_domain: boolean };
@@ -55,5 +61,7 @@ export function tplTags(t: Tpl): string[] {
   if (!t.runtimes.includes("systemd")) tags.push("Roda em contêiner");
   else if (t.runtimes.includes("docker")) tags.push("Contêiner opcional");
   if (t.databases?.length) tags.push("Cria banco junto");
+  if (t.needs_kvm) tags.push("Precisa de KVM");
+  if (t.screen) tags.push("Tela no painel");
   return tags;
 }

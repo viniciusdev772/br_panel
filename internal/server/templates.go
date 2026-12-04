@@ -35,9 +35,17 @@ func templateInfo(t templates.Template) cli.TemplateInfo {
 	hint := t.VersionHintFor(t.DefaultRuntime())
 	info := cli.TemplateInfo{ID: t.ID, Name: t.Name, Category: t.Category, Summary: t.Summary, Description: t.Description,
 		Version: version, VersionHint: hint, Needs: t.Requires, Docs: t.Docs, After: t.After, Source: kind, MemoryMB: t.MemoryMB,
-		Runtimes: t.Runtimes(), NeedsDomain: t.NeedsDomain}
+		Runtimes: t.Runtimes(), NeedsDomain: t.NeedsDomain, NeedsKVM: t.NeedsKVM()}
 	for _, f := range t.Fields {
-		info.Fields = append(info.Fields, cli.TemplateField{Key: f.Key, Label: f.Label, Kind: f.KindOf(), Default: f.Default, Hint: f.Hint})
+		hint := f.Hint
+		if len(f.Choices) > 0 { // the CLI has no list to pick from: name the accepted values
+			var vals []string
+			for _, c := range f.Choices {
+				vals = append(vals, c.Value)
+			}
+			hint = strings.TrimSpace(hint + " Opções: " + strings.Join(vals, ", ") + ".")
+		}
+		info.Fields = append(info.Fields, cli.TemplateField{Key: f.Key, Label: f.Label, Kind: f.KindOf(), Default: f.Default, Hint: hint})
 	}
 	if t.HasDocker() {
 		info.DockerVersion = t.Docker.Version
@@ -92,8 +100,15 @@ func dockerSpecOf(dp *templates.DockerPlan, domain string) (store.DockerSpec, er
 	if err != nil {
 		return store.DockerSpec{}, err
 	}
+	devices, err := validate.Devices(dp.Devices)
+	if err == nil {
+		err = validate.ShmMB(dp.ShmMB)
+	}
+	if err != nil {
+		return store.DockerSpec{}, err
+	}
 	spec := store.DockerSpec{Source: "image", Image: dp.Image, ContainerPort: dp.Port, Command: dp.Cmd, User: dp.User,
-		HealthPath: dp.HealthPath, CapAdd: caps}
+		HealthPath: dp.HealthPath, CapAdd: caps, Devices: devices, ShmMB: dp.ShmMB, StopTimeout: dp.StopTimeout}
 	if dp.Compose != "" {
 		spec = store.DockerSpec{Source: "compose", ComposeInline: dp.Compose, ComposeService: dp.ComposeService, ComposePort: dp.Port,
 			Strategy: store.DockerStrategyRecreate}
@@ -182,6 +197,10 @@ func (s *Server) handleTemplateInstall(w http.ResponseWriter, r *http.Request) {
 	a := store.App{Name: form["name"], Repo: plan.Repo, Branch: plan.Branch, BuildCmd: plan.Build, StartCmd: plan.Start,
 		Domain: form["domain"], Env: plan.Env, Replicas: 1, Node: formNode(r, nil)}
 	var mounts []store.Mount
+	if err == nil && plan.Runtime == templates.RuntimeDocker {
+		// Before the Docker check: "this VPS has no KVM" is the answer that matters for an emulator.
+		err = checkVirt(t, s.virtOf(a.Node), a.Node)
+	}
 	if err == nil && plan.Runtime == templates.RuntimeDocker {
 		err = s.planDocker(&a, plan, &mounts)
 	} else if err == nil {

@@ -75,6 +75,7 @@ export type ServerView = {
   last_seen?: string;
   wg_ip?: string;
   host?: import("./live").HostStats;
+  kvm_note?: string; // whether emulators run there and, if not, what to do (plain words)
 };
 
 export type ServersResponse = { servers: ServerView[]; pending: string[]; port: number };
@@ -161,6 +162,7 @@ export type AppDetail = AppInfo & {
   compose_port?: number;
   publish?: string[]; // extra TCP/UDP ports: [0.0.0.0:]HOST:CONTAINER[/udp]
   docker?: DockerConfig; // Docker apps only
+  screen?: boolean; // the app shows its screen inside the panel (aba Tela)
   strategy?: string;
   active_release?: number;
   badge: string;

@@ -64,6 +64,8 @@ type HostStats struct {
 	DiskTotal int64      `json:"disk_total"`
 	DiskUsed  int64      `json:"disk_used"`
 	CPUs      int        `json:"cpus"`
+	// Virt is nil when an older agent answered (it does not know about it): "unknown", not "no".
+	Virt *Virt `json:"virt,omitempty"`
 }
 
 func ReadHost(dataDir string, cpus int) HostStats {
@@ -91,5 +93,7 @@ func ReadHost(dataDir string, cpus int) HostStats {
 	}
 	h.Uptime = int64(Uptime())
 	h.DiskTotal, h.DiskUsed = diskUsage(dataDir)
+	v := ReadVirt()
+	h.Virt = &v
 	return h
 }

@@ -108,6 +108,36 @@ type DockerPreset struct {
 	// Env reach it through ${NAME} interpolation. ComposeService is the service that gets the port.
 	Compose        string
 	ComposeService string
+
+	// Devices are host devices the container needs: "/dev/kvm" gives an emulator the processor's
+	// hardware virtualization. The install is refused on a server without it (server/emulators.go).
+	Devices []string
+	// ShmMB is the size of /dev/shm (a browser inside the container needs more than Docker's 64 MiB).
+	ShmMB int
+	// StopTimeout is how many seconds the container gets to shut down (a Windows guest needs ~2 min).
+	StopTimeout int
+	// Arch lists the processor architectures the image exists for ("amd64"); empty = any.
+	Arch []string
+}
+
+// KVMDevice is the device of hardware virtualization.
+const KVMDevice = "/dev/kvm"
+
+// Screen is a graphical screen (a VNC viewer in the browser, served by the container on its main
+// port) that the panel shows inside the app page, through its own proxy (server/screen.go).
+type Screen struct {
+	// Path is where the viewer opens, relative to the container's root ("vnc.html?autoconnect=true",
+	// "" = the root). The panel serves it under a path of its own, so the viewer must use relative
+	// addresses; where it builds an address from the host root (noVNC 1.5 does for its WebSocket),
+	// {{base}} gives it that path ("path={{base}}websockify" -> "tela/<app>/<token>/websockify").
+	Path string
+	// Hint tells people how to use it ("Toque na tela para usar o teclado").
+	Hint string
+	// PasswordKey is the app variable with the viewer's password (VNC_PASSWORD): the panel hands it
+	// to noVNC in the link (&password=), so a logged-in person never types it. Behind the panel the
+	// screen is already guarded by the session and the signed link; the password still protects a
+	// screen opened by its own domain.
+	PasswordKey string
 }
 
 // Template describes one installable app.
@@ -155,6 +185,15 @@ type Template struct {
 
 	// Docker is the container form of the template; nil = systemd only.
 	Docker *DockerPreset
+	// Screen is the screen the app page shows (emulators, remote desktops); nil = none.
+	Screen *Screen
+	// DiskGB is advice shown on the page: the free disk the app needs (an emulator's image and disk).
+	DiskGB int
+}
+
+// NeedsKVM reports whether the container form needs the processor's hardware virtualization.
+func (t Template) NeedsKVM() bool {
+	return t.Docker != nil && slices.Contains(t.Docker.Devices, KVMDevice)
 }
 
 // Ref is the Repo value of a files-based app made from t.
@@ -294,6 +333,10 @@ type DockerPlan struct {
 	// TLSReload carry the preset's TLSFiles.
 	Publish           []PublishPort
 	TLSDir, TLSReload string
+	// Devices, ShmMB and StopTimeout come from the preset as they are.
+	Devices     []string
+	ShmMB       int
+	StopTimeout int
 }
 
 // Plan is the app and storage to create.
@@ -366,7 +409,7 @@ func (t Template) instantiateDocker(in Input, version string) (Plan, error) {
 	sub := func(s string) string { return strings.ReplaceAll(s, "{{version}}", version) }
 	plan := &DockerPlan{Image: sub(d.Image), Port: d.Port, Cmd: d.Cmd, User: d.User, HealthPath: d.HealthPath,
 		Caps: append([]string(nil), d.Caps...), Compose: sub(d.Compose), ComposeService: d.ComposeService,
-		Mounts: append([]DockerMount(nil), d.Mounts...)}
+		Mounts: append([]DockerMount(nil), d.Mounts...), Devices: append([]string(nil), d.Devices...), ShmMB: d.ShmMB, StopTimeout: d.StopTimeout}
 	lines, err := t.envWithFields(d.Env, in, in.Domains)
 	if err != nil {
 		return Plan{}, err
@@ -466,11 +509,27 @@ func Validate(t Template) error {
 	if err := validateFields(t.ID, t); err != nil {
 		return err
 	}
+	if s := t.Screen; s != nil {
+		switch {
+		case t.Docker == nil || t.Docker.Compose != "":
+			return fmt.Errorf("%s: a tela precisa de uma receita Docker com imagem (ela sai da porta principal)", t.ID)
+		case !screenPathRe.MatchString(strings.ReplaceAll(s.Path, ScreenBase, "x")) || strings.Contains(s.Path, ".."):
+			return fmt.Errorf("%s: caminho da tela inválido: %q (relativo, sem / no começo)", t.ID, s.Path)
+		case s.PasswordKey != "" && (!strings.Contains(s.Path, "?") || !slices.ContainsFunc(t.Fields, func(f Field) bool { return f.Key == s.PasswordKey })):
+			return fmt.Errorf("%s: a senha da tela precisa ser uma pergunta do modelo e o caminho precisa ter parâmetros (?)", t.ID)
+		}
+	}
 	if d := t.Docker; d != nil {
 		return validateDocker(t.ID, *d, t.Fields, t.NeedsDomain && t.NeedsHTTPS)
 	}
 	return nil
 }
+
+// ScreenBase is replaced in Screen.Path by the panel's path of the screen, without the leading "/".
+const ScreenBase = "{{base}}"
+
+// screenPathRe: a relative path with an optional plain query; "" is the root.
+var screenPathRe = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9._/-]*)?(\?[A-Za-z0-9_=&.-]*)?$`)
 
 func validateDocker(id string, d DockerPreset, tplFields []Field, httpsDomain bool) error {
 	switch {
@@ -486,6 +545,14 @@ func validateDocker(id string, d DockerPreset, tplFields []Field, httpsDomain bo
 		return fmt.Errorf("%s: serviço compose sem arquivo compose", id)
 	case (strings.Contains(d.Image, "{{version}}") || strings.Contains(d.Compose, "{{version}}")) && d.Version == "":
 		return fmt.Errorf("%s: {{version}} sem versão padrão", id)
+	case slices.ContainsFunc(d.Devices, func(dev string) bool { return dev != KVMDevice }) || len(d.Devices) > 1:
+		return fmt.Errorf("%s: o único dispositivo permitido é %s", id, KVMDevice)
+	case len(d.Devices) > 0 && d.Compose != "":
+		return fmt.Errorf("%s: dispositivos só valem para receitas com imagem", id)
+	case d.ShmMB < 0 || d.ShmMB > 4096 || d.StopTimeout < 0 || d.StopTimeout > 600:
+		return fmt.Errorf("%s: /dev/shm vai até 4096 MB e o tempo para desligar até 600 s", id)
+	case slices.ContainsFunc(d.Arch, func(a string) bool { return a != "amd64" && a != "arm64" }):
+		return fmt.Errorf("%s: arquitetura desconhecida em %v (use amd64 ou arm64)", id, d.Arch)
 	}
 	seen := map[string]bool{}
 	for _, m := range d.Mounts {

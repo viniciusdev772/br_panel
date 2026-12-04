@@ -466,6 +466,39 @@ func netCreateOK(b map[string]any) error {
 	return nil
 }
 
+// devicesOK judges the devices and the /dev/shm size of a create body: only the devices of
+// validate.AllowedDevices (/dev/kvm), at the same path inside, with the cgroup permissions the panel
+// writes; and a /dev/shm no bigger than validate.MaxShmMB.
+func devicesOK(hc map[string]any) error {
+	if raw, ok := hc["Devices"]; ok {
+		list, ok := raw.([]any)
+		if !ok {
+			return errors.New("create: HostConfig.Devices inválido")
+		}
+		for _, item := range list {
+			d, _ := item.(map[string]any)
+			host, _ := d["PathOnHost"].(string)
+			in, _ := d["PathInContainer"].(string)
+			perm, _ := d["CgroupPermissions"].(string)
+			for k := range d {
+				if k != "PathOnHost" && k != "PathInContainer" && k != "CgroupPermissions" {
+					return fmt.Errorf("create: Devices.%s não é permitido", k)
+				}
+			}
+			if _, err := validate.Devices([]string{host}); err != nil || in != host || (perm != "rwm" && perm != "rw") {
+				return fmt.Errorf("create: o dispositivo %q não é permitido em outro servidor", host)
+			}
+		}
+	}
+	if raw, ok := hc["ShmSize"]; ok {
+		n, ok := raw.(float64)
+		if !ok || n < 0 || n > float64(validate.MaxShmMB)*(1<<20) {
+			return errors.New("create: HostConfig.ShmSize fora do limite")
+		}
+	}
+	return nil
+}
+
 // createOK judges the body of containers/create. It is an allow-list: the fields docker.ContainerSpec
 // writes, with the dangerous values refused. Anything else (a new field, a host namespace) fails.
 func createOK(b map[string]any, pol Policy) error {
@@ -486,11 +519,15 @@ func createOK(b map[string]any, pol Policy) error {
 	}
 	hc, _ := b["HostConfig"].(map[string]any)
 	hostKeys := []string{"PortBindings", "RestartPolicy", "Memory", "MemorySwap", "NanoCpus", "PidsLimit", "CapAdd", "CapDrop",
-		"SecurityOpt", "Init", "ReadonlyRootfs", "Tmpfs", "Mounts", "Ulimits", "ExtraHosts", "AutoRemove", "LogConfig", "NetworkMode"}
+		"SecurityOpt", "Init", "ReadonlyRootfs", "Tmpfs", "Mounts", "Ulimits", "ExtraHosts", "AutoRemove", "LogConfig", "NetworkMode",
+		"Devices", "ShmSize"}
 	for k := range hc {
 		if !slices.Contains(hostKeys, k) {
 			return fmt.Errorf("create: HostConfig.%s não é permitido em outro servidor", k)
 		}
+	}
+	if err := devicesOK(hc); err != nil {
+		return err
 	}
 	if add, ok := hc["CapAdd"].([]any); ok {
 		var names []string

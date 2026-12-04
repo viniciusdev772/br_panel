@@ -122,13 +122,35 @@ func TestContainerSpecOmitsUnsetLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	hc := createBody(t, srv)["HostConfig"].(map[string]any)
-	for _, k := range []string{"Memory", "MemorySwap", "NanoCpus", "PidsLimit", "CapDrop", "CapAdd", "PortBindings", "Mounts", "Init", "RestartPolicy", "NetworkMode"} {
+	for _, k := range []string{"Memory", "MemorySwap", "NanoCpus", "PidsLimit", "CapDrop", "CapAdd", "PortBindings", "Mounts", "Init", "RestartPolicy", "NetworkMode", "Devices", "ShmSize"} {
 		if _, ok := hc[k]; ok {
 			t.Errorf("unset %s was sent: %v", k, hc[k])
 		}
 	}
 	if _, ok := createBody(t, srv)["ExposedPorts"]; ok {
 		t.Error("ExposedPorts sent without publish")
+	}
+}
+
+// An emulator gets /dev/kvm at the same path, read-write, and a bigger /dev/shm.
+func TestContainerSpecDevicesAndShm(t *testing.T) {
+	srv := dockertest.New(t)
+	srv.AddImage("app:1", dockertest.ImageSpec{})
+	if _, err := srv.Client().CreateContainer(context.Background(), docker.ContainerSpec{Name: "emu", Image: "app:1",
+		Devices: []string{"/dev/kvm"}, ShmSize: 1 << 30}); err != nil {
+		t.Fatal(err)
+	}
+	hc := createBody(t, srv)["HostConfig"].(map[string]any)
+	ds, _ := hc["Devices"].([]any)
+	if len(ds) != 1 {
+		t.Fatalf("Devices = %v", hc["Devices"])
+	}
+	d := ds[0].(map[string]any)
+	if d["PathOnHost"] != "/dev/kvm" || d["PathInContainer"] != "/dev/kvm" || d["CgroupPermissions"] != "rwm" {
+		t.Errorf("device = %v", d)
+	}
+	if hc["ShmSize"] != float64(1<<30) {
+		t.Errorf("ShmSize = %v", hc["ShmSize"])
 	}
 }
 

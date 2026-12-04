@@ -31,6 +31,13 @@ type tplFieldView struct {
 	Optional   bool     `json:"optional,omitempty"`    // blank is fine: nothing is written
 	Confirm    bool     `json:"confirm,omitempty"`     // must be ticked or the install is refused (opens ports to the internet)
 	FromDomain bool     `json:"from_domain,omitempty"` // blank = the main domain without its first label
+	// Choices are the options of a "choice" question (value and text).
+	Choices []tplChoiceView `json:"choices,omitempty"`
+}
+
+type tplChoiceView struct {
+	Value string `json:"value"`
+	Label string `json:"label"`
 }
 
 type tplView struct {
@@ -60,6 +67,14 @@ type tplView struct {
 	Endpoints      []tplEndpointView `json:"endpoints,omitempty"`
 	PublicPorts    []int             `json:"public_ports,omitempty"` // ports opened to the whole internet (needs the Confirm question)
 	Fields         []tplFieldView    `json:"fields,omitempty"`
+	// NeedsKVM: the container runs a virtual machine and needs /dev/kvm on the server (see the
+	// servers' host.virt and kvm_note). Arch lists the processors the image exists for.
+	NeedsKVM bool     `json:"needs_kvm,omitempty"`
+	Arch     []string `json:"arch,omitempty"`
+	DiskGB   int      `json:"disk_gb,omitempty"`
+	// Screen: the app page shows the app's screen (aba Tela); ScreenHint says how to use it.
+	Screen     bool   `json:"screen,omitempty"`
+	ScreenHint string `json:"screen_hint,omitempty"`
 }
 
 type tplCatalog struct {
@@ -72,7 +87,13 @@ type tplCatalog struct {
 func (s *Server) templateView(t templates.Template) tplView {
 	v := tplView{ID: t.ID, Name: t.Name, Category: t.Category, Summary: t.Summary, Description: t.Description, Docs: t.Docs, After: t.After,
 		DomainLabel: t.DomainLabel, DomainHint: t.DomainHint, MainLabel: t.MainLabel, NeedsDomain: t.NeedsDomain, NeedsHTTPS: t.NeedsHTTPS,
-		Runtimes: t.Runtimes(), DefaultRuntime: t.DefaultRuntime(), MemoryMB: t.MemoryMB}
+		Runtimes: t.Runtimes(), DefaultRuntime: t.DefaultRuntime(), MemoryMB: t.MemoryMB, NeedsKVM: t.NeedsKVM(), DiskGB: t.DiskGB}
+	if t.Docker != nil {
+		v.Arch = t.Docker.Arch
+	}
+	if t.Screen != nil {
+		v.Screen, v.ScreenHint = true, t.Screen.Hint
+	}
 	if t.HasSystemd() {
 		v.SystemdVersion, v.SystemdHint, v.Requires = t.Version, t.VersionHint, t.Requires
 	}
@@ -95,6 +116,9 @@ func (s *Server) templateView(t templates.Template) tplView {
 			Optional: f.Optional, Confirm: f.Confirm, FromDomain: f.FromDomain}
 		if f.Key == jmapURLField {
 			fv.Default = s.mailServerURL()
+		}
+		for _, c := range f.Choices {
+			fv.Choices = append(fv.Choices, tplChoiceView{Value: c.Value, Label: c.Label})
 		}
 		if fv.Kind == templates.FieldDatabase {
 			for _, d := range s.store.ListDatabases() {
