@@ -563,6 +563,9 @@ func (e *Evaluator) notify(ctx context.Context, r store.AlertRule, app, topic, l
 }
 
 func targetName(id string) string {
+	if id == "host:local" {
+		return "Este servidor" // the same words as the screens
+	}
 	if _, n, ok := strings.Cut(id, ":"); ok {
 		return n
 	}
