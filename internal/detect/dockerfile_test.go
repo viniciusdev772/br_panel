@@ -105,7 +105,7 @@ func TestDockerfileBaseImagePrefix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(df, "FROM registry.example.com/mirror/node:22-slim") {
+	if !strings.Contains(df, "FROM registry.example.com/mirror/node:24-slim") {
 		t.Errorf("prefixo não aplicado:\n%s", df)
 	}
 	for _, l := range strings.Split(df, "\n") {
@@ -223,8 +223,8 @@ func TestDockerfileVersions(t *testing.T) {
 		want  string
 	}{
 		{"engines fixo", map[string]string{"package.json": `{"engines":{"node":"20.x"},"scripts":{"start":"x"}}`}, "node:20-slim"},
-		{"engines >= usa o LTS", map[string]string{"package.json": `{"engines":{"node":">=16"},"scripts":{"start":"x"}}`}, "node:22-slim"},
-		{"engines absurdo", map[string]string{"package.json": `{"engines":{"node":"99"},"scripts":{"start":"x"}}`}, "node:22-slim"},
+		{"engines >= usa o LTS", map[string]string{"package.json": `{"engines":{"node":">=16"},"scripts":{"start":"x"}}`}, "node:24-slim"},
+		{"engines absurdo", map[string]string{"package.json": `{"engines":{"node":"99"},"scripts":{"start":"x"}}`}, "node:24-slim"},
 		{"nvmrc", map[string]string{"package.json": `{"scripts":{"start":"x"}}`, ".nvmrc": "18\n"}, "node:18-slim"},
 		{"go.mod", map[string]string{"go.mod": "module x\ngo 1.21.5\n", "main.go": "package main"}, "golang:1.21-alpine"},
 		{"python runtime.txt", map[string]string{"requirements.txt": "", "main.py": "", "runtime.txt": "python-3.10.4"}, "python:3.10-slim"},
@@ -255,5 +255,31 @@ func TestHasDockerignore(t *testing.T) {
 	_, dir = repoAt(t, "", map[string]string{".dockerignore": "x"})
 	if !HasDockerignore(dir) {
 		t.Error("tem")
+	}
+}
+
+// An npm workspace app used to get the monorepo notes twice (once for the install, once for the start).
+func TestDockerfileWorkspaceNotesOnce(t *testing.T) {
+	files := map[string]string{
+		"package.json":          `{"private":true,"workspaces":["apps/*"]}`,
+		"package-lock.json":     "{}",
+		"apps/api/package.json": `{"name":"api","scripts":{"start":"node src/server.ts"}}`,
+	}
+	for _, o := range []DockerfileOptions{{}, {Build: "npm ci"}} {
+		_, dir := repoAt(t, "apps/api", files)
+		p, err := PlanDockerfile(dir, "apps/api", o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen := map[string]bool{}
+		for _, n := range p.Notes {
+			if seen[n] {
+				t.Errorf("build %q: nota repetida %q", o.Build, n)
+			}
+			seen[n] = true
+		}
+		if len(p.Notes) == 0 {
+			t.Errorf("build %q: a nota do monorepo sumiu", o.Build)
+		}
 	}
 }

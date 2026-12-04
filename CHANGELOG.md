@@ -4,6 +4,11 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 
 ## [Não lançado]
 
+### Corrigido
+- **Dockerfile em subpasta de monorepo** (como `apps/api/Dockerfile`): a detecção agora informa o caminho a partir da raiz do repositório e a pasta do build certa (`.` quando o Dockerfile copia o lockfile da raiz, a própria pasta quando foi escrito para ela). A tela de criação envia os dois e mostra os campos "Dockerfile" e "Pasta do build"; antes, ao ligar o contêiner, o build procurava `Dockerfile` na raiz e falhava. Os dois campos também aparecem em Configurações dos apps Docker com origem Dockerfile, no lugar de "Pasta do projeto", que não vale para eles.
+- **Variáveis detectadas**: arquivos de teste (`*.test.ts`, `*_test.go`, `test_*.py`…) não contam mais; variáveis de outras hospedagens (`VERCEL*`, `NETLIFY*`, `RENDER*`, `RAILWAY_*`…) lidas no código deixam de aparecer; e uma variável só comparada ou negada (`=== "1"`, `!process.env.X`) passa a ser opcional.
+- **Dockerfile gerado (origem automática)**: usa Node 24 quando o projeto não fixa versão, o mesmo das apps nativas (antes era 22), e não repete as notas de monorepo.
+
 ### Adicionado
 Monitoramento e alertas:
 - **Monitoramento nativo, sem Prometheus nem Grafana**: o painel mede a cada 15 segundos o servidor (processador por tipo, com roubo de CPU, espera de disco e interrupções; carga; memória e swap; pressão de memória, disco e processador; rede por interface; disco por dispositivo; cada pasta montada), os projetos, os bancos e os contêineres, e os outros servidores pelo agente (`/v1/hostmetrics`). O histórico é compactado em camadas no SQLite: 15 s por 24 h, 1 min por 7 dias, 5 min por 30 dias e 1 h por 1 ano. Leitura em `GET /api/v1/metrics/targets`, `/api/v1/metrics` e `/api/v1/metrics/compare`; `GET /metrics` (formato Prometheus) só com token de acesso.

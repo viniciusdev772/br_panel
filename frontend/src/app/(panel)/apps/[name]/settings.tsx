@@ -31,7 +31,13 @@ function Toggle({ on, onChange, children }: { on: boolean; onChange: (v: boolean
 
 export function SettingsTab({ app, refresh }: { app: AppDetail; refresh: () => unknown }) {
   const docker = app.runtime === "docker";
+  // A Docker app built from the repository's Dockerfile has no project folder: its paths start at
+  // the repository root. Only the automatic source still uses the folder (and the commands).
+  const ownDockerfile = docker && app.source === "dockerfile";
+  const usesFolder = !docker || app.source === "auto";
   const [f, setF] = useState({
+    dockerfile: app.dockerfile ?? "",
+    context: app.docker_context ?? "",
     branch: app.branch,
     build: app.build_cmd,
     start: app.start_cmd,
@@ -63,6 +69,7 @@ export function SettingsTab({ app, refresh }: { app: AppDetail; refresh: () => u
       const res = await saveConfig(app, {
         branch: f.branch.trim(),
         ...(docker ? {} : { build_cmd: f.build.trim(), start_cmd: f.start.trim() }),
+        ...(ownDockerfile ? { dockerfile: f.dockerfile.trim(), docker_context: f.context.trim() } : {}),
         root_dir: f.root.trim(),
         watch_paths: f.watch,
         auto_deploy: f.auto,
@@ -96,7 +103,13 @@ export function SettingsTab({ app, refresh }: { app: AppDetail; refresh: () => u
         <div className="flex max-w-[620px] flex-col gap-4">
           {!docker && <Field label="Comando para construir" value={f.build} onChange={(v) => set("build", v)} mono placeholder="npm run build" hint="Roda depois de baixar o código. Pode ficar vazio se não há o que construir." />}
           {!docker && <Field label="Comando para iniciar" value={f.start} onChange={(v) => set("start", v)} mono placeholder="npm start" hint="Use $PORT e $HOST: o painel define os dois." />}
-          <Field label="Pasta do projeto" value={f.root} onChange={(v) => set("root", v)} mono placeholder="apps/site" hint="Só para repositórios com mais de um projeto. Vazio publica a raiz." />
+          {ownDockerfile && (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Dockerfile" value={f.dockerfile} onChange={(v) => set("dockerfile", v)} mono placeholder="Dockerfile" hint="Caminho a partir da raiz do repositório, como apps/api/Dockerfile." />
+              <Field label="Pasta do build" value={f.context} onChange={(v) => set("context", v)} mono placeholder="." hint="O que o Dockerfile pode copiar. Vazio ou &quot;.&quot; é o repositório todo." />
+            </div>
+          )}
+          {usesFolder && <Field label="Pasta do projeto" value={f.root} onChange={(v) => set("root", v)} mono placeholder="apps/site" hint="Só para repositórios com mais de um projeto. Vazio publica a raiz." />}
           <Field label="Branch" value={f.branch} onChange={(v) => set("branch", v)} mono placeholder="main" />
           <Toggle on={f.auto} onChange={(v) => set("auto", v)}>
             Publicar sozinho a cada envio ao GitHub

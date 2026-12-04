@@ -1,6 +1,6 @@
 # Gerado pelo BR Panel (origem automática). Não edite: o arquivo é refeito a cada deploy.
 # Para controlar o build, adicione um Dockerfile ao repositório e use a origem "Dockerfile".
-FROM node:22-slim AS build
+FROM node:24-slim AS build
 RUN corepack enable
 ENV npm_config_store_dir=/home/node/.pnpm-store NEXT_TELEMETRY_DISABLED=1
 RUN install -d -o node -g node /app/apps/web

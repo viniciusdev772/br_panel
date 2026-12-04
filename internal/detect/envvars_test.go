@@ -48,6 +48,34 @@ func TestEnvVars(t *testing.T) {
 	}
 }
 
+// A test file, a variable of another host and a switch compared with a value are not things the
+// app needs: zapleads got PERMITIR_SERVIDOR_LOCAL (from a .test.ts) and VERCEL as required.
+func TestEnvVarsSkipsTestsOtherHostsAndSwitches(t *testing.T) {
+	dir := project(t, map[string]string{
+		"package.json":          `{}`,
+		".env.example":          "VERCEL_TOKEN=\n",
+		"src/server.ts":         "if (!process.env.VERCEL) listen();\nconst u = process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : '';\nconst local = process.env.LOCAL_OK === \"1\";\nconst off = process.env.FEATURE_X !== 'off';\nconst neg = !process.env.NEG_FLAG;\nconst need = process.env.NEEDED;\nconst cmp = process.env.LEFT != null;\n",
+		"src/canal.test.ts":     "process.env.ONLY_IN_TEST = '1';\n",
+		"src/canal.spec.js":     "process.env.ONLY_IN_SPEC;\n",
+		"src/x_test.go":         "package x\nvar _ = os.Getenv(\"ONLY_IN_GO_TEST\")\n",
+		"src/test_app.py":       "import os\nos.environ['ONLY_IN_PYTEST']\n",
+		"src/conftest.py":       "import os\nos.environ['ONLY_IN_CONFTEST']\n",
+		"src/testing_helper.ts": "process.env.NOT_A_TEST_FILE;\n",
+	})
+	got := envByName(EnvVars(dir, dir))
+	want := map[string]bool{"LOCAL_OK": false, "FEATURE_X": false, "NEG_FLAG": false, "NEEDED": true, "LEFT": false, "NOT_A_TEST_FILE": true, "VERCEL_TOKEN": true}
+	for n, req := range want {
+		if v, ok := got[n]; !ok || v.Required != req {
+			t.Errorf("%s: %+v (esperado required=%v)", n, v, req)
+		}
+	}
+	for _, n := range []string{"VERCEL", "VERCEL_PROJECT_PRODUCTION_URL", "ONLY_IN_TEST", "ONLY_IN_SPEC", "ONLY_IN_GO_TEST", "ONLY_IN_PYTEST", "ONLY_IN_CONFTEST"} {
+		if _, ok := got[n]; ok {
+			t.Errorf("%s não deveria ser listada: %+v", n, got[n])
+		}
+	}
+}
+
 func TestEnvVarsIgnoresSymlinkedExampleAndHugeFiles(t *testing.T) {
 	dir := project(t, map[string]string{"package.json": `{}`, "big.js": "process.env.AA" + strings.Repeat(" ", maxEnvFileSize) + "\nprocess.env.PAST_LIMIT"})
 	outside := project(t, map[string]string{"secret.env": "LEAKED=1\n"})

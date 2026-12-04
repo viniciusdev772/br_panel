@@ -40,6 +40,10 @@ var (
 	// what follows `||`/`??` when the "default" is nothing at all
 	emptyDefault = regexp.MustCompile("^\\s*(?:\"\"|''|``|null\\b|undefined\\b)")
 	envKeyRe     = regexp.MustCompile(`^` + envName + `$`)
+	// what follows a name compared with a value (`=== "1"`, `!= 'on'`): a switch, not a need
+	compared = regexp.MustCompile(`^\s*[!=]==?[^=]`)
+	// what precedes a negated name (`!process.env.X`); `!=` is a comparison, not this
+	negated = regexp.MustCompile(`(?:^|[^!=])!\s*$`)
 	// os.environ["X"] (required) · os.environ.get("X"[, default]) · os.getenv("X"[, default])
 	pyEnvRe = regexp.MustCompile(`os\.environ\[\s*['"](` + envName + `)['"]\s*\]|os\.(?:environ\.get|getenv)\(\s*['"](` + envName + `)['"]`)
 	goEnvRe = regexp.MustCompile(`os\.(?:Getenv|LookupEnv)\(\s*"(` + envName + `)"\s*\)`)
@@ -100,6 +104,9 @@ func EnvVars(dir, root string) []EnvVar {
 		if ext != ".js" && ext != ".mjs" && ext != ".cjs" && ext != ".ts" && ext != ".tsx" && ext != ".jsx" && ext != ".py" && ext != ".go" {
 			return nil
 		}
+		if testFile(name) {
+			return nil
+		}
 		files++
 		f, err := os.Open(p)
 		if err != nil {
@@ -110,6 +117,13 @@ func EnvVars(dir, root string) []EnvVar {
 		rel, _ := filepath.Rel(dir, p)
 		rel = filepath.ToSlash(rel)
 		src := string(b)
+		// In the code, a variable another host sets (VERCEL, RENDER...) is only a "where am I"
+		// test: here it is simply unset. An example file still lists whatever its author wrote.
+		add := func(n string, required bool, where string) {
+			if !otherHost(n) {
+				add(n, required, where)
+			}
+		}
 		switch ext {
 		case ".py":
 			for _, m := range pyEnvRe.FindAllStringSubmatchIndex(src, -1) {
@@ -135,8 +149,10 @@ func EnvVars(dir, root string) []EnvVar {
 					op = strings.TrimSpace(src[m[6]:m[7]])
 				}
 				ternary := strings.HasPrefix(op, "?") && op != "??" // `X ? a : b` tests it, no default involved
+				// `X === "1"` and `!X` are switches: unset simply means off.
+				flag := op == "" && (compared.MatchString(src[m[1]:min(len(src), m[1]+16)]) || negated.MatchString(src[max(0, m[0]-8):m[0]]))
 				// `?? ""` only turns "unset" into "empty": the code still needs a value.
-				add(name, op == "" || (!ternary && emptyDefault.MatchString(src[m[7]:])), rel)
+				add(name, !flag && (op == "" || (!ternary && emptyDefault.MatchString(src[m[7]:]))), rel)
 			}
 		}
 		return nil
@@ -168,6 +184,28 @@ func hasProject(p string) bool {
 		}
 	}
 	return false
+}
+
+// testFile reports whether name is a test of the project (app.test.ts, x_test.go, test_x.py...):
+// what a test reads is not something the app needs to run.
+func testFile(name string) bool {
+	base := strings.TrimSuffix(name, filepath.Ext(name))
+	return strings.HasSuffix(base, ".test") || strings.HasSuffix(base, ".spec") || strings.HasSuffix(base, "_test") ||
+		strings.HasPrefix(base, "test_") || base == "conftest"
+}
+
+// otherHosts are variables that only another hosting service or a test runner sets.
+var otherHosts = map[string]bool{"VERCEL": true, "NETLIFY": true, "RENDER": true, "DYNO": true, "K_SERVICE": true,
+	"GITHUB_ACTIONS": true, "VITEST": true, "JEST_WORKER_ID": true, "NEXT_RUNTIME": true, "NEXT_PHASE": true}
+
+// otherHost reports whether n is set by another hosting service (and so unset on this server).
+func otherHost(n string) bool {
+	for _, p := range []string{"VERCEL_", "NETLIFY_", "RENDER_", "RAILWAY_", "FLY_", "HEROKU_", "CF_PAGES", "AWS_LAMBDA_"} {
+		if strings.HasPrefix(n, p) {
+			return true
+		}
+	}
+	return otherHosts[n]
 }
 
 // providedByPanel are names the panel or the system already set for every app.

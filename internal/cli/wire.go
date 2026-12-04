@@ -49,6 +49,7 @@ type AppInfo struct {
 	Image          string   `json:"image,omitempty"`
 	ContainerPort  int      `json:"container_port,omitempty"`
 	Dockerfile     string   `json:"dockerfile,omitempty"`      // source=dockerfile: path inside the repository ("" = Dockerfile)
+	DockerContext  string   `json:"docker_context,omitempty"`  // source=dockerfile: build context inside the repository ("" = the root)
 	BuildSecrets   []string `json:"build_secrets,omitempty"`   // names only, never the values
 	ComposeFile    string   `json:"compose_file,omitempty"`    // source=compose: path inside the repository ("" = the usual names)
 	ComposeInline  bool     `json:"compose_inline,omitempty"`  // the file was pasted in the panel (its text is never included)
