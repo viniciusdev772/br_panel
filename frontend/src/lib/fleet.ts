@@ -9,9 +9,9 @@ export type CompareSeries = { target: string; name: string; points: SeriesPoint[
 type CompareResponse = { unit: Unit; series: CompareSeries[] | null };
 
 /** useCompare reads one metric of every server (or app) in the same window; used for the fleet strip and the sparklines. */
-export function useCompare(name: string, range: string, from?: number, to?: number, kind: "host" | "app" | "db" = "host") {
+export function useCompare(name: string, range: string, from?: number, to?: number, kind: "host" | "app" | "db" = "host", label = "") {
   const q = from && to ? `from=${Math.floor(from)}&to=${Math.ceil(to)}` : `range=${range}`;
-  const { data } = useSWR(`/api/v1/metrics/compare?kind=${kind}&name=${encodeURIComponent(name)}&${q}`, getJSON<CompareResponse>, {
+  const { data } = useSWR(`/api/v1/metrics/compare?kind=${kind}&name=${encodeURIComponent(name)}&${q}${label ? `&label=${encodeURIComponent(label)}` : ""}`, getJSON<CompareResponse>, {
     refreshInterval: from ? 0 : 15000,
     keepPreviousData: true,
     shouldRetryOnError: false,

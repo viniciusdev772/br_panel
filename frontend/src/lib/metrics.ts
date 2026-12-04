@@ -22,7 +22,22 @@ export type MetricsResponse = { target: string; from: number; to: number; step: 
 
 export type TargetNow = Record<string, number>;
 export type MonitorTarget = { id: string; kind: "host" | "app" | "db"; name: string; server?: string; online: boolean; now?: TargetNow };
-export type TargetsResponse = { targets: MonitorTarget[] | null };
+/** FleetTotals is the `fleet` object of GET /api/v1/metrics/targets: every server added up by the panel. */
+export type FleetTotals = {
+  servers_online: number;
+  servers_total: number;
+  cpu_avg: number | null;
+  mem_used: number;
+  mem_total: number;
+  disk_used: number;
+  disk_total: number;
+  net_rx: number;
+  net_tx: number;
+  containers: number;
+  hottest: { id: string; name: string; cpu: number } | null;
+};
+export const emptyFleet: FleetTotals = { servers_online: 0, servers_total: 0, cpu_avg: null, mem_used: 0, mem_total: 0, disk_used: 0, disk_total: 0, net_rx: 0, net_tx: 0, containers: 0, hottest: null };
+export type TargetsResponse = { targets: MonitorTarget[] | null; fleet?: FleetTotals };
 
 export type AlertItem = {
   id: number | string;
@@ -181,29 +196,44 @@ export function eta(s: number): string {
 }
 
 /** Friendly names of the metrics a person can pick for a rule. */
-export const ruleMetrics: Record<"host" | "app" | "db", { id: string; label: string; unit: Unit; hint?: string }[]> = {
+export type RuleMetric = { id: string; label: string; unit: Unit; hint?: string; op?: ">" | "<" };
+const workloadMetrics: RuleMetric[] = [
+  { id: "cpu", label: "Processador (% de um núcleo)", unit: "%" },
+  { id: "mem.limit_pct", label: "Memória em relação ao limite", unit: "%", hint: "Só vale para quem tem limite de memória." },
+  { id: "cpu.throttled", label: "Estrangulado pelo limite", unit: "%" },
+];
+export const ruleMetrics: Record<"host" | "app" | "db", RuleMetric[]> = {
   host: [
     { id: "cpu.used", label: "Processador usado", unit: "%" },
     { id: "cpu.steal", label: "Roubo de CPU", unit: "%", hint: "Tempo em que o provedor deu o processador a outra VPS." },
     { id: "cpu.iowait", label: "Espera de disco", unit: "%" },
+    { id: "mem.avail_pct", label: "Memória disponível", unit: "%", op: "<" },
+    { id: "swap.pct", label: "Swap em uso", unit: "%" },
+    { id: "fs.pct", label: "Disco usado (cada pasta montada)", unit: "%" },
     { id: "load.5", label: "Carga (média de 5 min)", unit: "count" },
     { id: "psi.mem.full", label: "Pressão de memória", unit: "%" },
     { id: "psi.io.full", label: "Pressão de disco", unit: "%" },
   ],
-  app: [
-    { id: "cpu", label: "Processador (% de um núcleo)", unit: "%" },
-    { id: "cpu.throttled", label: "Estrangulado pelo limite", unit: "%" },
-  ],
-  db: [
-    { id: "cpu", label: "Processador (% de um núcleo)", unit: "%" },
-    { id: "cpu.throttled", label: "Estrangulado pelo limite", unit: "%" },
-  ],
+  app: workloadMetrics,
+  db: workloadMetrics,
 };
 
-/** Metrics a rule states as a percentage of something (of the total memory, of the limit, of the disk), even though the chart shows bytes. */
-export const percentOfTotal = new Set(["mem.available", "mem.used", "swap.used", "fs.used"]);
+/**
+ * The rule metric that is a percentage of a total or a limit, for the chart metric drawn in bytes
+ * (memory, swap, disk): the alert line is that share of the chart's total or limit.
+ */
+export const derivedPct: Record<string, string> = {
+  "mem.available": "mem.avail_pct",
+  "swap.used": "swap.pct",
+  "mem.used": "mem.limit_pct",
+  "fs.used": "fs.pct",
+};
 
 const metricNames: Record<string, string> = {
+  "mem.avail_pct": "Memória disponível",
+  "swap.pct": "Swap em uso",
+  "fs.pct": "Disco usado",
+  "mem.limit_pct": "Memória em relação ao limite",
   "mem.available": "Memória disponível",
   "mem.used": "Memória usada",
   "swap.used": "Swap em uso",

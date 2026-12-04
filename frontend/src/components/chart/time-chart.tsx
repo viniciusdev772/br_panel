@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { fmt, nearest, percentOfTotal, when, yTicks, type SeriesPoint, type Unit } from "@/lib/metrics";
+import { derivedPct, fmt, nearest, when, yTicks, type SeriesPoint, type Unit } from "@/lib/metrics";
 import { drawBase, drawOverlay, prepare, xOf, type Band, type DrawLine, type Layout, type Marker, type Palette, type Run, type Scene } from "./draw";
 import { bandsFor, useMonitor, type CursorStore } from "./monitor";
 
@@ -97,9 +97,11 @@ export function MetricChart(p: MetricChartProps) {
   };
   const topFixed = typeof p.yMax === "number" ? p.yMax : p.yMax ? latest(p.yMax.metric) : undefined;
   const limitV = p.limit ? latest(p.limit.metric) : undefined;
-  const rule = p.alertMetric ? mon.rules.find((r) => r.metric === p.alertMetric && r.op === ">" && r.kind === "threshold") : undefined;
+  // On a chart in bytes the rule is the percentage metric of the same thing (mem.avail_pct for mem.available…).
+  const ruleMetric = p.alertMetric && p.unit === "bytes" ? (derivedPct[p.alertMetric] ?? p.alertMetric) : p.alertMetric;
+  const rule = ruleMetric ? mon.rules.find((r) => r.metric === ruleMetric && r.kind === "threshold") : undefined;
   const metrics = useMemo(() => [...new Set(p.lines.map((l) => l.name))], [p.lines]);
-  const bands: Band[] = bandsFor(mon, p.alertMetric ? [p.alertMetric, ...metrics] : metrics);
+  const bands: Band[] = bandsFor(mon, p.alertMetric ? [p.alertMetric, ruleMetric ?? "", ...metrics] : metrics);
 
   const model = useMemo<Model>(() => {
     const gap = Math.max(mon.step * 2.5, 20);
@@ -160,7 +162,7 @@ export function MetricChart(p: MetricChartProps) {
     if (rule && any) {
       // A rule on memory, swap or disk is a percentage; on a chart in bytes it is that share of the limit or total.
       const ref = limitV ?? topFixed;
-      const v = p.unit === "bytes" && percentOfTotal.has(rule.metric) ? (ref ? (ref * rule.threshold) / 100 : null) : rule.threshold;
+      const v = p.unit === "bytes" ? (ref ? (ref * rule.threshold) / 100 : null) : rule.threshold;
       if (v != null && v <= max * 2.5) {
         markers.push({ value: v, title: `Alerta: ${rule.name}`, tone: "danger" });
         max = Math.max(max, v);

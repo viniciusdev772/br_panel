@@ -13,7 +13,7 @@ import { Sparkline } from "@/components/chart/sparkline";
 import { getJSON } from "@/lib/api";
 import { useCombined, useCompare, useSumOf } from "@/lib/fleet";
 import { bytes } from "@/lib/format";
-import { fmt, type AlertsResponse, type MonitorTarget, type TargetsResponse } from "@/lib/metrics";
+import { emptyFleet, fmt, type AlertsResponse, type FleetTotals, type MonitorTarget, type TargetsResponse } from "@/lib/metrics";
 import { ActiveAlerts, BarRank } from "./parts";
 
 const hostHref = (t: MonitorTarget) => `/servers/${encodeURIComponent(t.id.replace(/^host:/, ""))}/`;
@@ -46,7 +46,7 @@ export default function MonitoringPage() {
         ) : (
           <>
             <PeriodPicker />
-            <Fleet hosts={list.filter((t) => t.kind === "host")} workloads={list.filter((t) => t.kind !== "host")} />
+            <Fleet fleet={targets.data.fleet ?? emptyFleet} workloads={list.filter((t) => t.kind !== "host")} />
             <Servers hosts={list.filter((t) => t.kind === "host")} />
             <Comparison hosts={list.filter((t) => t.kind === "host")} />
             <TopSpenders items={list.filter((t) => t.kind !== "host")} />
@@ -62,12 +62,11 @@ function num(t: MonitorTarget, k: string): number {
 }
 
 /** Fleet is the strip at the top: every server together, one number and one tiny line each. */
-function Fleet({ hosts, workloads }: { hosts: MonitorTarget[]; workloads: MonitorTarget[] }) {
+function Fleet({ fleet, workloads }: { fleet: FleetTotals; workloads: MonitorTarget[] }) {
   const m = useMonitor();
-  const online = hosts.filter((h) => h.online);
   const cpu = useCompare("cpu.used", m.range, m.zoom?.from, m.zoom?.to);
   const mem = useCompare("mem.used", m.range, m.zoom?.from, m.zoom?.to);
-  const fs = useCompare("fs.used", m.range, m.zoom?.from, m.zoom?.to);
+  const fs = useCompare("fs.used", m.range, m.zoom?.from, m.zoom?.to, "host", "/");
   const rx = useCompare("net.rx", m.range, m.zoom?.from, m.zoom?.to);
   const tx = useCompare("net.tx", m.range, m.zoom?.from, m.zoom?.to);
   const cpuPts = useCombined(cpu, "mean");
@@ -75,13 +74,10 @@ function Fleet({ hosts, workloads }: { hosts: MonitorTarget[]; workloads: Monito
   const fsPts = useCombined(fs, "sum");
   const netPts = useSumOf(rx, tx);
 
-  const avg = (k: string) => (online.length ? online.reduce((s, h) => s + num(h, k), 0) / online.length : 0);
-  const sum = (k: string) => online.reduce((s, h) => s + num(h, k), 0);
-  const memTotal = sum("mem.total");
-  const fsTotal = sum("fs.total");
-  const hottest = [...online].sort((a, b) => num(b, "cpu.used") - num(a, "cpu.used"))[0];
-  const containers = online.reduce((s, h) => s + num(h, "containers.total"), 0) || workloads.length;
-  const frac = hosts.length ? (online.length / hosts.length) * 100 : 0;
+  // The panel sums the servers itself (GET /api/v1/metrics/targets → fleet), so every screen shows the same totals.
+  const hottest = fleet.hottest;
+  const containers = fleet.containers || workloads.length;
+  const frac = fleet.servers_total ? (fleet.servers_online / fleet.servers_total) * 100 : 0;
 
   const cell = "min-w-0 rounded-[14px] border border-border bg-surface px-4 py-3.5";
   const label = "text-[13px] text-muted";
@@ -91,32 +87,32 @@ function Fleet({ hosts, workloads }: { hosts: MonitorTarget[]; workloads: Monito
       <div className={cell}>
         <p className={label}>Servidores no ar</p>
         <p className={big}>
-          {online.length}
-          <span className="text-muted">/{hosts.length}</span>
+          {fleet.servers_online}
+          <span className="text-muted">/{fleet.servers_total}</span>
         </p>
         <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-default" role="meter" aria-label="Servidores no ar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(frac)}>
           <div className={`h-full rounded-full ${frac === 100 ? "bg-accent" : "bg-warning"}`} style={{ width: `${frac}%` }} />
         </div>
-        <p className="mt-1.5 text-[12.5px] text-muted">{online.length === hosts.length ? "todos respondem" : `${hosts.length - online.length} sem contato`}</p>
+        <p className="mt-1.5 text-[12.5px] text-muted">{fleet.servers_online === fleet.servers_total ? "todos respondem" : `${fleet.servers_total - fleet.servers_online} sem contato`}</p>
       </div>
       <div className={cell}>
         <p className={label}>Processador</p>
-        <p className={big}>{fmt(avg("cpu.used"), "%")}</p>
+        <p className={big}>{fmt(fleet.cpu_avg, "%")}</p>
         <div className="mt-2"><Sparkline points={cpuPts} color="--chart-2" label="Processador de todos os servidores no período" /></div>
       </div>
       <div className={cell}>
         <p className={label}>Memória</p>
-        <p className={big}>{fmt(memTotal ? (sum("mem.used") / memTotal) * 100 : 0, "%")}</p>
+        <p className={big}>{fmt(fleet.mem_total ? (fleet.mem_used / fleet.mem_total) * 100 : null, "%")}</p>
         <div className="mt-2"><Sparkline points={memPts} color="--chart-4" label="Memória de todos os servidores no período" /></div>
       </div>
       <div className={cell}>
         <p className={label}>Disco</p>
-        <p className={big}>{fmt(fsTotal ? (sum("fs.used") / fsTotal) * 100 : 0, "%")}</p>
+        <p className={big}>{fmt(fleet.disk_total ? (fleet.disk_used / fleet.disk_total) * 100 : null, "%")}</p>
         <div className="mt-2"><Sparkline points={fsPts} color="--chart-5" label="Disco de todos os servidores no período" /></div>
       </div>
       <div className={cell}>
         <p className={label}>Rede</p>
-        <p className={big}>{bytes(sum("net.rx") + sum("net.tx"))}/s</p>
+        <p className={big}>{bytes(fleet.net_rx + fleet.net_tx)}/s</p>
         <div className="mt-2"><Sparkline points={netPts} color="--chart-6" label="Rede de todos os servidores no período" /></div>
       </div>
       <div className={cell}>
@@ -125,10 +121,10 @@ function Fleet({ hosts, workloads }: { hosts: MonitorTarget[]; workloads: Monito
         {hottest && (
           <p className="mt-3 text-[12.5px] text-muted">
             mais quente:{" "}
-            <a href={hostHref(hottest)} className="font-medium text-foreground hover:underline">
-              {hostName(hottest)}
+            <a href={`/servers/${encodeURIComponent(hottest.id.replace(/^host:/, ""))}/`} className="font-medium text-foreground hover:underline">
+              {hottest.id === "host:local" ? "Este servidor" : hottest.name}
             </a>
-            , <span className="num">{fmt(num(hottest, "cpu.used"), "%")}</span>
+            , <span className="num">{fmt(hottest.cpu, "%")}</span>
           </p>
         )}
       </div>
@@ -235,7 +231,7 @@ function Comparison({ hosts }: { hosts: MonitorTarget[] }) {
         <Compare kind="host" name="mem.used">
           <Cmp title="Memória por servidor" unit="bytes" />
         </Compare>
-        <Compare kind="host" name="fs.used">
+        <Compare kind="host" name="fs.used" label="/">
           <Cmp title="Disco por servidor" unit="bytes" />
         </Compare>
         <Compare kind="host" name="net.rx">

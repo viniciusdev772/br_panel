@@ -187,9 +187,20 @@ Em **Docker: compose** você aponta um arquivo compose do repositório (ou cola 
 - **Variáveis**: as variáveis do app (com `${{banco.VAR}}`) alimentam a interpolação do arquivo (`${VAR}`) por um arquivo `.env` 0600; `BRPANEL_PORT` traz a porta do serviço de entrada. Variáveis `COMPOSE_*`, `DOCKER_*` e `BUILDX_*` não são repassadas.
 - **Deploy**: `pull`, `build`, `up --wait` e a mesma checagem do serviço de entrada dos outros apps Docker. Um serviço que reinicia em loop faz o deploy falhar e a versão anterior volta sozinha. Só o que mudou é recriado.
 
+## Monitoramento e alertas
+
+O painel mede, a cada 15 segundos e sem instalar Prometheus nem Grafana, o servidor (processador por tipo, inclusive o roubo de CPU, carga, memória, swap, pressão, disco por dispositivo e por pasta montada, rede por interface), cada projeto e banco (processador, memória e limite, disco, rede e reinícios) e os contêineres. Os outros servidores entram pelo agente. O histórico é compactado: 15 segundos por 24 horas, 1 minuto por 7 dias, 5 minutos por 30 dias e 1 hora por 1 ano.
+
+- **Monitoramento** (menu): visão da frota (servidores no ar, processador, memória, disco, rede e contêineres, com o servidor mais quente), comparação entre servidores e quem mais gasta. Os gráficos têm cursor sincronizado, zoom arrastando e períodos de 1 hora a 1 ano.
+- **Página de cada servidor** (`/servers/<nome>/`; `local` é este): números grandes, processador por tipo, carga, memória, disco, rede e contêineres. A aba Monitoramento de cada projeto usa o mesmo gráfico.
+- **Alertas** (`/monitoring/alerts/`): ativos, histórico e regras. Vêm 15 regras prontas (processador, roubo de CPU, espera de disco, memória, swap, disco cheio e previsão de disco cheio em menos de 48 horas, pressão de memória, servidor sem contato, projeto reiniciando, falta de memória, certificado perto de vencer e memória de projeto ou banco perto do limite). Podem ser editadas, desligadas e restauradas. O aviso sai ao disparar e ao resolver, repete a cada 6 horas (1 hora nos críticos) e leva o link da tela.
+- **Onde chega o aviso**: Telegram, Discord, Slack, ntfy, webhook e e-mail (SMTP, com STARTTLS ou TLS direto e botão Testar), em Configurações, Integrações. Cada regra escolhe os canais; sem escolha vai para todos. Os "assuntos" de um canal não filtram os alertas, e a falta de memória (OOM) avisa pelo assunto próprio.
+- **Grafana, se você quiser**: `GET /metrics` no formato Prometheus, só com um token de acesso (`brp_…`).
+- **Linha de comando**: `brpanel alerts`, `alerts rules`, `alerts rule-set`, `alerts rule-toggle` e `alerts defaults`; `brpanel notify add NOME --type email … --password-stdin`.
+
 ## Gráficos de uso
 
-O painel mede o processador e a memória de cada projeto a cada 15 segundos e guarda 24 horas. A página do projeto mostra os gráficos de 1, 6 e 24 horas. Você vê rápido qual projeto está pesado e em que horário.
+O painel mede o processador e a memória de cada projeto a cada 15 segundos (histórico em "Monitoramento e alertas", acima). A aba Monitoramento do projeto mostra os gráficos de 1 hora a 1 ano. Você vê rápido qual projeto está pesado e em que horário.
 
 ![Gráficos de um projeto](img/22-app-metricas.png)
 
