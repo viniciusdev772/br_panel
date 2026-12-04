@@ -1,12 +1,12 @@
 "use client";
 
 import { Skeleton, Tabs } from "@heroui/react";
-import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { DeployProgress } from "@/components/deploy-progress";
+import { ServiceBack } from "@/components/project-select";
 import { Status, appStatus } from "@/components/status";
 import { ApiError, getJSON } from "@/lib/api";
 import { useLive } from "@/lib/live";
@@ -106,10 +106,7 @@ export function Project() {
 
   return (
     <div className="mx-auto flex w-full max-w-[960px] flex-col gap-6">
-      <Link href="/" className="inline-flex w-fit items-center gap-1.5 text-[13px] text-muted no-underline hover:text-foreground">
-        <ArrowLeft className="size-4" aria-hidden="true" />
-        Serviços
-      </Link>
+      <ServiceBack project={app?.project} href="/" label="Projetos" />
 
       <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-4">
         <div className="min-w-0">

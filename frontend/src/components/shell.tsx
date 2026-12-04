@@ -1,7 +1,7 @@
 "use client";
 
 import { Button } from "@heroui/react";
-import { Activity, Database, House, LayoutTemplate, LogOut, Plus, Server, Settings, Sparkles, type LucideIcon } from "lucide-react";
+import { Activity, Database, FolderKanban, LayoutTemplate, LogOut, Plus, Server, Settings, Sparkles, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
@@ -16,7 +16,7 @@ type NavItem = { href: string; label: string; short?: string; icon: LucideIcon; 
 
 // Screens join this list as they move to the new interface (docs/adr/0009).
 const nav: NavItem[] = [
-  { href: "/", label: "Início", icon: House, bottom: true },
+  { href: "/", label: "Projetos", icon: FolderKanban, bottom: true },
   { href: "/databases/", label: "Bancos de dados", short: "Bancos", icon: Database, bottom: true },
   { href: "/servers/", label: "Servidores", icon: Server, bottom: true },
   { href: "/monitoring/", label: "Monitoramento", short: "Uso", icon: Activity },
@@ -25,7 +25,8 @@ const nav: NavItem[] = [
 ];
 
 function active(path: string, href: string) {
-  return href === "/" ? path === "/" : path.startsWith(href.replace(/\/$/, ""));
+  // "/" is the projects dashboard: the page of one project lights it up too.
+  return href === "/" ? path === "/" || path.startsWith("/projects") : path.startsWith(href.replace(/\/$/, ""));
 }
 
 /** Shell is the frame of every signed-in screen: side bar on desktop, top and bottom bars on phones. */

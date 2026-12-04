@@ -2,9 +2,11 @@
 
 import { Chip, Label, SearchField, Skeleton } from "@heroui/react";
 import { ArrowRight } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import useSWR from "swr";
+import { ProjectNote } from "@/components/project-select";
 import { errorText, getJSON } from "@/lib/api";
+import { projectFromURL, withProject } from "@/lib/projects";
 import { tplTags, type Tpl, type TplCatalog } from "@/lib/templates";
 
 const norm = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
@@ -13,6 +15,9 @@ export default function TemplatesPage() {
   const { data, error } = useSWR("/api/v1/templates", getJSON<TplCatalog>);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
+  // ?project=<name> (from a project page) goes on to the install page of the chosen template.
+  const [project, setProject] = useState("");
+  useEffect(() => setProject(projectFromURL()), []);
 
   const shown = useMemo(() => {
     const q = norm(query.trim());
@@ -24,6 +29,7 @@ export default function TemplatesPage() {
       <header>
         <h1 className="text-[28px] leading-[34px] font-[650] tracking-[-0.01em]">Modelos prontos</h1>
         <p className="mt-1 max-w-[560px] text-muted">Programas conhecidos que o painel instala por você. Escolha um, responda poucas perguntas e ele fica no ar.</p>
+        <ProjectNote value={project} className="mt-2" />
       </header>
 
       <div className="flex flex-col gap-4">
@@ -70,7 +76,7 @@ export default function TemplatesPage() {
         <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {shown.map((t) => (
             <li key={t.id}>
-              <TemplateCard t={t} />
+              <TemplateCard t={t} project={project} />
             </li>
           ))}
         </ul>
@@ -79,12 +85,12 @@ export default function TemplatesPage() {
   );
 }
 
-function TemplateCard({ t }: { t: Tpl }) {
+function TemplateCard({ t, project }: { t: Tpl; project: string }) {
   const tags = tplTags(t);
   return (
     // A plain link: the install page is one template served for every id, so the browser must load it.
     <a
-      href={`/templates/${encodeURIComponent(t.id)}/`}
+      href={withProject(`/templates/${encodeURIComponent(t.id)}/`, project)}
       className="group flex h-full flex-col gap-3 rounded-[14px] border border-border bg-surface p-5 text-foreground no-underline transition-colors duration-150 hover:border-accent"
     >
       <div className="flex items-start justify-between gap-3">

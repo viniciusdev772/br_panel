@@ -4,6 +4,7 @@ import { Button } from "@heroui/react";
 import { KeyRound, Link2, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { FormError } from "@/components/form-error";
+import { ProjectSection } from "@/components/project-select";
 import { act } from "@/lib/api";
 import { Confirm, Done, Section, useRun, type DBDetail } from "../shared";
 import { AccessSection } from "./access";
@@ -50,6 +51,8 @@ export function AdvancedTab({ db, refresh }: { db: DBDetail; refresh: () => unkn
           )}
         </Section>
       )}
+
+      <ProjectSection service={db.name} kind="database" current={db.project ?? ""} refresh={refresh} />
 
       <MoveSection db={db} refresh={refresh} />
 

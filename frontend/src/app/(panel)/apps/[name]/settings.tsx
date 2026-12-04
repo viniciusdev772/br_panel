@@ -6,6 +6,7 @@ import { useState } from "react";
 import { Confirm } from "@/components/confirm";
 import { Field } from "@/components/field";
 import { FormError } from "@/components/form-error";
+import { ProjectSection } from "@/components/project-select";
 import { Done, Section } from "@/components/section";
 import { act, errorText } from "@/lib/api";
 import type { AppDetail } from "@/lib/types";
@@ -170,6 +171,8 @@ export function SettingsTab({ app, refresh }: { app: AppDetail; refresh: () => u
           <Done message={done} />
         </div>
       </div>
+
+      <ProjectSection service={app.name} kind="app" current={app.project ?? ""} refresh={refresh} />
 
       <MoveApp app={app} refresh={refresh} />
 

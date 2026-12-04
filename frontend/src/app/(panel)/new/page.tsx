@@ -7,7 +7,9 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import useSWR from "swr";
 import { Choice } from "@/components/choice";
 import { FormError } from "@/components/form-error";
+import { ProjectNote, ProjectPick } from "@/components/project-select";
 import { act, errorText, getJSON } from "@/lib/api";
+import { projectFromURL, withProject } from "@/lib/projects";
 import { useSession } from "@/lib/session";
 import type { Detection, GitHubRepo, NewProjectInfo, ServersResponse, TemplateInfo } from "@/lib/types";
 import { ContainerAdvanced, DockerStatus, composeRemoteText, ImageFields, dockerFields, emptyContainer, imageError, nameFromImage, type ContainerOpts, type DockerSource } from "./docker";
@@ -103,9 +105,12 @@ export default function NewProjectPage() {
   const [autoDeploy, setAutoDeploy] = useState(true);
   const [publishing, setPublishing] = useState(false);
   const [publishError, setPublishError] = useState("");
+  // ?project=<name>: the project page sends people here to create a service inside it.
+  const [project, setProject] = useState("");
 
   // The Início page links straight to a path: /new/?de=github or ?de=modelo.
   useEffect(() => {
+    setProject(projectFromURL());
     const de = new URLSearchParams(window.location.search).get("de");
     if (de === "github") setStep("repo");
     if (de === "modelo") {
@@ -200,6 +205,7 @@ export default function NewProjectPage() {
           .join("\n"),
         auto_deploy: canAutoDeploy && autoDeploy,
         node: remote ? effNode : undefined,
+        project: project || undefined,
         ...(container ? dockerFields(dSource, cont, address !== "later") : commandFields()),
       });
       // "Vai rodar em servidor X…" (node=auto) is shown on the progress screen of the project page.
@@ -226,11 +232,13 @@ export default function NewProjectPage() {
       <div className="mb-8 h-1 overflow-hidden rounded-full bg-default" role="progressbar" aria-label="Progresso" aria-valuemin={0} aria-valuemax={path.length} aria-valuenow={progress}>
         <div className="h-full rounded-full bg-accent transition-[width] duration-300 ease-out" style={{ width: `${Math.max(4, (progress / path.length) * 100)}%` }} />
       </div>
+      {step !== "review" && <ProjectNote value={project} className="-mt-4 mb-6" />}
 
       {step === "kind" && (
         <KindStep
           kind={kind}
           setKind={setKind}
+          project={project}
           onNext={(k) => {
             if (k === "template") return setStep("template");
             if (k === "docker") {
@@ -257,7 +265,7 @@ export default function NewProjectPage() {
         />
       )}
 
-      {step === "template" && <TemplateStep onBack={() => setStep("kind")} />}
+      {step === "template" && <TemplateStep project={project} onBack={() => setStep("kind")} />}
 
       {step === "repo" && (
         <RepoStep
@@ -352,6 +360,8 @@ export default function NewProjectPage() {
           canAutoDeploy={canAutoDeploy}
           autoDeploy={autoDeploy}
           setAutoDeploy={setAutoDeploy}
+          project={project}
+          setProject={setProject}
           publishing={publishing}
           error={publishError}
           goTo={setStep}
@@ -419,10 +429,10 @@ function Next({ onPress, isDisabled, children = "Continuar" }: { onPress: () => 
 
 // ---- 1. what ----
 
-function KindStep({ kind, setKind, onNext }: { kind: string; setKind: (k: string) => void; onNext: (k: string) => void }) {
+function KindStep({ kind, setKind, project, onNext }: { kind: string; setKind: (k: string) => void; project: string; onNext: (k: string) => void }) {
   const go = () => {
-    // Databases have their own creation screen.
-    if (kind === "database") window.location.assign("/databases/new/");
+    // Databases have their own creation screen (it reads ?project= too).
+    if (kind === "database") window.location.assign(withProject("/databases/new/", project));
     else onNext(kind);
   };
   return (
@@ -462,7 +472,7 @@ function ImageStep({ o, set, remote, onBack, onNext }: { o: ContainerOpts; set: 
 
 // ---- template ----
 
-function TemplateStep({ onBack }: { onBack: () => void }) {
+function TemplateStep({ project, onBack }: { project: string; onBack: () => void }) {
   const { data, error } = useSWR("/api/templates", getJSON<TemplateInfo[]>);
   return (
     <StepFrame title="Qual modelo você quer instalar?" lead="Cada modelo faz só as perguntas que precisa." onBack={onBack}>
@@ -478,7 +488,7 @@ function TemplateStep({ onBack }: { onBack: () => void }) {
         <ul className="divide-y divide-separator overflow-hidden rounded-[14px] border border-border bg-surface">
           {data.map((t) => (
             <li key={t.id}>
-              <a href={`/templates/${encodeURIComponent(t.id)}/`} className="group flex items-center gap-4 px-4 py-3.5 text-foreground no-underline transition-colors duration-150 hover:bg-surface-secondary sm:px-5">
+              <a href={withProject(`/templates/${encodeURIComponent(t.id)}/`, project)} className="group flex items-center gap-4 px-4 py-3.5 text-foreground no-underline transition-colors duration-150 hover:bg-surface-secondary sm:px-5">
                 <span className="min-w-0 flex-1">
                   <span className="block font-semibold">{t.name}</span>
                   <span className="mt-0.5 block text-[13px] text-pretty text-muted">{t.summary}</span>
@@ -1097,6 +1107,8 @@ function ReviewStep(p: {
   canAutoDeploy: boolean;
   autoDeploy: boolean;
   setAutoDeploy: (v: boolean) => void;
+  project: string;
+  setProject: (p: string) => void;
   publishing: boolean;
   error: string;
   goTo: (s: Step) => void;
@@ -1155,6 +1167,7 @@ function ReviewStep(p: {
         <Input className="mono" autoComplete="off" spellCheck={false} />
         {nameErr ? <FieldError>{nameErr}</FieldError> : <Description>Aparece no painel e no endereço temporário.</Description>}
       </TextField>
+      <ProjectPick value={p.project} onChange={p.setProject} />
       <dl className="divide-y divide-separator rounded-[14px] border border-border bg-surface">
         {!imageOnly && (
           <Summary term="Repositório" onEdit={() => p.goTo("repo")}>

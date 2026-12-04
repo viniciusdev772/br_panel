@@ -1,11 +1,12 @@
 "use client";
 
 import { Kbd, Modal, useOverlayState } from "@heroui/react";
-import { Database, House, LayoutTemplate, Plus, Search, Server, Settings, Sparkles, Rocket, type LucideIcon } from "lucide-react";
+import { Database, FolderKanban, FolderOpen, LayoutTemplate, Plus, Search, Server, Settings, Sparkles, Rocket, type LucideIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
 import { getJSON } from "@/lib/api";
+import { projectHref, projectLabel, servicesText, type ProjectList } from "@/lib/projects";
 import type { AppInfo, DBInfo } from "@/lib/types";
 import { OPEN_ASSISTANT, OPEN_PALETTE } from "@/lib/events";
 
@@ -57,16 +58,28 @@ export function CommandPalette({ startOpen = false }: { startOpen?: boolean }) {
   const apps = useSWR(isOpen ? "/api/apps" : null, getJSON<AppInfo[]>);
   const dbs = useSWR(isOpen ? "/api/databases" : null, getJSON<DBInfo[]>);
   const servers = useSWR(isOpen ? "/api/v1/servers" : null, getJSON<ServersDoc>);
+  const projects = useSWR(isOpen ? "/api/v1/projects" : null, getJSON<ProjectList>);
 
   const entries = useMemo<Entry[]>(() => {
     const out: Entry[] = [
-      { id: "go-home", group: "Ir para", label: "Início", hint: "Seus serviços", icon: House, href: "/", soft: true },
+      { id: "go-home", group: "Ir para", label: "Projetos", hint: "Início", icon: FolderKanban, href: "/", soft: true },
       { id: "go-new", group: "Ir para", label: "Novo serviço", hint: "Publicar do GitHub", icon: Plus, href: "/new/", soft: true },
       { id: "go-templates", group: "Ir para", label: "Modelos prontos", hint: "n8n, WordPress, Grafana…", icon: LayoutTemplate, href: "/templates/", soft: true },
       { id: "go-servers", group: "Ir para", label: "Servidores", icon: Server, href: "/servers/", soft: true },
       { id: "go-settings", group: "Ir para", label: "Configurações", icon: Settings, href: "/settings/", soft: true },
       { id: "assistant", group: "Ir para", label: "Perguntar ao assistente", icon: Sparkles, run: () => window.dispatchEvent(new Event(OPEN_ASSISTANT)) },
     ];
+    for (const p of projects.data?.projects ?? []) {
+      const n = p.apps.length + p.databases.length;
+      out.push({
+        id: `project:${p.name}`,
+        group: "Projetos",
+        label: projectLabel(p),
+        hint: `${p.title ? `${p.name} · ` : ""}${servicesText(n).toLowerCase()}`,
+        icon: FolderOpen,
+        href: projectHref(p.name),
+      });
+    }
     for (const a of apps.data ?? []) {
       out.push({
         id: `app:${a.name}`,
@@ -91,11 +104,11 @@ export function CommandPalette({ startOpen = false }: { startOpen?: boolean }) {
       out.push({ id: `srv:${s.name}`, group: "Servidores", label: s.local ? "Este servidor" : s.name, hint: s.local ? "onde o painel roda" : undefined, icon: Server, href: "/servers/", soft: true });
     }
     return out;
-  }, [apps.data, dbs.data, servers.data]);
+  }, [apps.data, dbs.data, servers.data, projects.data]);
 
   const shown = useMemo(() => {
     const q = norm(query.trim());
-    if (!q) return entries.filter((e) => e.group === "Ir para" || e.group === "Serviços").slice(0, 14);
+    if (!q) return entries.filter((e) => e.group === "Ir para" || e.group === "Projetos" || e.group === "Serviços").slice(0, 16);
     const score = (e: Entry) => {
       const l = norm(e.label);
       if (l.startsWith(q)) return 0;
@@ -158,14 +171,14 @@ export function CommandPalette({ startOpen = false }: { startOpen?: boolean }) {
               autoFocus
               type="text"
               role="combobox"
-              aria-label="Buscar serviços, bancos, servidores e telas"
+              aria-label="Buscar projetos, serviços, bancos e telas"
               aria-expanded="true"
               aria-controls={listId}
               aria-activedescendant={shown.length ? optionId(active) : undefined}
               aria-autocomplete="list"
               autoComplete="off"
               spellCheck={false}
-              placeholder="Buscar serviços, bancos, servidores e telas"
+              placeholder="Buscar projetos, serviços, bancos e telas"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={onKey}
