@@ -9,7 +9,7 @@ Ele foi pensado para quem tem um servidor (uma VPS) e quer cuidar dele sem virar
 ## O que você consegue fazer
 
 - Publicar um serviço a partir do GitHub, sem preencher formulário comprido. O painel olha o código e descobre sozinho como ele funciona.
-- Organizar os serviços (apps e bancos) em projetos, como no EasyPanel: cada projeto agrupa o site, a API e o banco de um mesmo sistema, mostra quantos estão rodando e quantos com falha, e aceita serviços novos ou já existentes.
+- Organizar os serviços (apps e bancos) em projetos, como no EasyPanel: cada projeto agrupa o site, a API e o banco de um mesmo sistema, mostra quantos estão rodando e quantos com falha, e aceita serviços novos ou já existentes. Os serviços em contêiner do mesmo projeto (e do mesmo servidor) se encontram pelo nome, numa rede só deles (`http://api:3000`).
 - Ter um endereço próprio (como `loja.seusite.com.br`) com cadeado de segurança, emitido e renovado sem você pedir.
 - Atualizar o site a cada vez que você salva uma mudança no GitHub.
 - Publicar várias partes de um mesmo repositório, cada uma como um serviço, e atualizar só as que mudaram.

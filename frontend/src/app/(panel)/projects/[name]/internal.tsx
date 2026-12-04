@@ -15,7 +15,8 @@ function appRow(a: AppInfo): Row {
   const container = a.runtime === "docker" && !a.node && a.source !== "compose" && (a.container_port ?? 0) > 0;
   if (container) lines.push(["De outro contêiner deste projeto", `http://${a.name}:${a.container_port}`]);
   // A container's host port moves with each blue/green switch: its name is the stable address.
-  if (!a.node && a.runtime !== "docker" && a.port > 0) lines.push(["Deste servidor", `http://127.0.0.1:${a.port}`]);
+  // 127.0.0.1 inside a container is the container itself: only services without one use it.
+  if (!a.node && a.runtime !== "docker" && a.port > 0) lines.push(["De um serviço sem contêiner deste servidor", `http://127.0.0.1:${a.port}`]);
   if (a.node) lines.push(["Roda no servidor", `${a.node} (use o endereço com domínio)`]);
   return { name: a.name, lines };
 }

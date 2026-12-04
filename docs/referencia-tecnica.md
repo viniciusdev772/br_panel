@@ -593,7 +593,8 @@ Configuração. Aqui o painel **não** cria nenhum app ou banco em contêiner ai
   cria e inicia os contêineres na rede `brpanel-app-<app>`, espera o portão de saúde (`docker_gate.go`), grava a release
   como ativa **antes** de publicar no Nginx, espera o escoamento (`docker_drain_seconds`) e remove os antigos. O portão
   testa o **IP do contêiner** (o docker-proxy aceita conexões na porta publicada mesmo sem nada escutando), dois sucessos
-  seguidos, e confirma o mapeamento pela porta publicada. Worker (sem porta): precisa ficar de pé e estável. Falha: log do
+  seguidos, e confirma o mapeamento pela porta publicada; só depois do portão o contêiner entra na rede do projeto
+  (`brpanel-proj-<projeto>`, apelido = nome do app; `docker_project.go`). Worker (sem porta): precisa ficar de pé e estável. Falha: log do
   contêiner no log do deploy, candidatos removidos, release `failed`, a versão anterior segue no ar (em recreate, a anterior
   é restaurada).
 - **Endurecimento** de cada contêiner: `restart unless-stopped`, `no-new-privileges`, `Init`, `cap_drop ALL` + `cap_add`
@@ -613,7 +614,8 @@ Configuração. Aqui o painel **não** cria nenhum app ou banco em contêiner ai
   release e durante um deploy; reinício e `stop/start` agem nos contêineres da release ativa, um por vez quando há várias.
 - **Reconciliação** (`Deployer.Reconcile`, no `Server.Run`): espera o daemon responder (com recuo; daemon fora = estado
   `unknown`, nunca "sem contêineres"), recria os contêineres que sumiram de apps `deployed`, remove o que pertence a
-  versões antigas ou a apps que não existem mais (contêineres, redes `brpanel-app-*` e imagens `brpanel/*`); um contêiner
+  versões antigas ou a apps que não existem mais (contêineres, redes `brpanel-app-*`, redes `brpanel-proj-*` de projetos
+  excluídos e imagens `brpanel/*`); um contêiner
   parado pelo usuário continua parado.
 - **Estado/logs**: `Status` vem de uma lista de contêineres em cache de 2 s (o painel consulta todos os apps de uma vez);
   logs juntam os contêineres da release ativa por horário, com prefixo `[k]` quando há mais de um.
