@@ -192,7 +192,7 @@ O modelo `stalwart` roda o Stalwart em contêiner, com as portas 25, 465, 587 e 
 | `GET /…` (qualquer caminho que nenhuma rota abaixo reivindique) | — (cada tela pede a sessão) | A interface (`web/app/`, ADR 0009), única e na raiz: `/`, `/login/`, `/setup/`, `/new/`, `/apps/<nome>/`, `/databases/…`, `/servers/`, `/templates/…`, `/settings/…`. HTML com CSP por hash, `_next/static` com cache imutável, `apps/<nome>` servido pela página-modelo `apps/_`; sem a barra final o caminho redireciona (308) para a versão com barra |
 | `GET /app/…` | — | Endereço das primeiras versões: redireciona (301) para o mesmo caminho sem `/app` |
 | `GET /integrations`, `/docker`, `/github`, `/cli`, `/apps/new`, `/ai`, `/apps/{name}/edit` | — | Endereços das páginas clássicas, que não existem mais: redirecionam (301) para `/settings/integrations/`, `/settings/docker/`, `/settings/github/`, `/settings/access/`, `/new/`, `/` e `/apps/{name}/#configuracoes` |
-| `GET /api/v1/apps/{name}` | sessão | detalhe do projeto (como acessar, pastas, cópias, destinos, versões, tarefas, domínios com SSL, URL de CI), sem valores de variáveis |
+| `GET /api/v1/apps/{name}` | sessão | detalhe do projeto (como acessar, pastas com o caminho no servidor e a variável, cópias, destinos, versões, tarefas, domínios com SSL, URL de CI, `docker` com a configuração do contêiner), sem valores de variáveis nem senhas |
 | `GET /api/v1/apps/{name}/secrets` | sessão | Texto das variáveis e logins secretos; `Cache-Control: no-store`, só ao mostrar |
 | `GET /api/v1/database-kinds` | sessão | tipos de banco com estado de instalação, Docker e nome sugerido |
 | `GET /api/v1/databases/{name}` | sessão | detalhe do banco sem segredos (conexão, backups, repasse, destinos) |

@@ -149,9 +149,9 @@ export function ContainerAdvanced({ o, set, remote = false }: { o: ContainerOpts
       <Disclosure.Content>
         <Disclosure.Body className="flex flex-col gap-4 pt-2">
           <TextField name="health_path" value={o.healthPath} onChange={(v) => set({ healthPath: v.trim() })}>
-            <Label>Caminho de saúde (opcional)</Label>
-            <Input className="mono" placeholder="/up" autoComplete="off" spellCheck={false} />
-            <Description>A publicação só troca de versão quando esse endereço responde bem. Em branco, basta a porta aceitar conexões.</Description>
+            <Label>Endereço para testar se está funcionando (opcional)</Label>
+            <Input className="mono" placeholder="/health" autoComplete="off" spellCheck={false} />
+            <Description>Antes de colocar uma versão nova no ar, o painel abre esse endereço e só troca se ele responder. Em branco, basta a porta estar aberta.</Description>
           </TextField>
           <TextField name="publish" value={o.publish} onChange={(v) => set({ publish: v })}>
             <Label>Portas extras (opcional)</Label>
@@ -179,7 +179,7 @@ export function ContainerAdvanced({ o, set, remote = false }: { o: ContainerOpts
             </Alert>
           )}
           <Select value={o.hardening} onChange={(k) => set({ hardening: String(k) })}>
-            <Label>Proteção do contêiner</Label>
+            <Label>Nível de proteção</Label>
             <Select.Trigger>
               <Select.Value />
               <Select.Indicator />
@@ -187,9 +187,9 @@ export function ContainerAdvanced({ o, set, remote = false }: { o: ContainerOpts
             <Select.Popover>
               <ListBox>
                 {[
-                  ["standard", "Padrão: o que as imagens oficiais precisam"],
-                  ["strict", "Estrita: nenhuma capability (pode quebrar imagens que trocam de usuário)"],
-                  ["permissive", "Permissiva: as capabilities padrão do Docker"],
+                  ["standard", "Normal (recomendado): funciona com as imagens oficiais"],
+                  ["strict", "Máxima: tira todas as permissões especiais (algumas imagens param de ligar)"],
+                  ["permissive", "Mínima: as permissões padrão do Docker"],
                 ].map(([id, name]) => (
                   <ListBox.Item key={id} id={id} textValue={name}>
                     {name}
@@ -200,7 +200,7 @@ export function ContainerAdvanced({ o, set, remote = false }: { o: ContainerOpts
             </Select.Popover>
           </Select>
           <fieldset className="flex flex-col gap-2">
-            <legend className="mb-1 text-[14px] font-medium">Capabilities extras permitidas</legend>
+            <legend className="mb-1 text-[14px] font-medium">Permissões especiais (capabilities): marque só o que a documentação pedir</legend>
             <div className="grid gap-2 sm:grid-cols-2">
               {capList.map((c) => (
                 <Checkbox key={c} isSelected={o.caps.includes(c)} onChange={(on) => set({ caps: on ? [...o.caps, c] : o.caps.filter((x) => x !== c) })}>
@@ -219,7 +219,7 @@ export function ContainerAdvanced({ o, set, remote = false }: { o: ContainerOpts
               <Switch.Control>
                 <Switch.Thumb />
               </Switch.Control>
-              Sistema de arquivos só leitura (com /tmp em memória)
+              Trancar os arquivos do programa (só grava nas pastas guardadas e em /tmp)
             </Switch.Content>
           </Switch>
         </Disclosure.Body>
