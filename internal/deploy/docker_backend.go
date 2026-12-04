@@ -276,6 +276,11 @@ func (d *Deployer) startSet(ctx context.Context, log io.Writer, dk *docker.Clien
 				return fail(fmt.Errorf("conectar %s à rede %s: %w", spec.Name, n, err))
 			}
 		}
+		if su.projNet != "" {
+			if err := dk.ConnectNetwork(ctx, su.projNet, created.ID, []string{a.Name}); err != nil {
+				return fail(fmt.Errorf("conectar %s à rede do projeto: %w", spec.Name, err))
+			}
+		}
 		if err := dk.StartContainer(ctx, created.ID); err != nil {
 			return fail(fmt.Errorf("iniciar %s: %w", spec.Name, err))
 		}
