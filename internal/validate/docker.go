@@ -360,7 +360,7 @@ func RelPath(label, p string) error {
 		return nil
 	}
 	if p == "" || strings.HasPrefix(p, "/") {
-		return fmt.Errorf("%s: use um caminho relativo à pasta do projeto", label)
+		return fmt.Errorf("%s: use um caminho relativo à pasta do código", label)
 	}
 	return cleanPath(label, p)
 }

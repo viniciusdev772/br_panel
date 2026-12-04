@@ -267,7 +267,7 @@ export function duration(s: number): string {
 
 /** describeRule writes the condition of a rule in one plain sentence. */
 export function describeRule(r: AlertRule): string {
-  const who = r.target ? r.target.replace(/^(host|app|db):/, "") : { host: "qualquer servidor", app: "qualquer projeto", db: "qualquer banco" }[r.target_kind];
+  const who = r.target ? r.target.replace(/^(host|app|db):/, "") : { host: "qualquer servidor", app: "qualquer serviço", db: "qualquer banco" }[r.target_kind];
   const waits = r.for_seconds > 0 ? ` por ${duration(r.for_seconds)}` : "";
   switch (r.kind) {
     case "disk_fill":
@@ -277,9 +277,9 @@ export function describeRule(r: AlertRule): string {
     case "cert":
       return `O certificado vence em menos de ${r.threshold} dias`;
     case "restart_loop":
-      return `Um projeto reinicia mais de ${r.threshold} vezes${r.for_seconds ? ` em ${duration(r.for_seconds)}` : ""}`;
+      return `Um serviço reinicia mais de ${r.threshold} vezes${r.for_seconds ? ` em ${duration(r.for_seconds)}` : ""}`;
     case "oom":
-      return "Um projeto é encerrado por falta de memória";
+      return "Um serviço é encerrado por falta de memória";
     default: {
       const m = ruleMetrics[r.target_kind]?.find((x) => x.id === r.metric);
       const name = m?.label ?? metricNames[r.metric] ?? r.metric;

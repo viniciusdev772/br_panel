@@ -32,7 +32,7 @@ export function UsersSection({ db }: { db: DBDetail }) {
   if (!data) return <Skeleton className="h-32 rounded-[14px]" />;
   if (!data.supported) {
     return (
-      <Section title="Outros usuários" help="Este tipo de banco tem um usuário só. Para dar acesso a mais de um projeto, use o mesmo usuário e a mesma senha, ou crie outro banco." />
+      <Section title="Outros usuários" help="Este tipo de banco tem um usuário só. Para dar acesso a mais de um serviço, use o mesmo usuário e a mesma senha, ou crie outro banco." />
     );
   }
 
@@ -56,7 +56,7 @@ export function UsersSection({ db }: { db: DBDetail }) {
   return (
     <Section
       title="Outros usuários"
-      help="Cada projeto pode ter o seu próprio usuário e senha, só leitura ou com escrita. Assim você troca ou apaga o acesso de um sem mexer nos outros."
+      help="Cada serviço pode ter o seu próprio usuário e senha, só leitura ou com escrita. Assim você troca ou apaga o acesso de um sem mexer nos outros."
     >
       <div className="flex flex-col gap-5">
         {data.users.length === 0 ? (
@@ -112,7 +112,7 @@ export function UsersSection({ db }: { db: DBDetail }) {
           <div className="grid gap-4 sm:grid-cols-3">
             <TextField value={user} onChange={setUser} isRequired autoComplete="off" name="user">
               <Label>Nome do usuário</Label>
-              <Input placeholder="meu-projeto" />
+              <Input placeholder="meu-site" />
             </TextField>
             <Select value={access} onChange={(v) => setAccess(String(v))}>
               <Label>O que pode fazer</Label>
@@ -164,7 +164,7 @@ export function UsersSection({ db }: { db: DBDetail }) {
           await mutate();
         }}
       >
-        <p>A senha atual deixa de funcionar na hora. Projetos que usam {reset ? <code>{`\${{${db.name}.users.${reset.name}.URL}}`}</code> : "este usuário"} pegam a nova senha na próxima publicação.</p>
+        <p>A senha atual deixa de funcionar na hora. Serviços que usam {reset ? <code>{`\${{${db.name}.users.${reset.name}.URL}}`}</code> : "este usuário"} pegam a nova senha na próxima publicação.</p>
       </Confirm>
       <Confirm
         open={!!remove}
@@ -193,7 +193,7 @@ function NewPassword({ user, password, dbName, note, onClose }: { user: string; 
       {password ? <CopyBox value={password} label="Copiar senha" /> : <p className="text-[13px] text-muted">A senha não veio na resposta. Troque a senha para gerar outra.</p>}
       <p className="text-[13px] font-medium text-warning">Guarde agora: ela não aparece de novo.</p>
       <div className="flex flex-col gap-1.5">
-        <p className="text-[13px] text-muted">Nas variáveis de um projeto, use esta linha (o painel troca pelo endereço e pela senha na hora de publicar):</p>
+        <p className="text-[13px] text-muted">Nas variáveis de um serviço, use esta linha (o painel troca pelo endereço e pela senha na hora de publicar):</p>
         <CopyBox value={`\${{${dbName}.users.${user}.URL}}`} />
       </div>
       <div>

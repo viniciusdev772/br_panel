@@ -66,6 +66,10 @@ type App struct {
 	// Node is the server the app runs on (docs/adr/0010): "" is the panel's own, anything else the
 	// name of a server linked through its agent.
 	Node string
+
+	// Project is the project the app belongs to ("" = none). Create stores it; afterwards only
+	// SetAppProject changes it, never UpdateConfig.
+	Project string
 }
 
 // Remote reports whether the app runs on another server than the panel's.
@@ -425,6 +429,15 @@ CREATE TABLE alert_meta (
 	key   TEXT PRIMARY KEY,
 	value TEXT NOT NULL
 );
+`, `
+CREATE TABLE projects (
+	name        TEXT PRIMARY KEY,
+	title       TEXT NOT NULL DEFAULT '',
+	description TEXT NOT NULL DEFAULT '',
+	created_at  INTEGER NOT NULL
+);
+ALTER TABLE apps ADD COLUMN project TEXT NOT NULL DEFAULT '';
+ALTER TABLE databases ADD COLUMN project TEXT NOT NULL DEFAULT '';
 `}
 
 // Store is the panel's SQLite database: settings and apps.
@@ -520,7 +533,7 @@ func (s *Store) migrate() error {
 	return nil
 }
 
-const appCols = `name, repo, branch, build_cmd, start_cmd, port, domain, auto_deploy, env, kind, status, last_deploy, replicas, memory_mb, cpu_percent, rate_limit, autoscale, scale_at, web, root_dir, watch_paths, runtime, docker, port_off, active_n, active_release, node`
+const appCols = `name, repo, branch, build_cmd, start_cmd, port, domain, auto_deploy, env, kind, status, last_deploy, replicas, memory_mb, cpu_percent, rate_limit, autoscale, scale_at, web, root_dir, watch_paths, runtime, docker, port_off, active_n, active_release, node, project`
 
 type rowScanner interface{ Scan(...any) error }
 
@@ -529,7 +542,7 @@ func scanApp(r rowScanner) (App, error) {
 	var auto, last, scaled int64
 	var as, web, dk string
 	err := r.Scan(&a.Name, &a.Repo, &a.Branch, &a.BuildCmd, &a.StartCmd, &a.Port, &a.Domain, &auto, &a.Env, &a.Kind, &a.Status, &last, &a.Replicas, &a.MemoryMB, &a.CPUPercent, &a.RateLimit, &as, &scaled, &web, &a.RootDir, &a.WatchPaths,
-		&a.Runtime, &dk, &a.PortOff, &a.ActiveN, &a.ActiveRelease, &a.Node)
+		&a.Runtime, &dk, &a.PortOff, &a.ActiveN, &a.ActiveRelease, &a.Node, &a.Project)
 	a.AutoDeploy = auto != 0
 	if dk != "" {
 		_ = json.Unmarshal([]byte(dk), &a.Docker) // a damaged value just means an empty spec
@@ -585,9 +598,12 @@ func (s *Store) Create(a App) error {
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM databases WHERE name = ?`, a.Name).Scan(&taken); err == nil && taken > 0 {
 		return ErrExists // apps and databases share one namespace (variable references use the name)
 	}
-	_, err := s.db.Exec(`INSERT INTO apps (name, repo, branch, build_cmd, start_cmd, port, domain, auto_deploy, env, replicas, memory_mb, cpu_percent, rate_limit, autoscale, root_dir, watch_paths, runtime, docker, status, created_at, node)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		a.Name, a.Repo, a.Branch, a.BuildCmd, a.StartCmd, a.Port, a.Domain, b2i(a.AutoDeploy), a.Env, max(a.Replicas, 1), a.MemoryMB, a.CPUPercent, a.RateLimit, a.autoscaleJSON(), a.RootDir, a.WatchPaths, a.Runtime, a.dockerJSON(), StatusIdle, time.Now().Unix(), a.Node)
+	if err := projectExists(s.db, a.Project); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`INSERT INTO apps (name, repo, branch, build_cmd, start_cmd, port, domain, auto_deploy, env, replicas, memory_mb, cpu_percent, rate_limit, autoscale, root_dir, watch_paths, runtime, docker, status, created_at, node, project)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		a.Name, a.Repo, a.Branch, a.BuildCmd, a.StartCmd, a.Port, a.Domain, b2i(a.AutoDeploy), a.Env, max(a.Replicas, 1), a.MemoryMB, a.CPUPercent, a.RateLimit, a.autoscaleJSON(), a.RootDir, a.WatchPaths, a.Runtime, a.dockerJSON(), StatusIdle, time.Now().Unix(), a.Node, a.Project)
 	if isConstraint(err) {
 		return ErrExists
 	}
@@ -609,7 +625,8 @@ func (s *Store) SetNode(name, node string) error {
 }
 
 // UpdateConfig changes an app's settings without touching its deploy status, its runtime, its
-// server (SetNode) or the state of its live containers (port_off, active_n, active_release).
+// server (SetNode), its project (SetAppProject) or the state of its live containers (port_off,
+// active_n, active_release).
 func (s *Store) UpdateConfig(a App) error {
 	_, err := s.db.Exec(`UPDATE apps SET repo=?, branch=?, build_cmd=?, start_cmd=?, port=?, domain=?, auto_deploy=?, env=?, replicas=?, memory_mb=?, cpu_percent=?, rate_limit=?, autoscale=?, root_dir=?, watch_paths=?, docker=? WHERE name=?`,
 		a.Repo, a.Branch, a.BuildCmd, a.StartCmd, a.Port, a.Domain, b2i(a.AutoDeploy), a.Env, max(a.Replicas, 1), a.MemoryMB, a.CPUPercent, a.RateLimit, a.autoscaleJSON(), a.RootDir, a.WatchPaths, a.dockerJSON(), a.Name)
@@ -877,14 +894,17 @@ type Database struct {
 	Extensions string
 	// MemoryMB and CPUPercent limit the database (0 = no limit), like the same fields of an app.
 	MemoryMB, CPUPercent int
+	// Project is the project the database belongs to ("" = none). CreateDatabase stores it;
+	// afterwards only SetDatabaseProject changes it.
+	Project string
 }
 
-const dbCols = `name, kind, port, username, password, dbname, public, status, backup_schedule, created_at, runtime, image, node, version, extensions, memory_mb, cpu_percent`
+const dbCols = `name, kind, port, username, password, dbname, public, status, backup_schedule, created_at, runtime, image, node, version, extensions, memory_mb, cpu_percent, project`
 
 func scanDB(r rowScanner) (Database, error) {
 	var d Database
 	var pub, created int64
-	err := r.Scan(&d.Name, &d.Kind, &d.Port, &d.Username, &d.Password, &d.DBName, &pub, &d.Status, &d.BackupSchedule, &created, &d.Runtime, &d.Image, &d.Node, &d.Version, &d.Extensions, &d.MemoryMB, &d.CPUPercent)
+	err := r.Scan(&d.Name, &d.Kind, &d.Port, &d.Username, &d.Password, &d.DBName, &pub, &d.Status, &d.BackupSchedule, &created, &d.Runtime, &d.Image, &d.Node, &d.Version, &d.Extensions, &d.MemoryMB, &d.CPUPercent, &d.Project)
 	d.Public = pub != 0
 	d.CreatedAt = time.Unix(created, 0)
 	return d, err
@@ -904,8 +924,11 @@ func (s *Store) CreateDatabase(d Database) error {
 	if n > 0 {
 		return ErrExists
 	}
-	_, err = tx.Exec(`INSERT INTO databases (`+dbCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		d.Name, d.Kind, d.Port, d.Username, d.Password, d.DBName, b2i(d.Public), DBProvisioning, "off", time.Now().Unix(), d.Runtime, d.Image, d.Node, d.Version, d.Extensions, d.MemoryMB, d.CPUPercent)
+	if err := projectExists(tx, d.Project); err != nil {
+		return err
+	}
+	_, err = tx.Exec(`INSERT INTO databases (`+dbCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		d.Name, d.Kind, d.Port, d.Username, d.Password, d.DBName, b2i(d.Public), DBProvisioning, "off", time.Now().Unix(), d.Runtime, d.Image, d.Node, d.Version, d.Extensions, d.MemoryMB, d.CPUPercent, d.Project)
 	if isConstraint(err) {
 		return ErrExists
 	}

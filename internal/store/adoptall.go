@@ -86,7 +86,8 @@ func (s *Store) AdoptAll(node string, apps []AdoptedApp, dbs []AdoptedDatabase, 
 		if sched == "" {
 			sched = "off"
 		}
-		if _, err := tx.Exec(`INSERT INTO databases (`+dbCols+`, backup_target) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		// Adopted databases come in without a project: the old panel's projects are not carried over.
+		if _, err := tx.Exec(`INSERT INTO databases (`+dbCols+`, backup_target) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?)`,
 			x.Name, x.Kind, x.Port, x.Username, x.Password, x.DBName, b2i(x.Public), DBReady, sched, now, x.Runtime, x.Image, node,
 			x.Version, x.Extensions, x.MemoryMB, x.CPUPercent, d.BackupTarget); err != nil {
 			return fmt.Errorf("banco %s: %w", x.Name, err)

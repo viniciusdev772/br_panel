@@ -196,7 +196,7 @@ var catalog = []Template{
 	{
 		ID: "minio", Name: "MinIO", Category: "Armazenamento", Icon: "sd_storage",
 		Summary:     "Armazenamento de objetos compatível com o S3, com console web e API para SDKs.",
-		Description: "Roda o MinIO como contêiner Docker, com a imagem pgsty/minio: a MinIO parou de publicar as imagens da edição comunitária (as do quay.io e do Docker Hub não estão mais disponíveis) e arquivou o projeto aberto; o fork da comunidade mantém o mesmo servidor, com correções de segurança e o console de administração. O MinIO tem duas portas: o console web (9001), onde você cria buckets e chaves pelo navegador, e a API S3 (9000), que os SDKs, o aws-cli, o rclone e as suas aplicações usam. Cada uma pode ter o próprio domínio, com SSL. Os objetos ficam numa pasta de armazenamento que sobrevive a deploys.",
+		Description: "Roda o MinIO como contêiner Docker, com a imagem pgsty/minio: a MinIO parou de publicar as imagens da edição comunitária (as do quay.io e do Docker Hub não estão mais disponíveis) e arquivou o projeto de código aberto; o fork da comunidade mantém o mesmo servidor, com correções de segurança e o console de administração. O MinIO tem duas portas: o console web (9001), onde você cria buckets e chaves pelo navegador, e a API S3 (9000), que os SDKs, o aws-cli, o rclone e as suas aplicações usam. Cada uma pode ter o próprio domínio, com SSL. Os objetos ficam numa pasta de armazenamento que sobrevive a deploys.",
 		Docs:        "https://github.com/pgsty/minio",
 		DomainLabel: "Domínio do console (opcional)",
 		DomainHint:  "Onde você abre o painel web do MinIO no navegador, por exemplo minio.exemplo.com.br.",
@@ -349,9 +349,9 @@ var catalog = []Template{
 	{
 		ID: "android", Name: "Celular Android (emulador)", Category: "Emuladores", Icon: "android",
 		Summary:     "Um celular Android de verdade rodando no servidor, com a tela dentro do painel.",
-		Description: "Roda o emulador oficial do Android (imagem budtmo/docker-android) num contêiner Docker e mostra a tela dele no navegador, pela aba Tela do projeto: você clica e digita como num celular. Precisa que o servidor tenha virtualização de hardware (KVM); o painel confere antes de instalar e explica o que fazer quando falta. O celular começa limpo a cada publicação (é como o emulador funciona); o que precisar guardar, guarde fora dele.",
+		Description: "Roda o emulador oficial do Android (imagem budtmo/docker-android) num contêiner Docker e mostra a tela dele no navegador, pela aba Tela do serviço: você clica e digita como num celular. Precisa que o servidor tenha virtualização de hardware (KVM); o painel confere antes de instalar e explica o que fazer quando falta. O celular começa limpo a cada publicação (é como o emulador funciona); o que precisar guardar, guarde fora dele.",
 		Docs:        "https://github.com/budtmo/docker-android",
-		After:       "Abra a aba Tela do projeto. O Android leva de 2 a 5 minutos para ligar na primeira vez. Se a tela pedir senha, use a Senha da tela, em Como acessar.",
+		After:       "Abra a aba Tela do serviço. O Android leva de 2 a 5 minutos para ligar na primeira vez. Se a tela pedir senha, use a Senha da tela, em Como acessar.",
 		MainLabel:   "Tela do celular (noVNC)",
 		Fields: []Field{
 			{Key: "EMULATOR_DEVICE", Label: "Modelo do celular", Kind: FieldChoice, Default: "Samsung Galaxy S10",
@@ -389,9 +389,9 @@ var catalog = []Template{
 	{
 		ID: "windows", Name: "Windows (máquina virtual)", Category: "Emuladores", Icon: "desktop_windows",
 		Summary:     "Um computador Windows 11 ou 10 completo rodando no servidor, com a tela dentro do painel.",
-		Description: "Roda o Windows numa máquina virtual dentro de um contêiner Docker (imagem dockurr/windows): na primeira vez, o próprio contêiner baixa o Windows da Microsoft e instala sozinho, sem você clicar em nada. A tela aparece no navegador, pela aba Tela do projeto. Precisa de virtualização de hardware (KVM) no servidor; o painel confere antes de instalar. A rede do Windows sai pela do contêiner (modo usuário): a internet funciona, mas o Windows não recebe conexões de fora. O disco do Windows fica numa pasta guardada e sobrevive às publicações. A licença do Windows é sua responsabilidade.",
+		Description: "Roda o Windows numa máquina virtual dentro de um contêiner Docker (imagem dockurr/windows): na primeira vez, o próprio contêiner baixa o Windows da Microsoft e instala sozinho, sem você clicar em nada. A tela aparece no navegador, pela aba Tela do serviço. Precisa de virtualização de hardware (KVM) no servidor; o painel confere antes de instalar. A rede do Windows sai pela do contêiner (modo usuário): a internet funciona, mas o Windows não recebe conexões de fora. O disco do Windows fica numa pasta guardada e sobrevive às publicações. A licença do Windows é sua responsabilidade.",
 		Docs:        "https://github.com/dockur/windows",
-		After:       "Abra a aba Tela do projeto e acompanhe: o download e a instalação levam de 15 a 40 minutos. Depois o Windows entra sozinho com o usuário e a senha mostrados em Como acessar.",
+		After:       "Abra a aba Tela do serviço e acompanhe: o download e a instalação levam de 15 a 40 minutos. Depois o Windows entra sozinho com o usuário e a senha mostrados em Como acessar.",
 		MainLabel:   "Tela do Windows",
 		Fields: []Field{
 			{Key: "VERSION", Label: "Qual Windows", Kind: FieldChoice, Default: "11",
@@ -430,9 +430,9 @@ var catalog = []Template{
 	{
 		ID: "desktop-linux", Name: "Desktop Linux no navegador", Category: "Emuladores", Icon: "computer",
 		Summary:     "Uma área de trabalho Ubuntu com Firefox, com a tela dentro do painel. Funciona em qualquer VPS.",
-		Description: "Roda uma área de trabalho Ubuntu (Xfce) com o navegador Firefox num contêiner Docker (imagem accetto/ubuntu-vnc-xfce-firefox-g3) e mostra a tela pela aba Tela do projeto. Não usa máquina virtual, por isso não precisa de KVM: é a opção para VPS sem virtualização aninhada. Os arquivos da pasta \"arquivos\" (dentro da pasta pessoal) sobrevivem às publicações; o resto volta ao original.",
+		Description: "Roda uma área de trabalho Ubuntu (Xfce) com o navegador Firefox num contêiner Docker (imagem accetto/ubuntu-vnc-xfce-firefox-g3) e mostra a tela pela aba Tela do serviço. Não usa máquina virtual, por isso não precisa de KVM: é a opção para VPS sem virtualização aninhada. Os arquivos da pasta \"arquivos\" (dentro da pasta pessoal) sobrevivem às publicações; o resto volta ao original.",
 		Docs:        "https://github.com/accetto/ubuntu-vnc-xfce-g3",
-		After:       "Abra a aba Tela do projeto e entre com a Senha da tela, mostrada em Como acessar. Guarde o que for importante na pasta \"arquivos\".",
+		After:       "Abra a aba Tela do serviço e entre com a Senha da tela, mostrada em Como acessar. Guarde o que for importante na pasta \"arquivos\".",
 		MainLabel:   "Área de trabalho",
 		Fields: []Field{
 			{Key: "VNC_RESOLUTION", Label: "Tamanho da tela", Kind: FieldChoice, Default: "1360x768",

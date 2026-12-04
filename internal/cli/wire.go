@@ -23,7 +23,8 @@ type AppInfo struct {
 	State      string `json:"state"`  // systemd state: active, inactive, failed…
 	Deploying  bool   `json:"deploying"`
 	LastDeploy string `json:"last_deploy,omitempty"`
-	Node       string `json:"node"` // server the app runs on: "" = the panel's own (docs/adr/0010)
+	Node       string `json:"node"`              // server the app runs on: "" = the panel's own (docs/adr/0010)
+	Project    string `json:"project,omitempty"` // project the app belongs to; absent = none
 
 	// From the last deploy's look at the repository.
 	Monorepo     bool     `json:"monorepo"`                // the repository holds more than one project
@@ -89,7 +90,8 @@ type DBInfo struct {
 	State    string   `json:"state"`
 	Runtime  string   `json:"runtime"` // systemd | docker
 	Image    string   `json:"image,omitempty"`
-	Node     string   `json:"node"` // server it runs on: "" = the panel's own (docs/adr/0010)
+	Node     string   `json:"node"`              // server it runs on: "" = the panel's own (docs/adr/0010)
+	Project  string   `json:"project,omitempty"` // project the database belongs to; absent = none
 	Public   bool     `json:"public"`
 	Schedule string   `json:"backup_schedule"`
 	Created  string   `json:"created_at"`

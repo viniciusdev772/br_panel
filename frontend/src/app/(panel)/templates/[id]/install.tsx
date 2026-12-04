@@ -6,8 +6,10 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { FormError } from "@/components/form-error";
+import { ProjectNote, ProjectPick } from "@/components/project-select";
 import { ServerSelect, serverChoices } from "@/components/server-select";
 import { act, errorText, getJSON } from "@/lib/api";
+import { projectFromURL, withProject } from "@/lib/projects";
 import { tplTags, type Tpl, type TplCatalog, type TplField } from "@/lib/templates";
 import type { ServersResponse } from "@/lib/types";
 
@@ -24,10 +26,13 @@ export function Install() {
   const id = useTemplateId();
   const { data, error } = useSWR("/api/v1/templates", getJSON<TplCatalog>);
   const tpl = data?.templates.find((t) => t.id === id);
+  // ?project=<name>: the template goes into that project (the person can change it in the form).
+  const [project, setProject] = useState("");
+  useEffect(() => setProject(projectFromURL()), []);
 
   return (
     <div className="flex flex-col gap-8">
-      <a href="/templates/" className="inline-flex w-fit items-center gap-1.5 text-[13.5px] font-medium text-muted no-underline hover:text-foreground">
+      <a href={withProject("/templates/", project)} className="inline-flex w-fit items-center gap-1.5 text-[13.5px] font-medium text-muted no-underline hover:text-foreground">
         <ArrowLeft className="size-4" aria-hidden="true" />
         Modelos prontos
       </a>
@@ -43,7 +48,7 @@ export function Install() {
           </p>
         </div>
       ) : (
-        <InstallForm key={tpl.id} tpl={tpl} autoDomain={data.auto_domain} />
+        <InstallForm key={tpl.id} tpl={tpl} autoDomain={data.auto_domain} project={project} setProject={setProject} />
       )}
     </div>
   );
@@ -83,7 +88,7 @@ function KVMCheck(p: { tpl: Tpl; serverName: string; known: boolean; kvm: boolea
       <Alert.Indicator />
       <Alert.Content>
         <Alert.Title>{p.serverName.charAt(0).toUpperCase() + p.serverName.slice(1)} tem virtualização (KVM)</Alert.Title>
-        <Alert.Description>{p.tpl.name} vai funcionar aqui. A tela aparece na aba Tela do projeto.</Alert.Description>
+        <Alert.Description>{p.tpl.name} vai funcionar aqui. A tela aparece na aba Tela do serviço.</Alert.Description>
       </Alert.Content>
     </Alert>
   ) : (
@@ -102,7 +107,7 @@ function KVMCheck(p: { tpl: Tpl; serverName: string; known: boolean; kvm: boolea
   );
 }
 
-function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
+function InstallForm({ tpl, autoDomain, project, setProject }: { tpl: Tpl; autoDomain: boolean; project: string; setProject: (p: string) => void }) {
   const { data: servers } = useSWR("/api/v1/servers", getJSON<ServersResponse>);
   const choices = serverChoices(servers?.servers);
   const [node, setNode] = useState("local");
@@ -158,6 +163,7 @@ function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
     setBusy(true);
     const body: Record<string, string | boolean | undefined> = { name: name.trim(), runtime, version: version.trim(), fields_form: "1" };
     if (remote) body.node = node;
+    if (project) body.project = project;
     body.domain = addr === "auto" ? "auto" : addr === "own" ? domain.trim() : "";
     for (const ep of tpl.endpoints ?? []) body[ep.field] = (extra[ep.field] ?? "").trim();
     for (const f of tpl.fields ?? []) {
@@ -245,7 +251,7 @@ function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
                   </Select>
                 ) : (
                   <p key={f.name} className="text-[13.5px] text-muted">
-                    <strong className="font-medium text-foreground">{f.label}:</strong> você ainda não tem um banco {(f.db_kinds ?? []).join(" ou ")}. Instale agora e ligue depois nas variáveis do projeto.
+                    <strong className="font-medium text-foreground">{f.label}:</strong> você ainda não tem um banco {(f.db_kinds ?? []).join(" ou ")}. Instale agora e ligue depois nas variáveis do serviço.
                   </p>
                 );
               const pass = f.kind === "password";
@@ -253,7 +259,7 @@ function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
                 <TextField key={f.name} name={f.name} type={pass ? "password" : "text"} value={fieldValue(f)} onChange={(v) => setAnswer(f.name, v)} autoComplete={pass ? "new-password" : "off"} minLength={f.min || undefined}>
                   <Label>{f.label}</Label>
                   <Input placeholder={pass && !f.optional ? "Deixe em branco para o painel criar uma" : undefined} />
-                  <Description>{pass && !f.optional && !/em branco/i.test(f.hint ?? "") ? `Em branco, o painel gera uma senha forte e a mostra no projeto.${f.hint ? " " + f.hint : ""}` : f.hint}</Description>
+                  <Description>{pass && !f.optional && !/em branco/i.test(f.hint ?? "") ? `Em branco, o painel gera uma senha forte e a mostra no serviço.${f.hint ? " " + f.hint : ""}` : f.hint}</Description>
                 </TextField>
               );
   };
@@ -265,7 +271,7 @@ function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
           <CircleCheck className="size-7 text-success" aria-hidden="true" />
           {tpl.name} está sendo instalado
         </h1>
-        <p className="text-muted">A instalação segue em segundo plano e pode levar alguns minutos. Você acompanha pelo projeto.</p>
+        <p className="text-muted">A instalação segue em segundo plano e pode levar alguns minutos. Você acompanha pelo serviço.</p>
         {tpl.after && <p>{tpl.after}</p>}
         <div>
           <a href={`/apps/${encodeURIComponent(done.app)}/`}>
@@ -284,6 +290,7 @@ function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
       <header>
         <h1 className="text-[28px] leading-[34px] font-[650] tracking-[-0.01em]">Instalar {tpl.name}</h1>
         <p className="mt-1 text-muted">{tpl.summary}</p>
+        <ProjectNote value={project} className="mt-2" />
         {tpl.description && tpl.description !== tpl.summary && (
           <details className="mt-2 text-muted">
             <summary className="w-fit cursor-pointer text-[13.5px] font-medium text-accent">Mais sobre o {tpl.name}</summary>
@@ -305,10 +312,12 @@ function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
         </div>
 
         <TextField isRequired name="name" value={name} onChange={setName} autoComplete="off">
-          <Label>Nome do projeto</Label>
+          <Label>Nome do serviço</Label>
           <Input />
-          <Description>Letras minúsculas, números e hífen. Aparece na sua lista de projetos.</Description>
+          <Description>Letras minúsculas, números e hífen. Aparece na sua lista de serviços.</Description>
         </TextField>
+
+        <ProjectPick value={project} onChange={setProject} />
 
         {choices.length > 1 && (
           <div className="flex flex-col gap-2">
@@ -323,7 +332,7 @@ function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
             />
             <p className="text-[13px] text-muted">
               {remote ? "O modelo é instalado no servidor escolhido; o endereço temporário só funciona em \"Este servidor\". " : ""}
-              Depois dá para mudar em Mover, na página do projeto.
+              Depois dá para mudar em Mover, na página do serviço.
             </p>
             {dbBlocked && (
               <Alert status="warning">
@@ -372,7 +381,7 @@ function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
                   </Radio.Control>
                   Só pela porta do servidor
                 </Radio.Content>
-                <Description>Sem endereço. Abre pelo IP do servidor e a porta do projeto.</Description>
+                <Description>Sem endereço. Abre pelo IP do servidor e a porta do serviço.</Description>
               </Radio>
             )}
           </RadioGroup>
@@ -407,7 +416,7 @@ function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
               <h2 id="perguntas" className="text-[16px] font-semibold">
                 Configuração
               </h2>
-              <p className="text-[13.5px] text-muted">Cada resposta vira uma variável do projeto. Você muda depois.</p>
+              <p className="text-[13.5px] text-muted">Cada resposta vira uma variável do serviço. Você muda depois.</p>
             </div>
             {confirmFields.map((f) => (
               <Alert key={f.name} status="warning">
@@ -475,7 +484,7 @@ function InstallForm({ tpl, autoDomain }: { tpl: Tpl; autoDomain: boolean }) {
               )}
               {optFields.length > 0 && (
                 <div className="flex flex-col gap-4 border-t border-separator pt-4">
-                  <p className="text-[13.5px] text-muted">Opcional. Pode deixar em branco e mudar depois nas variáveis do projeto.</p>
+                  <p className="text-[13.5px] text-muted">Opcional. Pode deixar em branco e mudar depois nas variáveis do serviço.</p>
                   {optFields.map(renderField)}
                 </div>
               )}

@@ -32,7 +32,7 @@ const kinds: Record<string, { title: string; short: string; text: string; icon: 
   file: {
     title: "Arquivo de configuração",
     short: "arquivo de configuração",
-    text: "Um arquivo de texto (.conf, .json, .yaml…) que você escreve aqui. O projeto só consegue ler, não mudar.",
+    text: "Um arquivo de texto (.conf, .json, .yaml…) que você escreve aqui. O serviço só consegue ler, não mudar.",
     icon: FileText,
   },
 };
@@ -49,7 +49,7 @@ const dockerExamples: [string, string, string][] = [
 ];
 const nativeExamples: [string, string, string][] = [
   ["uploads", "storage/uploads", "Envios de usuários"],
-  ["dados", "data", "Uma pasta data na raiz do projeto"],
+  ["dados", "data", "Uma pasta data na raiz do código"],
   ["fotos", "public/fotos", "Fotos servidas pelo site"],
 ];
 
@@ -88,9 +88,9 @@ export function FilesTab({ app, refresh }: { app: AppDetail; refresh: () => unkn
         <p className="font-semibold">Por que guardar pastas?</p>
         <p className="mt-1">
           {docker
-            ? "A cada publicação o contêiner (a caixa onde o projeto roda) é jogado fora e criado de novo. Tudo o que o programa gravou dentro dele some junto, menos o que estiver numa pasta guardada. No Docker, isso se chama volume."
-            : "A cada publicação o código é baixado de novo. Tudo o que o projeto gravou na pasta dele some, menos o que estiver numa pasta guardada."}{" "}
-          Com mais de uma cópia do projeto, todas veem os mesmos arquivos.
+            ? "A cada publicação o contêiner (a caixa onde o serviço roda) é jogado fora e criado de novo. Tudo o que o programa gravou dentro dele some junto, menos o que estiver numa pasta guardada. No Docker, isso se chama volume."
+            : "A cada publicação o código é baixado de novo. Tudo o que o serviço gravou na pasta dele some, menos o que estiver numa pasta guardada."}{" "}
+          Com mais de uma cópia do serviço, todas veem os mesmos arquivos.
         </p>
       </div>
       <Folders app={app} run={run} busy={busy} />
@@ -118,7 +118,7 @@ function Folders({ app, run, busy }: P) {
   return (
     <Section
       title={docker ? "Pastas guardadas (volumes)" : "Pastas guardadas"}
-      help={`Cada pasta guardada aparece num caminho ${docker ? "dentro do contêiner" : "dentro da pasta do projeto"}. As mudanças valem na próxima publicação.${app.node ? ` Elas ficam no servidor ${app.node}; as cópias de segurança são trazidas para este painel.` : ""}`}
+      help={`Cada pasta guardada aparece num caminho ${docker ? "dentro do contêiner" : "dentro da pasta do código"}. As mudanças valem na próxima publicação.${app.node ? ` Elas ficam no servidor ${app.node}; as cópias de segurança são trazidas para este painel.` : ""}`}
       action={
         !adding && (
           <Button variant="secondary" onPress={() => setAdding(true)}>
@@ -130,7 +130,7 @@ function Folders({ app, run, busy }: P) {
     >
       <div className="flex flex-col gap-5">
         {app.mounts.length === 0 ? (
-          <p className="rounded-[10px] border border-dashed border-border px-5 py-5 text-muted">Nenhuma pasta guardada ainda. Se o projeto grava arquivos que você não pode perder, adicione uma.</p>
+          <p className="rounded-[10px] border border-dashed border-border px-5 py-5 text-muted">Nenhuma pasta guardada ainda. Se o serviço grava arquivos que você não pode perder, adicione uma.</p>
         ) : (
           <ul className="-my-1 divide-y divide-separator">
             {app.mounts.map((m) => {
@@ -143,7 +143,7 @@ function Folders({ app, run, busy }: P) {
                       {m.name} <span className="text-[13px] font-normal text-muted">· {kinds[m.kind]?.short ?? m.kind}</span>
                     </p>
                     <dl className="mt-1 grid gap-x-3 gap-y-0.5 text-[13px] sm:grid-cols-[auto_1fr]">
-                      <dt className="text-muted">{docker ? "Dentro do contêiner" : "Dentro do projeto"}</dt>
+                      <dt className="text-muted">{docker ? "Dentro do contêiner" : "Na pasta do código"}</dt>
                       <dd className="min-w-0 break-all">
                         <code>{m.target}</code>
                       </dd>
@@ -197,12 +197,12 @@ function Folders({ app, run, busy }: P) {
 
               <div className="flex flex-col gap-2">
                 <Field
-                  label={docker ? "2. Onde o programa procura esses arquivos (dentro do contêiner)" : "2. Onde o projeto procura esses arquivos"}
+                  label={docker ? "2. Onde o programa procura esses arquivos (dentro do contêiner)" : "2. Onde o serviço procura esses arquivos"}
                   value={target}
                   onChange={setTarget}
                   mono
                   placeholder={docker ? "/data" : "storage/uploads"}
-                  hint={docker ? "Começa com /. A documentação da imagem costuma dizer qual é (procure por volume ou data)." : "Caminho a partir da pasta do projeto, como storage/uploads."}
+                  hint={docker ? "Começa com /. A documentação da imagem costuma dizer qual é (procure por volume ou data)." : "Caminho a partir da pasta do código, como storage/uploads."}
                 />
                 {kind !== "file" && (
                   <div className="flex flex-col gap-1.5">
@@ -268,7 +268,7 @@ function Folders({ app, run, busy }: P) {
         )}
       </div>
       <Confirm open={!!drop} onClose={() => setDrop(null)} title={`Remover ${drop?.name}?`} confirmLabel="Remover pasta" onConfirm={() => run("mount-delete", () => act(`${appPath(app.name)}/mount-delete`, { id: drop?.id }))}>
-        <p>A pasta deixa de aparecer no projeto. Os arquivos continuam no servidor.</p>
+        <p>A pasta deixa de aparecer no serviço. Os arquivos continuam no servidor.</p>
       </Confirm>
     </Section>
   );
@@ -411,7 +411,7 @@ function Copies({ app, run, busy }: P) {
         confirmLabel="Restaurar"
         onConfirm={() => run("restore", () => act(`${base}/volume-restore`, { file: restore }))}
       >
-        <p>Os arquivos de hoje são trocados pelos da cópia. O projeto para um instante e volta com eles.</p>
+        <p>Os arquivos de hoje são trocados pelos da cópia. O serviço para um instante e volta com eles.</p>
       </Confirm>
       <Confirm open={remove !== null} onClose={() => setRemove(null)} title="Excluir esta cópia?" confirmLabel="Excluir cópia" onConfirm={() => run("delete", () => act(`${base}/volume-delete`, { file: remove }))}>
         <p>O arquivo some deste servidor. As cópias guardadas fora dele não são afetadas.</p>

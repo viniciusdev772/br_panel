@@ -29,7 +29,7 @@ func JobCommand(c string) error {
 	case strings.TrimSpace(c) == "":
 		return errors.New("o comando da tarefa é obrigatório")
 	case len(c) > MaxJobCommand:
-		return fmt.Errorf("o comando da tarefa passa de %d caracteres; coloque a lógica num script do projeto", MaxJobCommand)
+		return fmt.Errorf("o comando da tarefa passa de %d caracteres; coloque a lógica num script do repositório", MaxJobCommand)
 	case strings.ContainsRune(c, 0):
 		return errors.New("o comando da tarefa tem um caractere inválido")
 	}

@@ -25,7 +25,7 @@ type Layout struct {
 // Classify tells a single project from a monorepo. Besides the declared workspaces (package.json,
 // pnpm, go.work, Cargo) it recognises a project at the root that also holds projects of their own
 // in sub-folders (api at the root plus web/, video/, android/): the root is an app, and each of
-// those folders can be published as another app with its own "pasta do projeto".
+// those folders can be published as another app with its own "pasta do código".
 func Classify(repo string) Layout {
 	if apps := Workspaces(repo); len(apps) > 0 {
 		return Layout{Monorepo: true, Apps: apps}

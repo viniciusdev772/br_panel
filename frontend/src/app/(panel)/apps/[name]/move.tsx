@@ -29,7 +29,7 @@ export function MoveApp({ app, refresh }: { app: AppDetail; refresh: () => unkno
   const hasFolders = app.mounts.some((m) => m.kind === "volume" || m.kind === "bind");
   const hasBind = app.mounts.some((m) => m.kind === "bind");
   const compose = app.runtime === "docker" && app.source === "compose";
-  const composeText = "Apps Docker com origem Compose ainda só funcionam em \"Este servidor\". Para usar outro servidor, crie o projeto de novo lá com imagem, Dockerfile ou detecção automática.";
+  const composeText = "Apps Docker com origem Compose ainda só funcionam em \"Este servidor\". Para usar outro servidor, crie o serviço de novo lá com imagem, Dockerfile ou detecção automática.";
   const target = choices.some((c) => c.id === to) ? to : choices[0].id;
 
   const move = async () => {
@@ -53,14 +53,14 @@ export function MoveApp({ app, refresh }: { app: AppDetail; refresh: () => unkno
   return (
     <Section
       title="Mover para outro servidor"
-      help={`Hoje o projeto está em ${app.node ? app.node : "este servidor"}. Ele é publicado no servidor novo e só depois sai do antigo, sem tirar o site do ar. Bancos de dados não vão junto. Projetos com contêiner e modelos prontos também podem mudar.`}
+      help={`Hoje o serviço está em ${app.node ? app.node : "este servidor"}. Ele é publicado no servidor novo e só depois sai do antigo, sem tirar o site do ar. Bancos de dados não vão junto. Serviços com contêiner e modelos prontos também podem mudar.`}
     >
       <div className="flex max-w-[520px] flex-col gap-4">
         {compose && (
           <Alert status="warning">
             <Alert.Indicator />
             <Alert.Content>
-              <Alert.Title>Este projeto não muda de servidor</Alert.Title>
+              <Alert.Title>Este serviço não muda de servidor</Alert.Title>
               <Alert.Description>{composeText}</Alert.Description>
             </Alert.Content>
           </Alert>
@@ -69,7 +69,7 @@ export function MoveApp({ app, refresh }: { app: AppDetail; refresh: () => unkno
           <Alert status="warning">
             <Alert.Indicator />
             <Alert.Content>
-              <Alert.Title>O projeto fica parado durante a cópia</Alert.Title>
+              <Alert.Title>O serviço fica parado durante a cópia</Alert.Title>
               <Alert.Description>
                 A aplicação fica parada enquanto as pastas são copiadas; a cópia é conferida e a pasta antiga só é apagada depois que tudo der certo.
                 {hasBind && " As \"pastas do servidor\" não são copiadas: elas precisam existir no servidor de destino, com o mesmo caminho."}
@@ -84,7 +84,7 @@ export function MoveApp({ app, refresh }: { app: AppDetail; refresh: () => unkno
             {({ isPending }) => (
               <>
                 {isPending && <Spinner size="sm" color="current" />}
-                Mover projeto
+                Mover serviço
               </>
             )}
           </Button>

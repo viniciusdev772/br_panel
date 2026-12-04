@@ -1,13 +1,14 @@
 "use client";
 
 import { Button, Checkbox, Description, Form, Input, Label, ListBox, Radio, RadioGroup, Select, Spinner, TextField } from "@heroui/react";
-import { ArrowLeft, Check, Download, TriangleAlert } from "lucide-react";
-import Link from "next/link";
+import { Check, Download, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 import { FormError } from "@/components/form-error";
+import { ProjectNote, ProjectPick, ServiceBack } from "@/components/project-select";
 import { ServerSelect, serverChoices } from "@/components/server-select";
 import { act, errorText, getJSON } from "@/lib/api";
+import { projectFromURL } from "@/lib/projects";
 import type { ServersResponse } from "@/lib/types";
 import { dbHref, eolText, kindLine, type Kind, type KindsResponse, type VersionOpt } from "../shared";
 
@@ -46,6 +47,9 @@ export default function NewDatabasePage() {
   const [exts, setExts] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  // ?project=<name>: the project page sends people here to create a database inside it.
+  const [project, setProject] = useState("");
+  useEffect(() => setProject(projectFromURL()), []);
 
   const sel = data?.kinds.find((k) => k.kind === kind);
   const name = names[kind] ?? sel?.suggested_name ?? "";
@@ -79,6 +83,7 @@ export default function NewDatabasePage() {
         version: options.length > 0 ? version : "",
         extensions: picked.length > 0 ? picked : undefined,
         node: remote ? where : undefined,
+        project: project || undefined,
       });
       window.location.assign(dbHref(name.trim()));
     } catch (err) {
@@ -90,12 +95,12 @@ export default function NewDatabasePage() {
   return (
     <div className="flex max-w-[760px] flex-col gap-8">
       <header>
-        <Link href="/databases/" className="mb-3 inline-flex items-center gap-1.5 text-[13px] text-muted no-underline hover:text-foreground">
-          <ArrowLeft className="size-4" aria-hidden="true" />
-          Bancos de dados
-        </Link>
+        <div className="mb-3">
+          <ServiceBack project={project} href="/databases/" label="Bancos de dados" />
+        </div>
         <h1 className="text-[28px] leading-[34px] font-[650] tracking-[-0.01em]">Criar banco</h1>
         <p className="mt-1 text-muted">Escolha o tipo. Se estiver em dúvida, fique com o PostgreSQL.</p>
+        <ProjectNote value={project} className="mt-2" />
       </header>
 
       <Form className="flex flex-col gap-8" onSubmit={create}>
@@ -131,6 +136,8 @@ export default function NewDatabasePage() {
           <Input />
           <Description>Só para você reconhecer. Letras minúsculas, números e -.</Description>
         </TextField>
+
+        <ProjectPick value={project} onChange={setProject} />
 
         <details className="group rounded-[14px] border border-border bg-surface">
           <summary className="cursor-pointer list-none px-4 py-3 font-medium select-none">

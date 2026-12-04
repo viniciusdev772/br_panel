@@ -17,6 +17,7 @@ export type AppInfo = {
   replicas: number;
   missing_env?: string[];
   node?: string; // server it runs on: "" = this one
+  project?: string; // project it belongs to; absent = none
 };
 
 export type DBInfo = {
@@ -29,9 +30,11 @@ export type DBInfo = {
   public: boolean;
   used_by: string[] | null;
   refs: string[] | null;
+  node?: string; // server it runs on: "" = this one
+  project?: string; // project it belongs to; absent = none
 };
 
-// Novo projeto (GET /api/v1/new-project, POST /apps/detect, GET /api/github/repos, GET /api/templates).
+// Novo serviço (GET /api/v1/new-project, POST /apps/detect, GET /api/github/repos, GET /api/templates).
 
 export type NewProjectInfo = { github: boolean; auto_base?: string; taken: string[] };
 

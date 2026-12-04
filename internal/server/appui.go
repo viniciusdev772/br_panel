@@ -18,7 +18,7 @@ import (
 // carries, computed once at start.
 
 // appDynamic are the resource pages built once as a template ("_") and served for any name.
-var appDynamic = []string{"apps", "databases", "servers", "templates"}
+var appDynamic = []string{"apps", "databases", "servers", "templates", "projects"}
 
 type appUI struct {
 	files assets            // path inside the export → file, gzip included

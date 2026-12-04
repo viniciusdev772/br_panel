@@ -88,7 +88,7 @@ func (m *Manager) createRemote(name string, k Kind, o CreateOpts) (store.Databas
 	if port == 0 {
 		return store.Database{}, errors.New("não há porta livre para o banco nesse servidor")
 	}
-	d := store.Database{Name: name, Kind: string(k), Port: port, Username: defaultUser(k), Password: GeneratePassword(), DBName: defaultDB(k), Node: o.Node, Version: version, Extensions: exts}
+	d := store.Database{Name: name, Kind: string(k), Port: port, Username: defaultUser(k), Password: GeneratePassword(), DBName: defaultDB(k), Node: o.Node, Version: version, Extensions: exts, Project: o.Project}
 	if err := os.MkdirAll(m.backupRoot(name), 0o700); err != nil { // the backups live here
 		return d, err
 	}

@@ -91,7 +91,7 @@ export function EnvTab({ app, refresh }: { app: AppDetail; refresh: () => unknow
         <p className="flex items-start gap-2 rounded-[10px] bg-surface-secondary p-3 text-[13px]">
           <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
           <span>
-            Ainda faltam: {missing.map((v, i) => <span key={v}>{i > 0 && ", "}<code>{v}</code></span>)}. Sem elas o projeto pode não iniciar.{" "}
+            Ainda faltam: {missing.map((v, i) => <span key={v}>{i > 0 && ", "}<code>{v}</code></span>)}. Sem elas o serviço pode não iniciar.{" "}
             {rows && (
               <span className="flex flex-wrap gap-2 pt-2">
                 {missing.filter((m) => !have.has(m)).map((m) => (
@@ -110,7 +110,7 @@ export function EnvTab({ app, refresh }: { app: AppDetail; refresh: () => unknow
       )}
 
       <Section
-        title="Variáveis do projeto"
+        title="Variáveis do serviço"
         help="Configurações e senhas que o código lê, como DATABASE_URL. Os valores ficam escondidos até você pedir para editar."
         action={
           rows === null ? (

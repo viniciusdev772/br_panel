@@ -113,7 +113,7 @@ function Notices() {
     <Block
       id="avisos"
       title="Avisos"
-      intro="Receba uma mensagem quando uma publicação termina ou falha, um backup não conclui ou um projeto cai. O envio é em segundo plano: se o serviço de mensagens estiver fora do ar, o painel não é afetado."
+      intro="Receba uma mensagem quando uma publicação termina ou falha, um backup não conclui ou um serviço cai. O envio é em segundo plano: se o canal de mensagens estiver fora do ar, o painel não é afetado."
       add={
         <Button onPress={() => setAdding(true)}>
           <Plus className="size-4" />
@@ -136,7 +136,7 @@ function Notices() {
                     {c.name} <span className="font-normal text-muted">· {kindNames[c.kind] ?? c.kind}{!c.enabled && " · pausado"}</span>
                   </p>
                   <p className="truncate text-[13.5px] text-muted">
-                    {c.target} · {c.apps.length ? `só de ${c.apps.join(", ")}` : "de todos os projetos e bancos"}
+                    {c.target} · {c.apps.length ? `só de ${c.apps.join(", ")}` : "de todos os serviços e bancos"}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-1">
@@ -311,7 +311,7 @@ function AddChannel({ open, onClose, onAdded }: { open: boolean; onClose: () => 
                         </Checkbox>
                       ))}
                     </fieldset>
-                    <Field label="Só destes projetos ou bancos" value={apps} onChange={setApps} hint="Nomes separados por vírgula. Vazio = todos." />
+                    <Field label="Só destes serviços ou bancos" value={apps} onChange={setApps} hint="Nomes separados por vírgula. Vazio = todos." />
                     {kind === "ntfy" && <Field label="Token do tópico (se for protegido)" type="password" value={token} onChange={setToken} />}
                     {(kind === "ntfy" || kind === "webhook" || isMail) && (
                       <Checkbox isSelected={priv} onChange={setPriv}>
@@ -390,7 +390,7 @@ function Copies() {
     <Block
       id="copias"
       title="Cópias externas"
-      intro="Além de guardar os backups no servidor, o painel pode mandar uma cópia para um armazenamento na nuvem compatível com S3. Se o envio falhar, o backup continua no servidor e você recebe um aviso. Depois de criar o destino, escolha-o na aba de armazenamento de cada projeto ou banco."
+      intro="Além de guardar os backups no servidor, o painel pode mandar uma cópia para um armazenamento na nuvem compatível com S3. Se o envio falhar, o backup continua no servidor e você recebe um aviso. Depois de criar o destino, escolha-o na aba de armazenamento de cada serviço ou banco."
       add={
         <Button onPress={() => setAdding(true)}>
           <Plus className="size-4" />
@@ -418,7 +418,7 @@ function Copies() {
                       {t.endpoint} · guarda as últimas {t.keep} de cada
                       {t.broken && " · segredo ilegível, recrie o destino"}
                     </p>
-                    <p className="text-[13.5px] text-muted">{users.length ? `Usado por ${users.join(", ")}` : "Nenhum projeto ou banco usa este destino ainda"}</p>
+                    <p className="text-[13.5px] text-muted">{users.length ? `Usado por ${users.join(", ")}` : "Nenhum serviço ou banco usa este destino ainda"}</p>
                   </div>
                   <div className="flex items-center gap-1">
                     <Button size="sm" variant="ghost" isDisabled={t.broken || a.busy} onPress={() => test(t.id)}>
@@ -427,7 +427,7 @@ function Copies() {
                     </Button>
                     <Remove
                       what={`o destino ${t.name}`}
-                      warn="Os arquivos que já estão no bucket continuam lá. Projetos e bancos que usavam este destino voltam a guardar os backups só neste servidor."
+                      warn="Os arquivos que já estão no bucket continuam lá. Serviços e bancos que usavam este destino voltam a guardar os backups só neste servidor."
                       onConfirm={async () => {
                         await act(`/backup-targets/${t.id}/delete`);
                         await mutate();
@@ -521,7 +521,7 @@ function AddTarget({ open, onClose, onAdded }: { open: boolean; onClose: () => v
               <Field label="Bucket" value={bucket} onChange={setBucket} required />
               <Field label="Chave de acesso" value={access} onChange={setAccess} hint={preset.keyHint} required />
               <Field label="Chave secreta" type="password" value={secret} onChange={setSecret} hint="Guardada criptografada; não aparece de novo." required />
-              <Field label="Nome do destino" value={name} onChange={setName} hint="Letras minúsculas, números e -. É o nome que você escolhe nos projetos e bancos." required />
+              <Field label="Nome do destino" value={name} onChange={setName} hint="Letras minúsculas, números e -. É o nome que você escolhe nos serviços e bancos." required />
               <Disclosure>
                 <Disclosure.Heading>
                   <Button slot="trigger" variant="ghost" size="sm" className="-ml-2">
@@ -534,7 +534,7 @@ function AddTarget({ open, onClose, onAdded }: { open: boolean; onClose: () => v
                     <Field label="Endereço do servidor S3" value={ep} onChange={setEndpoint} required />
                     <Field label="Região" value={rg} onChange={setRegion} />
                     <Field label="Pasta dentro do bucket" value={prefix} onChange={setPrefix} placeholder="painel/servidor1" hint="Opcional." />
-                    <Field label="Quantas cópias guardar de cada projeto ou banco" value={keep} onChange={setKeep} placeholder="14" hint="De 1 a 365. O painel só apaga arquivos dentro de apps/NOME e db/NOME." />
+                    <Field label="Quantas cópias guardar de cada serviço ou banco" value={keep} onChange={setKeep} placeholder="14" hint="De 1 a 365. O painel só apaga arquivos dentro de apps/NOME e db/NOME." />
                     <Checkbox isSelected={ps} onChange={setPathStyle}>
                       <Checkbox.Content>
                         <Checkbox.Control>

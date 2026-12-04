@@ -479,7 +479,7 @@ func (m *Manager) RestorePITR(name, target string, o RestoreOpts) (string, error
 		return name, nil
 	}
 	nd := store.Database{Name: dest, Kind: d.Kind, Username: d.Username, Password: d.Password, DBName: d.DBName,
-		Node: d.Node, Status: store.DBProvisioning}
+		Node: d.Node, Status: store.DBProvisioning, Project: d.Project}
 	if nd.Port = m.pickPortOn(d.Node, Postgres); nd.Port == 0 {
 		m.end(name)
 		return "", errors.New("não há porta livre para o banco novo")

@@ -161,7 +161,7 @@ func (s *Server) handleScreen(w http.ResponseWriter, r *http.Request) {
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			w.WriteHeader(http.StatusBadGateway)
-			_, _ = w.Write([]byte("A tela ainda não respondeu: o projeto pode estar ligando ou parado. Espere um pouco e recarregue."))
+			_, _ = w.Write([]byte("A tela ainda não respondeu: o serviço pode estar ligando ou parado. Espere um pouco e recarregue."))
 		},
 		FlushInterval: -1, // the viewer streams (status updates, long polls)
 	}

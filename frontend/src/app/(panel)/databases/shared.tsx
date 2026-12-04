@@ -90,6 +90,7 @@ export type DBDetail = {
   version?: string;
   runtime: "systemd" | "docker";
   node?: string; // server it runs on: "" = this one
+  project?: string; // project it belongs to; absent = none
   image?: string;
   port: number;
   status: string;

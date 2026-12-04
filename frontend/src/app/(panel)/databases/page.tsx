@@ -30,7 +30,7 @@ export default function DatabasesPage() {
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-[28px] leading-[34px] font-[650] tracking-[-0.01em]">Bancos de dados</h1>
-          <p className="mt-1 max-w-[560px] text-muted">Onde seus projetos guardam informações: clientes, pedidos, cadastros.</p>
+          <p className="mt-1 max-w-[560px] text-muted">Onde seus serviços guardam informações: clientes, pedidos, cadastros.</p>
         </div>
         <Link href="/databases/new/" className="no-underline">
           <Button>
@@ -46,13 +46,13 @@ export default function DatabasesPage() {
         <div className="flex flex-col items-start gap-3 rounded-[14px] border border-dashed border-border px-5 py-8">
           <Database className="size-6 text-muted" aria-hidden="true" />
           <p className="font-semibold">Você ainda não tem nenhum banco.</p>
-          <p className="max-w-[520px] text-muted">Se o seu projeto precisa guardar dados, crie um banco aqui. Em seguida o painel mostra como ligar o projeto a ele, sem copiar senha.</p>
+          <p className="max-w-[520px] text-muted">Se o seu serviço precisa guardar dados, crie um banco aqui. Em seguida o painel mostra como ligar o serviço a ele, sem copiar senha.</p>
         </div>
       ) : (
         <ul className="divide-y divide-separator overflow-hidden rounded-[14px] border border-border bg-surface">
           {data.map((d) => {
             const r = overview?.res[d.name];
-            const used = d.used_by?.length ? `usado por ${d.used_by.join(", ")}` : "ainda não usado por nenhum projeto";
+            const used = d.used_by?.length ? `usado por ${d.used_by.join(", ")}` : "ainda não usado por nenhum serviço";
             return (
               <li key={d.name}>
                 <a href={dbHref(d.name)} className="group flex items-center gap-4 px-4 py-3.5 text-foreground no-underline transition-colors duration-150 hover:bg-surface-secondary sm:px-5">

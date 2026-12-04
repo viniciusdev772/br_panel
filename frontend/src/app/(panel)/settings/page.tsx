@@ -83,7 +83,7 @@ function Address({ v }: { v: SettingsView }) {
         onChange={setEmail}
         type="email"
         autoComplete="email"
-        hint="O Let's Encrypt usa para emitir e renovar o cadeado sozinho, no painel e nos domínios dos projetos."
+        hint="O Let's Encrypt usa para emitir e renovar o cadeado sozinho, no painel e nos domínios dos serviços."
       />
       <Outcome error={a.error} done={a.done} />
     </Section>
@@ -121,7 +121,7 @@ function GitHub({ v }: { v: SettingsView }) {
                           <AlertDialog.Heading>Desligar o GitHub?</AlertDialog.Heading>
                         </AlertDialog.Header>
                         <AlertDialog.Body>
-                          <p>O painel esquece o App e a chave. Os projetos continuam no ar, mas deixam de publicar sozinhos e de clonar repositórios privados.</p>
+                          <p>O painel esquece o App e a chave. Os serviços continuam no ar, mas deixam de publicar sozinhos e de clonar repositórios privados.</p>
                         </AlertDialog.Body>
                         <AlertDialog.Footer>
                           <Button variant="ghost" slot="close">
@@ -280,7 +280,7 @@ function Cloudflare({ v }: { v: SettingsView }) {
     <Section
       id="cloudflare"
       title="Cloudflare (opcional)"
-      intro="Ao publicar um projeto com domínio, o painel cria o registro DNS sozinho antes de emitir o cadeado. O domínio precisa estar na sua conta Cloudflare."
+      intro="Ao publicar um serviço com domínio, o painel cria o registro DNS sozinho antes de emitir o cadeado. O domínio precisa estar na sua conta Cloudflare."
       busy={a.busy}
       onSubmit={async () => {
         const ok = await a.run(() => saveSettings(v, { cloudflare_email: email, cloudflare_token: token }), "Cloudflare conferida e salva.");
@@ -357,7 +357,7 @@ function BuildCache() {
           ))}
         </ul>
       )}
-      <p className="text-muted">“Os antigos” são os pacotes que nenhum build usa há 30 dias. Limpar tudo faz o próximo build de cada projeto baixar tudo de novo.</p>
+      <p className="text-muted">“Os antigos” são os pacotes que nenhum build usa há 30 dias. Limpar tudo faz o próximo build de cada serviço baixar tudo de novo.</p>
       <Outcome error={a.error} done={a.done} />
     </Section>
   );
@@ -410,7 +410,7 @@ function System({ v }: { v: SettingsView }) {
               </ul>
               {bad.length === 0 && <p className="text-muted">Tudo o que o painel precisa está instalado.</p>}
               <Field label="IP público do servidor" value={f.public_ip} onChange={set("public_ip")} hint={`Usado nos endereços automáticos (nome.IP.sslip.io). Em branco, o painel usa ${v.detected_ip || "o IP da placa de rede"}. Preencha em nuvens atrás de NAT (AWS, Google Cloud, Oracle).`} />
-              <Field label="Usuário que roda os projetos" value={f.app_user} onChange={set("app_user")} hint="Ex.: brapps. Criado se não existir; roda sem privilégios de root." />
+              <Field label="Usuário que roda os serviços" value={f.app_user} onChange={set("app_user")} hint="Ex.: brapps. Criado se não existir; roda sem privilégios de root." />
               <Field label="Usuário que roda os bancos" value={f.db_user} onChange={set("db_user")} hint="Criado ao adicionar o primeiro banco." />
               <Field label="Versão do Node.js" value={f.node_version} onChange={set("node_version")} hint="Ex.: 24, 22, 20.18.1 ou lts/*. Ao mudar, o painel instala a nova versão em segundo plano." />
               <Field label="Pasta dos sites do Nginx" value={f.nginx_dir} onChange={set("nginx_dir")} />

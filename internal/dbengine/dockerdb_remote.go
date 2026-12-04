@@ -65,7 +65,7 @@ func (m *Manager) createRemoteDocker(name string, k Kind, o CreateOpts) (store.D
 		return store.Database{}, err
 	}
 	d := store.Database{Name: name, Kind: string(k), Username: defaultUser(k), Password: GeneratePassword(),
-		DBName: defaultDB(k), Runtime: store.RuntimeDocker, Image: image, Node: o.Node, Version: version, Extensions: exts}
+		DBName: defaultDB(k), Runtime: store.RuntimeDocker, Image: image, Node: o.Node, Version: version, Extensions: exts, Project: o.Project}
 	dk, err := m.dockerFor(d)
 	if err != nil {
 		return store.Database{}, err

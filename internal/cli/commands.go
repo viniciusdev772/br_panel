@@ -226,7 +226,7 @@ func cmdAppsShow(x *call) error {
 		return nil
 	}
 	rows := [][]string{
-		{"nome:", a.Name}, {"servidor:", dflt(a.Node, "local")}, {"estado:", dash(a.State)}, {"status do deploy:", dash(a.Status)}, {"último deploy:", dash(a.LastDeploy)},
+		{"nome:", a.Name}, {"projeto:", dash(a.Project)}, {"servidor:", dflt(a.Node, "local")}, {"estado:", dash(a.State)}, {"status do deploy:", dash(a.Status)}, {"último deploy:", dash(a.LastDeploy)},
 		{"repositório:", a.Repo}, {"branch:", a.Branch}, {"pasta no repositório:", dash(a.RootDir)}, {"pastas extras:", dash(strings.ReplaceAll(a.WatchPaths, "\n", ", "))}, {"tipo detectado:", dash(a.Kind)},
 		{"build:", dash(a.BuildCmd)}, {"início:", dash(a.StartCmd)}, {"porta:", strconv.Itoa(a.Port)},
 		{"domínio:", dash(a.Domain)}, {"url:", dash(a.URL)},
@@ -400,7 +400,7 @@ func cmdAppsCreate(x *call) error {
 	case x.set("source") && x.s("source") != "auto" && x.s("source") != "compose":
 		return usageErr(x.cmd, fmt.Sprintf("--source aceita auto ou compose, recebi %q (para uma imagem pronta use --image, para um Dockerfile do repositório use --dockerfile)", x.s("source")))
 	case docker && !x.set("image") && !x.set("dockerfile") && !x.set("source") && !compose:
-		return usageErr(x.cmd, "com --runtime docker faltou --image (uma imagem pronta, ex.: nginx:1.27), --dockerfile (construir do repositório, ex.: Dockerfile), --source auto (gerar o Dockerfile pelo tipo do projeto) ou --source compose (rodar um arquivo Docker Compose)")
+		return usageErr(x.cmd, "com --runtime docker faltou --image (uma imagem pronta, ex.: nginx:1.27), --dockerfile (construir do repositório, ex.: Dockerfile), --source auto (gerar o Dockerfile pelo tipo do código) ou --source compose (rodar um arquivo Docker Compose)")
 	case docker && (x.set("image") || x.set("dockerfile")) && (x.set("source") || compose):
 		return usageErr(x.cmd, "--source auto, --source compose e --compose-file não combinam com --image nem --dockerfile: escolha um só")
 	case docker && x.set("image") && x.set("dockerfile"):
@@ -429,6 +429,9 @@ func cmdAppsCreate(x *call) error {
 	form.Set("name", x.s("name"))
 	if x.set("node") {
 		form.Set("node", strings.TrimSpace(x.s("node")))
+	}
+	if x.set("project") {
+		form.Set("project", strings.TrimSpace(x.s("project")))
 	}
 	_, loc, err := x.c.act("POST", "/apps", form)
 	if err != nil {
@@ -807,7 +810,7 @@ func cmdDBShow(x *call) error {
 			writeJSON(x.out, d)
 			return nil
 		}
-		table(x.out, [][]string{{"nome:", d.Name}, {"tipo:", d.Kind}, {"servidor:", dflt(d.Node, "local")}, {"execução:", dash(d.Runtime)}, {"estado:", dash(d.State)}, {"status:", dash(d.Status)},
+		table(x.out, [][]string{{"nome:", d.Name}, {"tipo:", d.Kind}, {"projeto:", dash(d.Project)}, {"servidor:", dflt(d.Node, "local")}, {"execução:", dash(d.Runtime)}, {"estado:", dash(d.State)}, {"status:", dash(d.Status)},
 			{"versão:", dash(d.Version)}, {"fim de vida:", eolText(d)}, {"extensões:", dash(strings.Join(d.Extensions, ", "))}, {"limites:", limitsText(d)},
 			{"porta:", strconv.Itoa(d.Port)}, {"acesso externo:", yesNo(d.Public)}, {"backup agendado:", dash(d.Schedule)},
 			{"criado em:", d.Created}, {"usado por:", dash(strings.Join(d.UsedBy, ", "))}})
@@ -846,7 +849,7 @@ func cmdDBCreate(x *call) error {
 		return usageErr(x.cmd, "faltou --kind e/ou --name")
 	}
 	form := url.Values{"kind": {x.s("kind")}, "name": {x.s("name")}}
-	for _, f := range []string{"runtime", "version", "node", "extensions"} {
+	for _, f := range []string{"runtime", "version", "node", "extensions", "project"} {
 		if x.set(f) {
 			form.Set(f, x.s(f))
 		}

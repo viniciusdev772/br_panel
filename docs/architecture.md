@@ -9,7 +9,7 @@ O BR Panel é um único binário Go (`cmd/brpanel`) que gerencia aplicações co
 | `cmd/brpanel` | Flags (`-addr`, `-data`), diretórios, abertura do banco, ciclo de vida |
 | `internal/server` | Camada HTTP: rotas, serviço da interface (`appui.go`), API JSON, setup inicial, login, apps, monitoramento, webhook |
 | `internal/deploy` | Pipeline de deploy: git → detecção → build → unit → Nginx/SSL; layout em disco; escolha de porta |
-| `internal/detect` | Detecta Node, Go, Rust, Python, Ruby, PHP e estáticos; lê `Procfile` e `brpanel.json`; `PlanDockerfile` gera o Dockerfile da origem Docker automática; `Classify` (monorepo declarado ou projeto na raiz com subprojetos) e `EnvVars` (variáveis lidas pelo código e pelo `.env.example`) |
+| `internal/detect` | Detecta Node, Go, Rust, Python, Ruby, PHP e estáticos; lê `Procfile` e `brpanel.json`; `PlanDockerfile` gera o Dockerfile da origem Docker automática; `Classify` (monorepo declarado ou código na raiz com outras partes publicáveis em subpastas) e `EnvVars` (variáveis lidas pelo código e pelo `.env.example`) |
 | `internal/dbengine` | Bancos de dados: motores (Postgres, MySQL/MariaDB, MongoDB, Redis), provisionamento, backups, dados, referências `${{db.VAR}}` |
 | `internal/volume` | Volumes das aplicações: `tar.gz` (criar e extrair, com opção de manter uid/gid numéricos para apps Docker) e arquivos de backup, sem programa externo |
 | `internal/nginx` | Vhosts reverse-proxy, `nginx -t` com rollback, certbot (webroot) |
@@ -25,7 +25,7 @@ O BR Panel é um único binário Go (`cmd/brpanel`) que gerencia aplicações co
 | `internal/nodeenv` | Instala o Node.js com o nvm (versão fixa) em `<data>/nvm` e liga node/npm/npx em `/usr/local/bin` |
 | `internal/githubapp` | Assinatura de webhooks, JWT de App, token de instalação por repositório, criação do App pelo fluxo de manifest |
 | `internal/settings` | Configuração guardada no banco (inclui as chaves `docker_*`), validação, Argon2id |
-| `internal/store` | SQLite: apps, configurações, métricas; migrações |
+| `internal/store` | SQLite: apps, projetos (grupos de apps e bancos), configurações, métricas; migrações |
 | `internal/auth` | Sessões, CSRF, bloqueio por IP, `ClientIP`/`IsHTTPS` |
 | `internal/validate` | Validadores de entrada (nome, repositório, branch, domínio, env…) e os do Docker (`docker.go`: imagem, nome de contêiner e rede, capabilities, montagens, comando, origem de bind, sub-rede) |
 | `internal/execx` | Execução de comandos do host com log; `RunOpts` (diretório, ambiente explícito, stdin e saída capturada) |
@@ -33,7 +33,7 @@ O BR Panel é um único binário Go (`cmd/brpanel`) que gerencia aplicações co
 | `internal/secretbox` | Sela segredos guardados no banco (senha de registro, canais de notificação, chaves S3) com AES-256-GCM; chave em `<data>/secret.key` (0600); só biblioteca padrão |
 | `internal/docker` | Cliente do Docker Engine: API REST sobre o socket unix (só `net/http`; versão negociada `min(daemon, 1.44)`, recusa abaixo de 1.41), contêineres, logs (demux e remontagem de linhas), stats e leitura direta do cgroup (v1 e v2), exec (mata o processo pelo PID host ao cancelar), eventos, imagens (pull com erro em banda), redes, volumes, uso de disco; CLI só para `buildx build` e `docker compose` (sanitizador de arquivos compose por lista de permitidos em `composesan.go`; ambiente em lista branca, segredos fora do argv, `DOCKER_CONFIG` descartável com um registro). Recebe valores simples e nunca importa `store`, `settings` nem `deploy` |
 | `internal/docker/dockertest` | Só para testes: daemon falso do Engine (API em memória num socket unix) e os auxiliares dos testes com daemon real (`RequireDaemon`, `RealImage`, `Cleanup`, `FreePort`) |
-| `internal/node` | O servidor onde uma app roda ([ADR 0010](adr/0010-varios-servidores.md)): interface `Node` (systemctl, journal, arquivos, pastas, porta aberta, estatísticas, `Exec` com saída em tempo real, usuário das apps, detecção do projeto, rede WireGuard) e `node.Local`, que só repassa para `execx`, `systemd`, `sysinfo` e `detect`. `node.Remote` é o mesmo contrato por HTTP dentro do túnel (`wire.go`). O runtime systemd do `deploy` passa por `Deployer.serverFor(app)`, que devolve o servidor da app (`App.Node`) |
+| `internal/node` | O servidor onde uma app roda ([ADR 0010](adr/0010-varios-servidores.md)): interface `Node` (systemctl, journal, arquivos, pastas, porta aberta, estatísticas, `Exec` com saída em tempo real, usuário das apps, detecção do código, rede WireGuard) e `node.Local`, que só repassa para `execx`, `systemd`, `sysinfo` e `detect`. `node.Remote` é o mesmo contrato por HTTP dentro do túnel (`wire.go`). O runtime systemd do `deploy` passa por `Deployer.serverFor(app)`, que devolve o servidor da app (`App.Node`) |
 | `internal/cluster` | CA própria, listener TLS dos agentes, convite (`/join`) e túnel yamux (`/tunnel`); `Hub.Node(nome)` devolve o `node.Remote` do servidor e `Hub.OnConnect` avisa o painel quando um túnel abre |
 | `internal/agent` | O agente dos outros servidores (modo `brpanel agent` do mesmo binário): serve um `node.Local` pelo túnel atrás da `Policy` (units `brpanel*`, arquivos e comandos só nas pastas do painel, comandos só com o usuário das apps, WireGuard só em 10.77.0.0/24) |
 | `web` | A interface embutida (`go:embed`): `web/app` é a exportação estática de `frontend/` (`make ui`) |
@@ -120,7 +120,7 @@ Senha: `server` ganha `auth_basic` com o arquivo `brpanel-<app>.htpasswd` (bcryp
 
 Na aba **Armazenamento** da aplicação: o tipo `volume` é uma pasta gerenciada pelo painel em `<data>/volumes/<app>/<nome>` (dono: usuário das apps), `bind` aponta para uma pasta que já existe no servidor e `file` guarda um texto no banco e o grava em arquivo montado **somente leitura** (`<data>/files/<app>/<id>`, 0600). Tudo valida em `internal/validate` (nome; destino relativo ou absoluto; caminhos proibidos no destino e no `bind`: `/etc`, `/proc`, `/sys`, `/dev`, `/boot`, `/root`, `/run`, o diretório de dados e, no destino, `/usr` e outros).
 
-Antes de escrever as units, `prepareMounts` valida as linhas de novo, cria as pastas de cada volume, grava os arquivos do tipo `file` e cria o destino de cada montagem (dentro do projeto quando relativo). Cada instância recebe as mesmas linhas `BindPaths=`/`BindReadOnlyPaths=` e a variável `VOLUME_<NOME>` com o caminho real; as instâncias compartilham a mesma pasta; `Scale` refaz a preparação antes de subir instâncias novas. Remover a montagem não apaga a pasta; excluir a aplicação apaga volumes, arquivos e backups, com confirmação na tela.
+Antes de escrever as units, `prepareMounts` valida as linhas de novo, cria as pastas de cada volume, grava os arquivos do tipo `file` e cria o destino de cada montagem (dentro da pasta do código quando relativo). Cada instância recebe as mesmas linhas `BindPaths=`/`BindReadOnlyPaths=` e a variável `VOLUME_<NOME>` com o caminho real; as instâncias compartilham a mesma pasta; `Scale` refaz a preparação antes de subir instâncias novas. Remover a montagem não apaga a pasta; excluir a aplicação apaga volumes, arquivos e backups, com confirmação na tela.
 
 Backups de volume (mesmo padrão dos bancos): **agora** ou agenda (desligado/diário/semanal, goroutine `RunVolumeScheduler` no `server.Run`) escrevem `<data>/backups/volumes/<app>/<volume>-AAAA-MM-DD-hhmmss.tar.gz` — os 7 mais recentes de cada volume permanecem. Uma `restauração` descompacta em uma pasta temporária, recusa entradas que tentam sair da pasta (`../`, caminhos absolutos, links duros, dispositivos e um link plantado pelo próprio app), para as instâncias, troca a pasta e as inicia de novo.
 
@@ -153,7 +153,7 @@ O checkout `<data>/apps/<app>/src` é reaproveitado (`git fetch --depth 1` + `re
 
 ### Templates
 
-`internal/templates` guarda o catálogo (folha, só biblioteca padrão). Um template é um *preset* de aplicação, não um tipo novo de app: `Instantiate` devolve o `Plan` (repositório, branch, build, início, variáveis com segredos aleatórios e montagens) e `handleTemplateInstall` faz as mesmas validações do formulário de aplicação, escolhe a porta, cria o app, as montagens `volume` e dispara o deploy. Templates de arquivos usam `Repo = "template:<id>"`: no deploy, `writeTemplateFiles` grava os arquivos na pasta do projeto (sempre sobrescritos; `node_modules` e binários baixados ficam) em vez do `git clone`. Templates com repositório usam a versão como branch/tag. Em ambos `ensureRequires` confere os programas (`node`, `npm`, `curl`, `git`) e instala o Node.js com o nvm se for o que falta, e a versão chega ao build pela variável `TPL_VERSION`, validada porque vai a um comando de shell. `templates.ForRepo` reconhece o template do app pelo repositório, sem coluna nova no banco.
+`internal/templates` guarda o catálogo (folha, só biblioteca padrão). Um template é um *preset* de aplicação, não um tipo novo de app: `Instantiate` devolve o `Plan` (repositório, branch, build, início, variáveis com segredos aleatórios e montagens) e `handleTemplateInstall` faz as mesmas validações do formulário de aplicação, escolhe a porta, cria o app, as montagens `volume` e dispara o deploy. Templates de arquivos usam `Repo = "template:<id>"`: no deploy, `writeTemplateFiles` grava os arquivos na pasta do código (sempre sobrescritos; `node_modules` e binários baixados ficam) em vez do `git clone`. Templates com repositório usam a versão como branch/tag. Em ambos `ensureRequires` confere os programas (`node`, `npm`, `curl`, `git`) e instala o Node.js com o nvm se for o que falta, e a versão chega ao build pela variável `TPL_VERSION`, validada porque vai a um comando de shell. `templates.ForRepo` reconhece o template do app pelo repositório, sem coluna nova no banco.
 
 Receitas Docker: `Template.Docker` (`DockerPreset`: imagem com `{{version}}` ou compose inline, porta, usuário, saúde, variáveis, montagens com destino absoluto, `Needs` de bancos) e `Instantiate` com `Input.Runtime` devolve `Plan.Docker`; o pacote continua folha (só campos simples) e `server/templates.go` monta o `store.DockerSpec`. Um template sem `Start` só existe como contêiner. `Needs` cria o banco com `dbm.CreateWith(..., Runtime: docker)` e o deploy do app só começa quando ele fica pronto.
 
@@ -178,21 +178,27 @@ O modelo `stalwart` roda o Stalwart em contêiner, com as portas 25, 465, 587 e 
 |---|---|---|
 | `POST /setup` | token de instalação (só antes de configurar) | Primeiro início |
 | `POST /login`, `POST /logout` | — / sessão+CSRF | Sessão |
-| `POST /apps` | sessão (+CSRF no POST) | Criar aplicação (`node`: servidor da app; "" ou `local` = este, `auto` = o com mais memória livre; outro precisa existir em Servidores. App Docker em outro servidor só com origem imagem) |
+| `POST /apps` | sessão (+CSRF no POST) | Criar aplicação (`node`: servidor da app; "" ou `local` = este, `auto` = o com mais memória livre; outro precisa existir em Servidores. App Docker em outro servidor só com origem imagem; `project` opcional: cria a app dentro de um projeto que já existe) |
+| `GET /api/v1/projects` | sessão | Projetos (grupos de serviços): `{projects:[{name, title, description, created, apps, databases, running, failing}], unassigned:{apps, databases}}`, com os nomes das apps e bancos de cada um, quantos rodam e quantos falham, e os serviços sem projeto |
+| `GET /api/v1/projects/{name}` | sessão | O projeto com as suas apps e bancos, nos mesmos formatos de `/api/apps` e `/api/databases` (sem valores de variáveis), e as contagens `running`/`failing` |
+| `POST /projects` (`name`, `title`, `description`) | sessão+CSRF | Cria um projeto vazio |
+| `POST /projects/{name}/edit` (`title`, `description`) | sessão+CSRF | Muda título e descrição (o nome não muda) |
+| `POST /projects/{name}/delete` | sessão+CSRF | Exclui o projeto; recusado enquanto ele tiver serviços (nunca apaga apps nem bancos) |
+| `POST /projects/{name}/add` (`service`, `kind=app\|database` opcional: sem ele o nome decide), `POST /projects/{name}/remove` (`service`, `kind`) | sessão+CSRF | Põe um serviço no projeto (se estava em outro, muda) ou tira dele; não reinicia nada |
 | `POST /apps/detect` | sessão+CSRF | Detecção automática (clone temporário) |
 | `POST /apps/{name}/edit` | sessão+CSRF | Editar (um app Docker mantém o runtime e o `DockerSpec` guardado; só o que o formulário envia muda). Sem o campo `node` mantém o servidor; mudar o servidor de uma app já publicada é recusado. |
 | `POST /apps/{name}/{deploy\|start\|stop\|restart\|delete}` | sessão+CSRF | Ações |
 | `POST /apps/{name}/{mount-add\|mount-delete\|volume-backup\|volume-restore\|volume-delete\|volume-schedule}` | sessão+CSRF | Aba Armazenamento: montagens e backups dos volumes |
 | `GET /apps/{name}/volume-backups/{file}` | sessão | Download de backup de volume (nome validado) |
 | `POST /apps/{name}/site/{domain-add\|domain-delete\|auth-add\|auth-delete\|maintenance\|limits}` | sessão+CSRF | Aba Site: endereços extras e redirecionamentos, senha, manutenção, upload e timeout |
-| `GET /apps/{name}/logs` | sessão | Redireciona para a aba Logs do projeto |
+| `GET /apps/{name}/logs` | sessão | Redireciona para a aba Logs do serviço |
 | `GET /apps/{name}/log?kind=service\|deploy&lines=N&download=1` | sessão | Texto dos logs |
 | `GET /apps/{name}/metrics?range=1h\|6h\|24h` | sessão | JSON de CPU/RAM e status |
 | `GET /api/overview` | sessão | JSON do canvas (host, recursos, atividade) |
-| `GET /…` (qualquer caminho que nenhuma rota abaixo reivindique) | — (cada tela pede a sessão) | A interface (`web/app/`, ADR 0009), única e na raiz: `/`, `/login/`, `/setup/`, `/new/`, `/apps/<nome>/`, `/databases/…`, `/servers/`, `/templates/…`, `/settings/…`. HTML com CSP por hash, `_next/static` com cache imutável, `apps/<nome>` servido pela página-modelo `apps/_`; sem a barra final o caminho redireciona (308) para a versão com barra |
+| `GET /…` (qualquer caminho que nenhuma rota abaixo reivindique) | — (cada tela pede a sessão) | A interface (`web/app/`, ADR 0009), única e na raiz: `/`, `/login/`, `/setup/`, `/new/`, `/apps/<nome>/`, `/projects/<nome>/`, `/databases/…`, `/servers/`, `/templates/…`, `/settings/…`. HTML com CSP por hash, `_next/static` com cache imutável, `apps/<nome>` servido pela página-modelo `apps/_` (e `projects/<nome>` pela `projects/_`); sem a barra final o caminho redireciona (308) para a versão com barra |
 | `GET /app/…` | — | Endereço das primeiras versões: redireciona (301) para o mesmo caminho sem `/app` |
 | `GET /integrations`, `/docker`, `/github`, `/cli`, `/apps/new`, `/ai`, `/apps/{name}/edit` | — | Endereços das páginas clássicas, que não existem mais: redirecionam (301) para `/settings/integrations/`, `/settings/docker/`, `/settings/github/`, `/settings/access/`, `/new/`, `/` e `/apps/{name}/#configuracoes` |
-| `GET /api/v1/apps/{name}` | sessão | detalhe do projeto (como acessar, pastas com o caminho no servidor e a variável, cópias, destinos, versões, tarefas, domínios com SSL, URL de CI, `docker` com a configuração do contêiner), sem valores de variáveis nem senhas |
+| `GET /api/v1/apps/{name}` | sessão | detalhe do serviço (como acessar, pastas com o caminho no servidor e a variável, cópias, destinos, versões, tarefas, domínios com SSL, URL de CI, `docker` com a configuração do contêiner), sem valores de variáveis nem senhas |
 | `GET /api/v1/apps/{name}/secrets` | sessão | Texto das variáveis e logins secretos; `Cache-Control: no-store`, só ao mostrar |
 | `GET /api/v1/apps/{name}/screen` | sessão | Link assinado da tela de um emulador ou desktop (`templates.Screen`), válido por 12 h, com a senha do visualizador quando o modelo tem uma (`server/screen.go`) |
 | `GET /tela/{name}/{token}/…` | link assinado | Proxy da tela até a porta do contêiner (HTML, arquivos e o WebSocket do noVNC), só GET; tira prefixo, `Cookie` e `Authorization`; responde com `Content-Security-Policy: sandbox` sem `allow-same-origin` e `frame-ancestors 'self'` |
@@ -205,7 +211,7 @@ O modelo `stalwart` roda o Stalwart em contêiner, com as portas 25, 465, 587 e 
 | `GET /api/v1/github` | sessão | Estado do domínio, SSL e GitHub App, sem chave nem segredo |
 | `GET /api/v1/cli-catalog` | sessão | Comandos da CLI (de `cli.Catalog`) e o prompt para agentes de IA |
 | `GET /api/v1/templates` | sessão | catálogo completo dos modelos (perguntas, endereços extras, versões, bancos existentes) |
-| `GET /api/v1/new-project` | sessão | Assistente "Novo projeto" (`/new/`): GitHub App configurado?, base do endereço automático (`<ip>.sslip.io`, vazia sem IP público) e nomes já usados por apps e bancos. A criação continua em `POST /apps` |
+| `GET /api/v1/new-project` | sessão | Assistente "Novo serviço" (`/new/`; o nome da rota é anterior aos projetos): GitHub App configurado?, base do endereço automático (`<ip>.sslip.io`, vazia sem IP público) e nomes já usados por apps e bancos. A criação continua em `POST /apps` |
 | `GET /api/v1/servers` | sessão | Este servidor e os outros, com estado (ligado/sem contato) e uso de CPU, memória e disco; convites pendentes; `wg_mode`, latência do túnel, handshake do WireGuard por par (`direct`/`hub`) e estado do firewall (`firewall{applied,backend,ports,warning,error}`) |
 | `GET /monitoring/`, `GET /monitoring/alerts/`, `GET /servers/<nome>/` | — (cada tela pede a sessão) | Telas Monitoramento, Alertas e o servidor (modelo `servers/_`; `local` é este servidor) |
 | `GET /api/v1/metrics/targets` | sessão ou token `brp_` | Alvos (`host:*`, `app:*`, `db:*`) com `now` (chaves `nome\|label` para séries rotuladas) e `fleet` (soma dos servidores) |
@@ -244,7 +250,7 @@ O modelo `stalwart` roda o Stalwart em contêiner, com as portas 25, 465, 587 e 
 | `POST /apps/{name}/mail/accounts`, `POST /apps/{name}/mail/accounts/{account}/delete` | sessão+CSRF | Cria caixa (`name`, `password` opcional; `token` = senha, uma vez) e apaga caixa (postmaster@ não) |
 | `POST /apps/{name}/mail/dns` | sessão+CSRF | Cria os registros na Cloudflare sem apagar nada (`items`: created, updated, ok ou refused com o motivo); 422 sem a integração |
 | `POST /apps/{name}/mail/extras` | sessão+CSRF | Acrescenta `mta-sts.<domínio>` (e com `autoconfig=on` também `autoconfig` e `autodiscover`) como domínios extras da app |
-| `POST /templates/{id}` | sessão+CSRF ou token | Instala o template como aplicação nova (nome, domínio, versão, `runtime` systemd ou docker, `node` = servidor; modelos que criam banco só em "Este servidor") e inicia o deploy; templates com banco criam o banco em contêiner antes |
+| `POST /templates/{id}` | sessão+CSRF ou token | Instala o template como aplicação nova (nome, domínio, versão, `runtime` systemd ou docker, `node` = servidor; modelos que criam banco só em "Este servidor"; `project` opcional: a app e os bancos que o modelo cria entram nesse projeto) e inicia o deploy; templates com banco criam o banco em contêiner antes |
 | `GET /api/templates` | sessão ou token | JSON do catálogo (usado pela CLI) |
 | `GET /api/tokens` | sessão ou token | JSON dos tokens de acesso (nome, criação, último uso; nunca segredo nem hash) |
 | `POST /cli/tokens`, `POST /cli/tokens/{id}/revoke` | sessão+CSRF ou token | Criar (o segredo aparece uma vez) e revogar token de acesso remoto |
@@ -252,7 +258,7 @@ O modelo `stalwart` roda o Stalwart em contêiner, com as portas 25, 465, 587 e 
 | `POST /databases/{name}/forward-on` · `forward-off` | sessão + CSRF | Liga/desliga o repasse da porta padrão (3306, 5432…) em `127.0.0.1` para a porta do banco (socket + `systemd-socket-proxyd`) |
 | `GET /tools/node/status` | sessão | Andamento da instalação (log, erro, node/npm disponíveis) |
 | `GET /api/github/repos` | sessão | Repositórios que o GitHub App enxerga (token de instalação só com `metadata:read`), para o seletor da nova aplicação |
-| `POST /databases`, `POST /databases/install` | sessão+CSRF | Criar/instalar banco |
+| `POST /databases`, `POST /databases/install` | sessão+CSRF | Criar/instalar banco (`project` opcional em `POST /databases`: cria o banco dentro de um projeto que já existe) |
 | `GET /databases/{name}/{log\|metrics\|data}` | sessão | Logs, métricas e navegador de dados |
 | `GET /databases/{name}/backups/{file}` | sessão | Download de backup (nome validado) |
 | `POST /databases/{name}/{start\|stop\|restart\|backup\|restore\|backup-delete\|schedule\|regenerate\|delete}` | sessão+CSRF | Ações |

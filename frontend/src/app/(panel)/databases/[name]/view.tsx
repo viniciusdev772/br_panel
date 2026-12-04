@@ -7,6 +7,7 @@ import { usePathname } from "next/navigation";
 import { useState } from "react";
 import useSWR from "swr";
 import { FormError } from "@/components/form-error";
+import { ServiceBack } from "@/components/project-select";
 import { Status, dbStatus } from "@/components/status";
 import { act, errorText, getJSON } from "@/lib/api";
 import { bytes, percent } from "@/lib/format";
@@ -56,7 +57,7 @@ export function DatabaseView() {
 
   return (
     <div className="flex flex-col gap-6">
-      <Back />
+      <ServiceBack project={data.project} href="/databases/" label="Bancos de dados" />
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
           <h1 className="truncate text-[28px] leading-[34px] font-[650] tracking-[-0.01em]">{data.name}</h1>
@@ -197,7 +198,7 @@ function Manage({ db, onDone }: { db: DBDetail; onDone: () => void }) {
           await act(`/databases/${encodeURIComponent(db.name)}/stop`);
           onDone();
         }}>
-        <p>Os projetos ligados a este banco perdem o acesso até você iniciar de novo.</p>
+        <p>Os serviços ligados a este banco perdem o acesso até você iniciar de novo.</p>
       </Confirm>
     </div>
   );

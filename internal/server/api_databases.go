@@ -106,7 +106,8 @@ type dbDetail struct {
 	Version       string        `json:"version,omitempty"`
 	Runtime       string        `json:"runtime"`
 	Image         string        `json:"image,omitempty"`
-	Node          string        `json:"node"` // server it runs on: "" = the panel's own (docs/adr/0010)
+	Node          string        `json:"node"`              // server it runs on: "" = the panel's own (docs/adr/0010)
+	Project       string        `json:"project,omitempty"` // project it belongs to; absent = none
 	Port          int           `json:"port"`
 	Status        string        `json:"status"`
 	State         string        `json:"state"`
@@ -154,7 +155,7 @@ func (s *Server) handleAPIDatabase(w http.ResponseWriter, r *http.Request) {
 	if out.UsedBy == nil {
 		out.UsedBy = []string{}
 	}
-	out.Node = d.Node
+	out.Node, out.Project = d.Node, d.Project
 	s.fillEngine(&out, d)
 	if d.Node != "" { // the address other servers (and this panel) reach it at
 		out.Host = s.dbm.NodeIP(d.Node)

@@ -52,7 +52,7 @@ export function CloneForm({ db, backup, backupLabel, onClose }: { db: DBDetail; 
         <TextField value={name} onChange={setName} isRequired autoComplete="off" name="new_name">
           <Label>Nome do banco novo</Label>
           <Input />
-          <Description>Letras minúsculas, números e hífen. Não pode ser o nome de outro banco ou projeto.</Description>
+          <Description>Letras minúsculas, números e hífen. Não pode ser o nome de outro banco ou serviço.</Description>
         </TextField>
         <FormError message={error} />
         <div className="flex gap-2">

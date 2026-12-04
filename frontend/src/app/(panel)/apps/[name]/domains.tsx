@@ -94,14 +94,14 @@ function Extra({ app, run, busy, site }: P & { site: string }) {
   const [drop, setDrop] = useState<SiteDomain | null>(null);
 
   const kinds = [
-    ["serve", "Abre este projeto"],
+    ["serve", "Abre este serviço"],
     ["redirect", "Leva para outro endereço"],
     ...(docker ? [["port", "Abre outra porta do contêiner (API, painel extra)"]] : []),
   ];
-  const what = (d: SiteDomain) => (d.to ? `leva para ${d.to}${d.permanent ? " (definitivo)" : ""}` : d.container_port ? `${d.label ? d.label + ": " : ""}abre a porta ${d.container_port} do contêiner` : "abre este projeto");
+  const what = (d: SiteDomain) => (d.to ? `leva para ${d.to}${d.permanent ? " (definitivo)" : ""}` : d.container_port ? `${d.label ? d.label + ": " : ""}abre a porta ${d.container_port} do contêiner` : "abre este serviço");
 
   return (
-    <Section title="Outros endereços" help="O www, outro domínio apontando para o mesmo projeto, ou um endereço que leva para outro lugar. Cada endereço ganha o próprio cadeado.">
+    <Section title="Outros endereços" help="O www, outro domínio apontando para o mesmo serviço, ou um endereço que leva para outro lugar. Cada endereço ganha o próprio cadeado.">
       <div className="flex flex-col gap-5">
         {!app.domain && <p className="rounded-[10px] bg-surface-secondary p-3 text-[13px]">Defina antes o endereço principal acima para usar esta parte.</p>}
         {app.site_domains.length > 0 && (
@@ -191,7 +191,7 @@ function Extra({ app, run, busy, site }: P & { site: string }) {
         </details>
       </div>
       <Confirm open={!!drop} onClose={() => setDrop(null)} title={`Remover ${drop?.name}?`} confirmLabel="Remover endereço" onConfirm={() => run("domain-delete", () => act(`${site}/domain-delete`, { domain: drop?.name }))}>
-        <p>Quem abrir esse endereço deixa de chegar ao projeto.</p>
+        <p>Quem abrir esse endereço deixa de chegar ao serviço.</p>
       </Confirm>
     </Section>
   );
@@ -256,7 +256,7 @@ function Maintenance({ app, run, busy, site }: P & { site: string }) {
   return (
     <Section
       title="Página de manutenção"
-      help="Ligada, quem abrir o site vê este aviso e o projeto continua rodando por trás."
+      help="Ligada, quem abrir o site vê este aviso e o serviço continua rodando por trás."
       action={app.maintenance ? <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-warning"><CircleCheck className="size-4" aria-hidden="true" />Ligada agora</span> : undefined}
     >
       <div className="flex max-w-[520px] flex-col gap-4">
@@ -282,7 +282,7 @@ function Limits({ app, run, busy, site }: P & { site: string }) {
   const [timeout, setTimeoutValue] = useState(app.read_timeout ? String(app.read_timeout) : "");
   return (
     <div className="mt-4 flex max-w-[520px] flex-col gap-4">
-      <Field label="Tamanho máximo de upload (MB)" type="number" value={upload} onChange={setUpload} hint="Vazio usa o padrão do Nginx (1 MB). Aumente se o projeto recebe fotos ou arquivos." />
+      <Field label="Tamanho máximo de upload (MB)" type="number" value={upload} onChange={setUpload} hint="Vazio usa o padrão do Nginx (1 MB). Aumente se o serviço recebe fotos ou arquivos." />
       <Field label="Tempo de espera pela resposta (segundos)" type="number" value={timeout} onChange={setTimeoutValue} hint="Vazio usa 300. De 10 a 3600. Aumente para páginas lentas, como relatórios." />
       <div>
         <Button variant="secondary" isPending={busy === "limits"} onPress={() => run("limits", () => act(`${site}/limits`, { upload_mb: upload.trim(), read_timeout: timeout.trim() }))}>

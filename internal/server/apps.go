@@ -144,6 +144,9 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		err = autoErr
 	}
 	if err == nil {
+		a.Project, err = s.formProject(r) // only at creation: projects.go moves an app later
+	}
+	if err == nil {
 		err = s.checkDockerRefs(a)
 	}
 	if err == nil {

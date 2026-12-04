@@ -36,7 +36,7 @@ type DockerPlan struct {
 }
 
 // ErrNoProject is returned when the checkout is none of the kinds the generator knows.
-var ErrNoProject = errors.New("não reconheci o tipo do projeto para gerar o Dockerfile (procurei package.json, go.mod, Cargo.toml, requirements.txt, pyproject.toml, Gemfile, composer.json e index.html). Adicione um Dockerfile ao repositório e use a origem \"Dockerfile\"")
+var ErrNoProject = errors.New("não reconheci o tipo do código para gerar o Dockerfile (procurei package.json, go.mod, Cargo.toml, requirements.txt, pyproject.toml, Gemfile, composer.json e index.html). Adicione um Dockerfile ao repositório e use a origem \"Dockerfile\"")
 
 // Dockerfile generates the Dockerfile of the project in dir. rootDir is the folder of the app
 // inside the repository ("" for the repository root); when set, the build context is the whole
@@ -365,7 +365,7 @@ func (g *gen) node() (*DockerPlan, error) {
 		return g.plan("Site estático ("+pm+")", 8080), nil
 	}
 	if det.Start == "" && g.o.Start == "" {
-		return nil, errors.New("não achei como iniciar o projeto Node (sem script start, next, nuxt nem arquivo principal): informe o comando de início ou adicione um Dockerfile")
+		return nil, errors.New("não achei como iniciar o código Node (sem script start, next, nuxt nem arquivo principal): informe o comando de início ou adicione um Dockerfile")
 	}
 	start := det.Start
 	if g.o.Start != "" {
@@ -498,7 +498,7 @@ func (g *gen) golang() (*DockerPlan, error) {
 	g.w("%s", cmdLine(start))
 	g.note("o programa deve ler a porta da variável PORT")
 	if g.o.Build != "" {
-		g.note("o comando de build informado é ignorado em projetos Go: o binário é compilado com go build")
+		g.note("o comando de build informado é ignorado em código Go: o binário é compilado com go build")
 	}
 	return g.plan("Go", 8080), nil
 }
@@ -555,7 +555,7 @@ func (g *gen) python() (*DockerPlan, error) {
 		start = g.o.Start
 	}
 	if start == "" {
-		return nil, errors.New("não achei como iniciar o projeto Python (main.py, app.py, Django, FastAPI ou Flask): informe o comando de início ou adicione um Dockerfile")
+		return nil, errors.New("não achei como iniciar o código Python (main.py, app.py, Django, FastAPI ou Flask): informe o comando de início ou adicione um Dockerfile")
 	}
 	reqs := strings.ToLower(readSmall(g.dir, "requirements.txt") + readSmall(g.dir, "pyproject.toml") + readSmall(g.dir, "Pipfile"))
 	ver := "3.12"
@@ -597,7 +597,7 @@ func (g *gen) python() (*DockerPlan, error) {
 	g.w("%s", cmdLine(start))
 	g.notes = append(g.notes, det.Notes...)
 	if g.o.Build != "" {
-		g.note("o comando de build informado é ignorado em projetos Python: as dependências são instaladas com pip")
+		g.note("o comando de build informado é ignorado em código Python: as dependências são instaladas com pip")
 	}
 	return g.plan(det.Kind, port), nil
 }
@@ -613,7 +613,7 @@ func (g *gen) ruby() (*DockerPlan, error) {
 		start = g.o.Start
 	}
 	if start == "" {
-		return nil, errors.New("não achei como iniciar o projeto Ruby (Rails ou config.ru): informe o comando de início ou adicione um Dockerfile")
+		return nil, errors.New("não achei como iniciar o código Ruby (Rails ou config.ru): informe o comando de início ou adicione um Dockerfile")
 	}
 	ver := "3.3"
 	if v := strings.TrimSpace(readSmall(g.dir, ".ruby-version")); v != "" {
@@ -647,7 +647,7 @@ func (g *gen) ruby() (*DockerPlan, error) {
 	g.w("%s", cmdLine(start))
 	g.notes = append(g.notes, det.Notes...)
 	if g.o.Build != "" {
-		g.note("o comando de build informado é ignorado em projetos Ruby: as gems são instaladas com bundle install")
+		g.note("o comando de build informado é ignorado em código Ruby: as gems são instaladas com bundle install")
 	}
 	return g.plan(det.Kind, port), nil
 }

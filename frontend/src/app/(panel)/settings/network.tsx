@@ -41,7 +41,7 @@ function NetworkForm({ v }: { v: SettingsView }) {
                 a.run(() => saveSettings(v, { wg_mode: mode, wg_port: port.trim(), wg_firewall: fw ? "on" : "off" }), "Salvo. A rede dos servidores está sendo ajustada.");
               }}
             >
-              <p className="text-muted">Os servidores se falam por uma rede privada, sem passar pela internet aberta. É assim que um projeto usa um banco que está em outro servidor.</p>
+              <p className="text-muted">Os servidores se falam por uma rede privada, sem passar pela internet aberta. É assim que um serviço usa um banco que está em outro servidor.</p>
               <RadioGroup value={mode} onChange={setMode} name="wg_mode">
                 <Label>Como os servidores se ligam</Label>
                 <Radio value="star">
@@ -79,11 +79,11 @@ function NetworkForm({ v }: { v: SettingsView }) {
                     Firewall automático
                   </Switch.Content>
                 </Switch>
-                <p className="text-[13px] text-muted">O painel libera, em cada servidor, só as portas dos seus projetos e bancos na rede privada. A porta de acesso por SSH nunca é fechada.</p>
+                <p className="text-[13px] text-muted">O painel libera, em cada servidor, só as portas dos seus serviços e bancos na rede privada. A porta de acesso por SSH nunca é fechada.</p>
                 {!fw && (
                   <p className="flex items-start gap-2 rounded-[10px] bg-surface-secondary p-3 text-[13px]" role="note">
                     <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
-                    <span>Sem o firewall automático, as portas de projetos e bancos dos outros servidores ficam como estão hoje. Confira você mesmo quem consegue chegar nelas.</span>
+                    <span>Sem o firewall automático, as portas de serviços e bancos dos outros servidores ficam como estão hoje. Confira você mesmo quem consegue chegar nelas.</span>
                   </p>
                 )}
               </div>

@@ -1,7 +1,7 @@
 "use client";
 
 import { Button } from "@heroui/react";
-import { Activity, Database, House, LayoutTemplate, LogOut, Plus, Server, Settings, Sparkles, type LucideIcon } from "lucide-react";
+import { Activity, Database, FolderKanban, LayoutTemplate, LogOut, Plus, Server, Settings, Sparkles, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
@@ -11,12 +11,12 @@ import { Logo } from "./logo";
 import { AssistantButton, LazyOverlays, PaletteButton } from "./overlays";
 import { ThemeToggle } from "./theme-toggle";
 
-// bottom: also on the phone bar (five slots with "Novo projeto"); the rest stays in Ctrl+K and the desktop bar.
+// bottom: also on the phone bar (five slots with "Novo serviço"); the rest stays in Ctrl+K and the desktop bar.
 type NavItem = { href: string; label: string; short?: string; icon: LucideIcon; bottom?: boolean };
 
 // Screens join this list as they move to the new interface (docs/adr/0009).
 const nav: NavItem[] = [
-  { href: "/", label: "Início", icon: House, bottom: true },
+  { href: "/", label: "Projetos", icon: FolderKanban, bottom: true },
   { href: "/databases/", label: "Bancos de dados", short: "Bancos", icon: Database, bottom: true },
   { href: "/servers/", label: "Servidores", icon: Server, bottom: true },
   { href: "/monitoring/", label: "Monitoramento", short: "Uso", icon: Activity },
@@ -25,7 +25,8 @@ const nav: NavItem[] = [
 ];
 
 function active(path: string, href: string) {
-  return href === "/" ? path === "/" : path.startsWith(href.replace(/\/$/, ""));
+  // "/" is the projects dashboard: the page of one project lights it up too.
+  return href === "/" ? path === "/" || path.startsWith("/projects") : path.startsWith(href.replace(/\/$/, ""));
 }
 
 /** Shell is the frame of every signed-in screen: side bar on desktop, top and bottom bars on phones. */
@@ -50,7 +51,7 @@ export function Shell({ user, children }: { user?: string; children: ReactNode }
         <Link href="/new/" className="no-underline" aria-current={path.startsWith("/new") ? "page" : undefined}>
           <Button fullWidth className="justify-start">
             <Plus className="size-4" />
-            Novo projeto
+            Novo serviço
           </Button>
         </Link>
         <nav aria-label="Principal" className="flex flex-col gap-0.5">

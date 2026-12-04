@@ -37,7 +37,7 @@ var flowTmpl = template.Must(template.New("flow").Parse(`<!doctype html>
 <li>Clique em <b>Continuar no GitHub</b>. O painel envia o formulário do App já preenchido (webhook de push e permissão <i>Contents: read-only</i>).</li>
 <li>No GitHub, confira o nome (ele precisa ser único; pode trocar) e confirme com <b>Create GitHub App</b>.</li>
 <li>O GitHub devolve você ao painel, que guarda o App ID, a chave privada e o segredo do webhook sozinho.</li>
-<li>Por fim, instale o App nos repositórios desejados e marque <i>Publicar sozinho a cada envio ao GitHub</i> no projeto.</li>
+<li>Por fim, instale o App nos repositórios desejados e marque <i>Publicar sozinho a cada envio ao GitHub</i> no serviço.</li>
 </ol>
 <p class="muted">O App é criado na conta do GitHub em que você estiver logado. Este pedido vale por 15 minutos.</p>
 <form method="post" action="{{.CreateURL}}"><input type="hidden" name="manifest" value="{{.Manifest}}"><button type="submit">Continuar no GitHub</button><a class="back" href="{{.Back}}">Cancelar</a></form>

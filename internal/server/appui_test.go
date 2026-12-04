@@ -74,6 +74,7 @@ func testAppUI(t *testing.T) *appUI {
 		"templates/_/index.html":             {Data: []byte("<html>modelo</html>")},
 		"databases/_/index.html":             {Data: []byte("<html>banco</html>")},
 		"databases/_/backups/index.html":     {Data: []byte("<html>backups</html>")},
+		"projects/_/index.html":              {Data: []byte("<html>projeto</html>")},
 		"__next.!KHBhbmVsKQ.__PAGE__.txt":    {Data: []byte("0:rsc")},
 		"_not-found/index.html":              {Data: []byte("<html>nf</html>")},
 		"_next/static/build/_ssgManifest.js": {Data: []byte("self.__SSG=1")},
@@ -96,6 +97,9 @@ func TestAppUIResolve(t *testing.T) {
 		"apps/meu-site/logs":         "apps/_/logs/index.html",
 		"apps/meu-site/nada":         "",
 		"databases/pg/backups/":      "databases/_/backups/index.html",
+		"projects/loja":              "projects/_/index.html",
+		"projects/loja/":             "projects/_/index.html",
+		"projects/loja/nada":         "",
 		"servers":                    "servers/index.html",
 		"_next/static/chunks/abc.js": "_next/static/chunks/abc.js",
 		"_next/static/chunks/zzz.js": "",
@@ -107,6 +111,25 @@ func TestAppUIResolve(t *testing.T) {
 		if got := ui.resolve(in); got != want {
 			t.Errorf("resolve(%q) = %q, quer %q", in, got, want)
 		}
+	}
+}
+
+// A build without the projects page (the interface not rebuilt yet) answers its 404 page.
+func TestAppUIWithoutProjectsPage(t *testing.T) {
+	ui, err := loadAppUI(fstest.MapFS{
+		"index.html": {Data: []byte("<html>inicio</html>")},
+		"404.html":   {Data: []byte("<html>não encontrado</html>")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ui.resolve("projects/loja/"); got != "" {
+		t.Errorf("resolve = %q", got)
+	}
+	w := httptest.NewRecorder()
+	ui.handler().ServeHTTP(w, httptest.NewRequest("GET", "/projects/loja/", nil))
+	if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "não encontrado") {
+		t.Errorf("%d %s", w.Code, w.Body.String())
 	}
 }
 

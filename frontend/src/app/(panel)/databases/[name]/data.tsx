@@ -37,7 +37,7 @@ function DataBrowser({ db }: { db: DBDetail }) {
 
   const items = list.data.items ?? [];
   if (items.length === 0) {
-    return <p className="rounded-[14px] border border-dashed border-border px-5 py-6 text-muted">Este banco ainda está vazio. Quando o seu projeto criar {noun.many}, elas aparecem aqui.</p>;
+    return <p className="rounded-[14px] border border-dashed border-border px-5 py-6 text-muted">Este banco ainda está vazio. Quando o seu serviço criar {noun.many}, elas aparecem aqui.</p>;
   }
 
   return (

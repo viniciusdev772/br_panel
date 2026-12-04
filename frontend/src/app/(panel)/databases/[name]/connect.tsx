@@ -40,8 +40,8 @@ export function ConnectTab({ db }: { db: DBDetail }) {
   return (
     <div className="flex flex-col gap-6">
       <Section
-        title="Para os projetos deste painel"
-        help="Cole esta linha em Variáveis do projeto. Na hora de publicar, o painel troca pelo endereço e pela senha de verdade, então você nunca precisa copiá-los."
+        title="Para os serviços deste painel"
+        help="Cole esta linha em Variáveis do serviço. Na hora de publicar, o painel troca pelo endereço e pela senha de verdade, então você nunca precisa copiá-los."
       >
         <div className="flex flex-col gap-4">
           {main && <CopyBox value={`${mainVar}=${main}`} />}
@@ -59,11 +59,11 @@ export function ConnectTab({ db }: { db: DBDetail }) {
               .
             </p>
           ) : (
-            <p className="text-[13px] text-muted">Nenhum projeto usa este banco ainda.</p>
+            <p className="text-[13px] text-muted">Nenhum serviço usa este banco ainda.</p>
           )}
           {db.runtime === "docker" && db.container_host && (
             <p className="text-[13px] text-muted">
-              Projetos em contêiner conversam com ele pelo nome <code>{db.container_host}</code>, numa rede só deles. O painel já cuida disso quando você usa a linha acima.
+              Serviços em contêiner conversam com ele pelo nome <code>{db.container_host}</code>, numa rede só deles. O painel já cuida disso quando você usa a linha acima.
             </p>
           )}
           {db.refs.length > 1 && (

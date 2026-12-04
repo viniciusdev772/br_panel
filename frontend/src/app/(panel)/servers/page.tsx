@@ -118,7 +118,7 @@ function ServerCard({ s, servers, onRemoved }: { s: ServerView; servers: ServerV
           </>
         ) : (
           <p className="text-muted">
-            O agente deste servidor não responde{s.last_seen && new Date(s.last_seen).getFullYear() > 2000 ? ` desde ${ago(s.last_seen)}` : ""}. Os projetos dele continuam rodando; o painel só não
+            O agente deste servidor não responde{s.last_seen && new Date(s.last_seen).getFullYear() > 2000 ? ` desde ${ago(s.last_seen)}` : ""}. Os serviços dele continuam rodando; o painel só não
             consegue ver nem mudar nada até ele voltar.
           </p>
         )}
@@ -216,7 +216,7 @@ function UpdateAgent({ s, onDone }: { s: ServerView; onDone: () => void }) {
           <div className="h-1 overflow-hidden rounded-full bg-default" role="progressbar" aria-label="Atualizando o agente">
             <div className="h-full w-1/3 animate-pulse rounded-full bg-accent motion-reduce:animate-none" />
           </div>
-          <p className="text-muted">Pode levar até 5 minutos. O servidor reconecta sozinho no fim; os projetos dele continuam rodando.</p>
+          <p className="text-muted">Pode levar até 5 minutos. O servidor reconecta sozinho no fim; os serviços dele continuam rodando.</p>
         </>
       )}
       {!s.online && !busy && !done && <p className="text-muted">Sem contato agora: atualize quando o servidor voltar.</p>}
@@ -256,7 +256,7 @@ function RemoveServer({ name, onRemoved }: { name: string; onRemoved: () => void
                 <AlertDialog.Body className="flex flex-col gap-3">
                   <p>O agente perde o acesso na hora. O que já roda lá continua rodando, mas o painel deixa de ver e de controlar.</p>
                   <FormError message={error} />
-                  {/ainda tem/.test(error) && <p className="text-[13px] text-muted">Feche esta janela e use Esvaziar neste cartão para levar os projetos para outro servidor; depois remova.</p>}
+                  {/ainda tem/.test(error) && <p className="text-[13px] text-muted">Feche esta janela e use Esvaziar neste cartão para levar os serviços para outro servidor; depois remova.</p>}
                 </AlertDialog.Body>
                 <AlertDialog.Footer>
                   <Button variant="ghost" slot="close">

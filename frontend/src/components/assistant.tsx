@@ -62,14 +62,14 @@ function suggestions(path: string): { t: string; q: string }[] {
   const app = /^\/apps\/([^/]+)/.exec(path)?.[1];
   if (app && app !== "_" && app !== "new") {
     return [
-      { t: "Por que a publicação falhou?", q: `Analise a última publicação do projeto "${app}": leia o log, ache a causa e diga como corrigir.` },
-      { t: "O site está no ar?", q: `Teste se o projeto "${app}" responde e me diga o estado dele (serviço, porta, logs recentes).` },
+      { t: "Por que a publicação falhou?", q: `Analise a última publicação do serviço "${app}": leia o log, ache a causa e diga como corrigir.` },
+      { t: "O site está no ar?", q: `Teste se o serviço "${app}" responde e me diga o estado dele (se está rodando, porta, logs recentes).` },
     ];
   }
   return [
-    { t: "Resumo do servidor", q: "Dê um resumo do servidor: projetos, bancos, o que está com problema e o que devo olhar primeiro." },
-    { t: "Publicar um projeto", q: "Quero publicar um projeto a partir de um repositório Git. Me guie e pergunte só o que for preciso." },
-    { t: "Algo está com problema?", q: "Veja todos os projetos e bancos e me diga se algum está com problema, com a causa provável." },
+    { t: "Resumo do servidor", q: "Dê um resumo do servidor: serviços, bancos, o que está com problema e o que devo olhar primeiro." },
+    { t: "Publicar um serviço", q: "Quero publicar um serviço a partir de um repositório Git. Me guie e pergunte só o que for preciso." },
+    { t: "Algo está com problema?", q: "Veja todos os serviços e bancos e me diga se algum está com problema, com a causa provável." },
   ];
 }
 
@@ -295,7 +295,7 @@ function Chat({ ready, csrf, active }: { ready: boolean; csrf: string; active: b
           <>
             {items.length === 0 && (
               <div className="flex flex-col gap-3">
-                <p className="text-muted">Pergunte em português. Eu posso olhar seus projetos, ler logs e explicar o que houve. Antes de mudar qualquer coisa no servidor, eu peço a sua aprovação.</p>
+                <p className="text-muted">Pergunte em português. Eu posso olhar seus serviços, ler logs e explicar o que houve. Antes de mudar qualquer coisa no servidor, eu peço a sua aprovação.</p>
                 <div className="flex flex-wrap gap-2">
                   {suggestions(path).map((s) => (
                     <button key={s.t} type="button" onClick={() => say(s.q)} className="rounded-full border border-border px-3.5 py-1.5 text-[13.5px] font-medium text-foreground transition-colors duration-150 hover:bg-default">

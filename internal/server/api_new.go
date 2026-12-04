@@ -5,7 +5,7 @@ import (
 	"sort"
 )
 
-// newProjectInfo is what the "Novo projeto" assistant of the new interface (ADR 0009) needs before
+// newProjectInfo is what the "Novo serviço" assistant of the new interface (ADR 0009) needs before
 // its first question and that the classic form gets from its template: whether repositories can be
 // listed from the GitHub App, the automatic address and the names already in use.
 type newProjectInfo struct {

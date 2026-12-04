@@ -58,7 +58,7 @@ export function SettingsCard() {
         }}
       >
         <Field label="Caminho do socket do Docker" value={f.docker_socket ?? ""} onChange={set("docker_socket")} placeholder={e.socket} />
-        <Field label="Versões guardadas por projeto" value={f.docker_keep_releases ?? ""} onChange={set("docker_keep_releases")} placeholder={String(e.keep_releases)} hint="Imagens mantidas para voltar atrás (1 a 20)." />
+        <Field label="Versões guardadas por serviço" value={f.docker_keep_releases ?? ""} onChange={set("docker_keep_releases")} placeholder={String(e.keep_releases)} hint="Imagens mantidas para voltar atrás (1 a 20)." />
         <Field label="Tempo para ficar saudável (segundos)" value={f.docker_health_timeout ?? ""} onChange={set("docker_health_timeout")} placeholder={String(e.health_timeout)} />
         <Field label="Tempo de escoamento (segundos)" value={f.docker_drain_seconds ?? ""} onChange={set("docker_drain_seconds")} placeholder={String(e.drain_seconds)} hint="Quanto o contêiner antigo continua no ar depois da troca." />
         <Field label="Limite de processos por contêiner" value={f.docker_pids_limit ?? ""} onChange={set("docker_pids_limit")} placeholder={String(e.pids_limit)} />
@@ -134,7 +134,7 @@ export function DaemonCard({ installed }: { installed: boolean }) {
           <Checkbox.Control>
             <Checkbox.Indicator />
           </Checkbox.Control>
-          Escolher uma faixa de rede privada livre para as redes dos projetos
+          Escolher uma faixa de rede privada livre para as redes dos serviços
         </Checkbox.Content>
       </Checkbox>
       <Checkbox isSelected={mirror} onChange={setMirror}>

@@ -34,7 +34,7 @@ Convenção: em `NOME` você coloca o nome da app ou do banco; `--opção VALOR`
 | `apps list` | Lista as apps com estado e domínio | | `brpanel apps list --json` |
 | `apps show NOME` | Configuração e estado de uma app (sem as variáveis) | | `brpanel apps show loja` |
 | `apps move NOME` | Muda a app para outro servidor: sobe no novo e só depois sai do antigo; casos que não podem mudar são recusados com o motivo | `--to SERVIDOR` obrigatória (`local` = este servidor) | `brpanel apps move loja --to loja2` |
-| `apps create` | Cria a app a partir de um repositório Git e já faz o 1º deploy | `--repo URL` (obrigatória, ou `--image IMAGEM` ou `--dockerfile CAMINHO` com `--runtime docker`), `--name`, `--node SERVIDOR|auto|local` (servidor onde a app roda; `auto` deixa o painel escolher o com mais memória livre), `--env CHAVE=VALOR` (repetível), `--wait`, `--timeout SEGUNDOS` e as opções de configuração abaixo | `brpanel apps create --repo https://github.com/exemplo/loja --name loja --domain loja.example.com --wait` |
+| `apps create` | Cria a app a partir de um repositório Git e já faz o 1º deploy | `--repo URL` (obrigatória, ou `--image IMAGEM` ou `--dockerfile CAMINHO` com `--runtime docker`), `--name`, `--node SERVIDOR|auto|local` (servidor onde a app roda; `auto` deixa o painel escolher o com mais memória livre), `--env CHAVE=VALOR` (repetível), `--project PROJETO` (cria dentro de um projeto que já existe), `--wait`, `--timeout SEGUNDOS` e as opções de configuração abaixo | `brpanel apps create --repo https://github.com/exemplo/loja --name loja --domain loja.example.com --wait` |
 | `apps set NOME` | Muda a configuração (só o que você passar). Vale após `apps deploy` | `--repo URL` e as opções de configuração abaixo | `brpanel apps set loja --replicas 2 --memory-mb 512` |
 | `apps deploy NOME` | Baixa o código, faz o build e reinicia | `--wait`, `--timeout SEGUNDOS`, `--clean` (refaz do zero, demora mais) | `brpanel apps deploy loja --wait` |
 | `apps wait NOME` | Espera o deploy em andamento; sai com erro se falhar | `--timeout SEGUNDOS` | `brpanel apps wait loja` |
@@ -83,7 +83,7 @@ aberta ao mundo (use uma regra na cadeia `DOCKER-USER`). Com portas publicadas o
 `brpanel apps set smtp --publish 0.0.0.0:2525:25 --publish-public`.
 
 **Construir de um Dockerfile** (no lugar de `--image`, com `--runtime docker`): `--dockerfile CAMINHO`
-(Dockerfile do repositório, relativo à raiz do projeto; exige `--repo`), `--context PASTA` (pasta enviada
+(Dockerfile do repositório, relativo à raiz do repositório; exige `--repo`), `--context PASTA` (pasta enviada
 ao build; o Dockerfile precisa estar dentro dela), `--target ESTAGIO`, `--build-arg CHAVE=VALOR`
 (repetível; visível no histórico da imagem, nomes com SENHA, SECRET, TOKEN ou KEY são recusados; a lista
 informada substitui a anterior), `--build-secret NOME` (repetível; nome de uma variável da app entregue
@@ -93,17 +93,17 @@ ao build como segredo do BuildKit, fora da imagem; a variável precisa existir e
 `brpanel apps create --runtime docker --dockerfile Dockerfile --repo https://github.com/exemplo/api --name api --domain api.example.com --container-port 3000 --build-arg NODE_ENV=production --env NPM_TOKEN=valor --build-secret NPM_TOKEN --wait`.
 
 **Sem Dockerfile no repositório** (no lugar de `--image` e `--dockerfile`, com `--runtime docker`):
-`--source auto` (exige `--repo`). O painel reconhece o tipo do projeto (Node.js com npm/pnpm/yarn/bun,
+`--source auto` (exige `--repo`). O painel reconhece o tipo do código (Node.js com npm/pnpm/yarn/bun,
 Go, Python, Rust, Ruby, PHP ou site estático), gera o Dockerfile (usuário sem privilégios, cache de
 dependências, o app lê `$PORT`) e constrói a imagem. `--build COMANDO` (só Node.js), `--start COMANDO`
 (roda dentro do contêiner), `--root PASTA` (monorepo: o build usa o repositório inteiro e roda nessa
 pasta), `--container-port PORTA` e `--platform linux/amd64` continuam valendo; vazios, o painel deriva
-tudo dos arquivos do projeto a cada deploy. Se o repositório já tem um Dockerfile, prefira
+tudo dos arquivos do repositório a cada deploy. Se o repositório já tem um Dockerfile, prefira
 `--dockerfile`. Exemplo:
 `brpanel apps create --runtime docker --source auto --repo https://github.com/exemplo/site --name site --domain site.example.com --wait`.
 
 **Docker Compose** (no lugar de `--image` e `--dockerfile`, com `--runtime docker`): `--source compose`, ou
-direto `--compose-file CAMINHO` (arquivo do repositório, relativo à raiz do projeto; sem ele o painel
+direto `--compose-file CAMINHO` (arquivo do repositório, relativo à raiz dele; sem ele o painel
 procura compose.yaml, compose.yml, docker-compose.yaml e docker-compose.yml; exige `--repo`) ou
 `--compose-inline-file ARQUIVO` (lê um arquivo do SEU computador e o guarda no painel; dispensa `--repo`,
 mas exige `--name`). `--compose-service NOME` escolhe o serviço de entrada (o que recebe as visitas pelo
@@ -142,7 +142,7 @@ serviço: não há `--replicas` nem autoscale. Se a versão nova não subir, a a
 |---|---|---|---|
 | `dbs list` | Lista os bancos | | `brpanel dbs list` |
 | `dbs show NOME` | Estado do banco e as referências `${{...}}` para as apps | | `brpanel dbs show pg` |
-| `dbs create` | Cria um banco: serviço systemd (o programa do banco precisa estar instalado) ou contêiner Docker (só precisa do Docker rodando) | `--kind` (`postgres`, `mysql`, `mariadb`, `mongodb`, `redis`) e `--name NOME`, os dois obrigatórios; `--runtime systemd` (padrão) ou `--runtime docker`; `--node SERVIDOR|local` escolhe o servidor onde o banco roda (nomes em `servers list`); `--version VERSAO` escolhe a versão: PostgreSQL `18` (padrão), `17`, `16`, `15` ou `14`; Redis `valkey` (padrão, quando o servidor tem o pacote) ou `redis`; com `--runtime docker` vale qualquer tag da imagem (ex. `7.4`; `mysql` usa a imagem do MariaDB); a versão não muda depois de criado; `--extensions LISTA` (só PostgreSQL, separadas por vírgula: `pgvector`, `postgis`, `pg_trgm`, `uuid-ossp`, `citext`, `hstore`, `pg_stat_statements`; em Docker só `pgvector` ou `postgis`, não os dois) | `brpanel dbs create --kind redis --name cache --runtime docker` |
+| `dbs create` | Cria um banco: serviço systemd (o programa do banco precisa estar instalado) ou contêiner Docker (só precisa do Docker rodando) | `--kind` (`postgres`, `mysql`, `mariadb`, `mongodb`, `redis`) e `--name NOME`, os dois obrigatórios; `--runtime systemd` (padrão) ou `--runtime docker`; `--node SERVIDOR|local` escolhe o servidor onde o banco roda (nomes em `servers list`); `--version VERSAO` escolhe a versão: PostgreSQL `18` (padrão), `17`, `16`, `15` ou `14`; Redis `valkey` (padrão, quando o servidor tem o pacote) ou `redis`; com `--runtime docker` vale qualquer tag da imagem (ex. `7.4`; `mysql` usa a imagem do MariaDB); a versão não muda depois de criado; `--extensions LISTA` (só PostgreSQL, separadas por vírgula: `pgvector`, `postgis`, `pg_trgm`, `uuid-ossp`, `citext`, `hstore`, `pg_stat_statements`; em Docker só `pgvector` ou `postgis`, não os dois); `--project PROJETO` cria dentro de um projeto que já existe | `brpanel dbs create --kind redis --name cache --runtime docker` |
 | `dbs extension NOME EXTENSAO` | Liga uma extensão num PostgreSQL já criado; `pg_stat_statements` reinicia o banco; em contêiner, `pgvector` e `postgis` só em bancos criados com elas | | `brpanel dbs extension pg pgvector` |
 | `dbs limits NOME` | Limite de memória e de CPU do banco (0 = sem limite); o banco reinicia | `--memory-mb MB` (32 a 1048576), `--cpu-percent PERCENTUAL` (5 a 6400; 100 = um núcleo) | `brpanel dbs limits pg --memory-mb 512 --cpu-percent 100` |
 | `dbs start NOME` | Liga o banco | | `brpanel dbs start pg` |
@@ -171,7 +171,23 @@ serviço: não há `--replicas` nem autoscale. Se a versão nova não subir, a a
 |---|---|---|---|
 | `templates list` | Lista os templates (n8n, Uptime Kuma, Gitea, Vaultwarden, Grafana, WordPress…) e como cada um roda | | `brpanel templates list` |
 | `templates show ID` | O que instala, o que precisa e o que fazer depois | | `brpanel templates show n8n` |
-| `templates install ID` | Instala como app nova | `--name NOME`, `--domain DOMINIO`, `--version VERSAO`, `--api-domain DOMINIO` (MinIO: domínio da API S3), `--field CHAVE=VALOR` (respostas do template; repita), `--runtime systemd|docker`, `--wait`, `--timeout SEGUNDOS` | `brpanel templates install vaultwarden --domain senhas.example.com --runtime docker --wait` · `brpanel templates install minio --domain minio.example.com --api-domain s3.example.com --wait` · `brpanel templates install grafana --field GF_SECURITY_ADMIN_USER=ana --wait` |
+| `templates install ID` | Instala como app nova | `--name NOME`, `--domain DOMINIO`, `--version VERSAO`, `--api-domain DOMINIO` (MinIO: domínio da API S3), `--field CHAVE=VALOR` (respostas do template; repita), `--runtime systemd|docker`, `--project PROJETO` (a app e os bancos que o template cria entram nesse projeto, que precisa existir), `--wait`, `--timeout SEGUNDOS` | `brpanel templates install vaultwarden --domain senhas.example.com --runtime docker --wait` · `brpanel templates install minio --domain minio.example.com --api-domain s3.example.com --wait` · `brpanel templates install grafana --field GF_SECURITY_ADMIN_USER=ana --wait` |
+
+## Projetos (grupos de serviços: apps e bancos)
+
+Um projeto agrupa apps e bancos (os "serviços"), como no EasyPanel. Cada serviço fica em no máximo
+um projeto. Projetos têm nomes próprios (podem repetir o nome de uma app). Excluir um projeto nunca
+apaga apps nem bancos: o painel recusa enquanto ele tiver serviços.
+
+| Comando | Para quê | Opções | Exemplo |
+|---|---|---|---|
+| `projects list` | Lista os projetos com os serviços, quantos rodam e quantos falham; no fim, o que está sem projeto | | `brpanel projects list` |
+| `projects show NOME` | O projeto e o estado de cada serviço dele (apps e bancos) | | `brpanel projects show loja` |
+| `projects create NOME` | Cria um projeto vazio | `--title TEXTO` (até 60 caracteres), `--description TEXTO` (até 300) | `brpanel projects create loja --title 'Loja da Ana'` |
+| `projects edit NOME` | Muda título e/ou descrição (só o que você passar); o nome não muda | `--title TEXTO`, `--description TEXTO` | `brpanel projects edit loja --title 'Loja nova'` |
+| `projects delete NOME` | Exclui o projeto; recusa se ainda tiver apps ou bancos | `--yes` obrigatório | `brpanel projects delete loja --yes` |
+| `projects add NOME SERVICO` | Põe a app ou o banco SERVICO no projeto (se estava em outro, muda de projeto); não reinicia nada | | `brpanel projects add loja pg` |
+| `projects remove NOME SERVICO` | Tira o serviço do projeto (fica sem projeto; nada é apagado) | | `brpanel projects remove loja pg` |
 
 ## Servidor de e-mail (modelo Stalwart)
 

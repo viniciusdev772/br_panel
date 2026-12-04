@@ -353,6 +353,14 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/databases/{name}/pool", s.protected(s.handleAPIDBPool))
 	mux.HandleFunc("GET /api/v1/databases/{name}/pool/secrets", s.protected(s.handleAPIDBPoolSecrets))
 	mux.HandleFunc("GET /api/v1/databases/{name}/pitr", s.protected(s.handleAPIDBPITR))
+	// Projects group apps and databases (projects.go).
+	mux.HandleFunc("GET /api/v1/projects", s.protected(s.handleAPIProjects))
+	mux.HandleFunc("GET /api/v1/projects/{name}", s.protected(s.handleAPIProject))
+	mux.HandleFunc("POST /projects", s.protected(s.handleProjectCreate))
+	mux.HandleFunc("POST /projects/{name}/edit", s.protected(s.handleProjectEdit))
+	mux.HandleFunc("POST /projects/{name}/delete", s.protected(s.handleProjectDelete))
+	mux.HandleFunc("POST /projects/{name}/add", s.protected(s.handleProjectAdd))
+	mux.HandleFunc("POST /projects/{name}/remove", s.protected(s.handleProjectRemove))
 	mux.HandleFunc("POST /databases", s.protected(s.handleDBCreate))
 	mux.HandleFunc("POST /databases/install", s.protected(s.handleDBInstall))
 	mux.HandleFunc("GET /databases/install/status", s.protected(s.handleInstallStatus))
@@ -377,9 +385,9 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/apps/{name}/mail/zone", s.protected(s.handleMailZone))
 	mux.HandleFunc("POST /apps/{name}/mail/dns", s.protected(s.handleMailDNS))
 	mux.HandleFunc("POST /apps/{name}/mail/extras", s.protected(s.handleMailExtras))
-	// interface nova: assistente "Novo projeto" (só leitura; cria pela mesma POST /apps)
+	// interface nova: assistente "Novo serviço" (só leitura; cria pela mesma POST /apps)
 	mux.HandleFunc("GET /api/v1/new-project", s.protected(s.handleNewProjectInfo))
-	// interface nova: página do projeto (só leitura; os valores das variáveis só em /secrets)
+	// interface nova: página do serviço (só leitura; os valores das variáveis só em /secrets)
 	mux.HandleFunc("GET /api/v1/apps/{name}", s.protected(s.handleAPIAppDetail))
 	// Screen of an emulator or remote desktop (screen.go): the link needs a session; the proxy
 	// itself is reached by the signed token in its path, read-only (GET and the WebSocket upgrade).

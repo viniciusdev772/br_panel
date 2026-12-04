@@ -115,7 +115,7 @@ var refusedKeys = map[string]string{
 	"isolation":           "muda o isolamento do contêiner",
 	"credential_spec":     "só existe no Windows",
 	"label_file":          "carrega rótulos de um arquivo; escreva-os em labels",
-	"external_links":      "liga o serviço a contêineres de fora do projeto",
+	"external_links":      "liga o serviço a contêineres de fora do projeto do Compose",
 	"runtime":             "troca o runtime do contêiner",
 	"gpus":                "acessa dispositivos do servidor",
 	"devices":             "acessa dispositivos do servidor",
@@ -572,9 +572,9 @@ func (s *sanitizer) build(name, where string, svc map[string]any) {
 	case strings.Contains(ctx, "://") || strings.HasPrefix(ctx, "git@") || strings.HasPrefix(ctx, "github.com/"):
 		s.bad("%s: o contexto do build não pode ser uma URL (%s): use uma pasta do repositório", where, ctx)
 	case !filepath.IsAbs(ctx):
-		s.bad("%s: o contexto do build %q não é uma pasta do projeto", where, ctx)
+		s.bad("%s: o contexto do build %q não é uma pasta do projeto do Compose", where, ctx)
 	case !under(s.p.Dir, ctx):
-		s.bad("%s: o contexto do build %q está fora da pasta do projeto", where, ctx)
+		s.bad("%s: o contexto do build %q está fora da pasta do projeto do Compose", where, ctx)
 	default:
 		if err := NoSymlinks(s.p.Dir, ctx); err != nil {
 			s.bad("%s: contexto do build: %v", where, err)
@@ -966,7 +966,7 @@ func (s *sanitizer) envFiles(where string, svc map[string]any) {
 			p = str(m["path"])
 		}
 		if p == "" || !filepath.IsAbs(p) || !under(s.p.Dir, p) {
-			s.bad("%s: env_file %q precisa ficar dentro da pasta do projeto", where, p)
+			s.bad("%s: env_file %q precisa ficar dentro da pasta do projeto do Compose", where, p)
 			continue
 		}
 		if err := NoSymlinks(s.p.Dir, p); err != nil {
@@ -1051,7 +1051,7 @@ func (s *sanitizer) svcVolumes(name, where string, svc map[string]any) {
 					base = s.p.FilesDir
 				}
 				if !ro {
-					s.bad("%s: o bind %q do projeto precisa ser somente leitura (read_only: true): para guardar dados use um volume nomeado, que vira uma pasta em Armazenamento", where, src)
+					s.bad("%s: o bind %q da pasta do projeto do Compose precisa ser somente leitura (read_only: true): para guardar dados use um volume nomeado, que vira uma pasta em Armazenamento", where, src)
 					continue
 				}
 				if err := NoSymlinks(base, host); err != nil {
@@ -1060,7 +1060,7 @@ func (s *sanitizer) svcVolumes(name, where string, svc map[string]any) {
 				}
 				s.mount(host, false, name)
 			default:
-				s.bad("%s: o bind %q aponta para fora do app: só pastas do projeto (somente leitura) ou volumes nomeados são aceitos", where, src)
+				s.bad("%s: o bind %q aponta para fora do app: só pastas do projeto do Compose (somente leitura) ou volumes nomeados são aceitos", where, src)
 				continue
 			}
 			out = append(out, map[string]any{"type": "bind", "source": host, "target": target, "read_only": ro})
@@ -1213,7 +1213,7 @@ func (s *sanitizer) fileObjects(kind string, decl map[string]any) map[string]any
 		if f := str(o["file"]); f != "" {
 			switch {
 			case !filepath.IsAbs(f):
-				s.bad("%s %q: file %q precisa ficar dentro da pasta do projeto", kind, k, f)
+				s.bad("%s %q: file %q precisa ficar dentro da pasta do projeto do Compose", kind, k, f)
 			case under(s.p.Dir, f):
 				if err := NoSymlinks(s.p.Dir, f); err != nil {
 					s.bad("%s %q: %v", kind, k, err)
@@ -1223,7 +1223,7 @@ func (s *sanitizer) fileObjects(kind string, decl map[string]any) map[string]any
 					s.bad("%s %q: %v", kind, k, err)
 				}
 			default:
-				s.bad("%s %q: file %q fica fora da pasta do projeto", kind, k, f)
+				s.bad("%s %q: file %q fica fora da pasta do projeto do Compose", kind, k, f)
 			}
 			c["file"] = f
 		}

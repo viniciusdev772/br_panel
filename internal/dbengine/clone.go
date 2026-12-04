@@ -49,7 +49,7 @@ func (m *Manager) Clone(src, newName, file string) (store.Database, error) {
 	} else if m.Busy(src) != "" {
 		return store.Database{}, errors.New("já há uma operação em andamento no banco de origem")
 	}
-	opts := CreateOpts{Node: d.Node}
+	opts := CreateOpts{Node: d.Node, Project: d.Project} // the copy sits beside the original
 	if d.Runtime == store.RuntimeDocker {
 		opts.Runtime, opts.Image = store.RuntimeDocker, d.Image
 	}
