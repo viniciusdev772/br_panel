@@ -346,6 +346,12 @@ func TestEmulatorPresetsAndChoices(t *testing.T) {
 			t.Errorf("versão %q deveria ser recusada", bad)
 		}
 	}
+	// The Android image's entrypoint is `sh -c`: the command must reach it as one word, the script.
+	and, _ := Get("android")
+	words, err := validate.CommandWords(and.Docker.Cmd)
+	if err != nil || len(words) != 1 || !strings.HasPrefix(words[0], "mkdir -p /tmp/brpanel-bin && ") || !strings.HasSuffix(words[0], `exec "$APP_PATH/mixins/scripts/run.sh"`) {
+		t.Errorf("comando do Android: %v %q", err, words)
+	}
 	desk, _ := Get("desktop-linux")
 	if desk.NeedsKVM() || desk.Docker.ShmMB != 512 {
 		t.Errorf("desktop: %+v", desk.Docker)

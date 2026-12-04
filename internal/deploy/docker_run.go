@@ -74,6 +74,21 @@ func capsFor(spec store.DockerSpec) (add, drop []string, err error) {
 	return add, drop, nil
 }
 
+// deviceGroups is the group the container user joins to open /dev/kvm: the group that owns the
+// device on the app's server (usually "kvm", mode 0660). Docker creates the device inside the
+// container with the host's owner and mode, so a non-root emulator needs that group rather than a
+// chown (which would need sudo, refused by no-new-privileges). Unknown or root-owned: none.
+func (d *Deployer) deviceGroups(a store.App, devices []string) []string {
+	if !slices.Contains(devices, "/dev/kvm") || d.serverFor(a) == nil {
+		return nil
+	}
+	v := d.serverFor(a).Host(d.DataDir).Virt
+	if v == nil || v.KVMGroup <= 0 {
+		return nil
+	}
+	return []string{strconv.Itoa(v.KVMGroup)}
+}
+
 // containerSpec is the create request of instance k of a release: hardened defaults (3.15 of the
 // design), the limits of the app, labels, the per-app network and the loopback-only port.
 func (d *Deployer) containerSpec(a store.App, art artifact, rel store.Release, k, hostPort int, env []string, mounts []docker.Mount) (docker.ContainerSpec, error) {
@@ -113,7 +128,7 @@ func (d *Deployer) containerSpec(a store.App, art artifact, rel store.Release, k
 		Restart: "unless-stopped", StopTimeout: &stop, PidsLimit: &pids,
 		Memory: int64(a.MemoryMB) << 20, NanoCPUs: int64(a.CPUPercent) * 10_000_000,
 		CapAdd: add, CapDrop: drop, SecurityOpt: []string{"no-new-privileges:true"}, Init: true,
-		Devices: devices, ShmSize: int64(sp.ShmMB) << 20,
+		Devices: devices, ShmSize: int64(sp.ShmMB) << 20, GroupAdd: d.deviceGroups(a, devices),
 		// No explicit ulimit: the daemon default (daemon.json default-ulimits, 65536 once the panel merged
 		// it) applies; forcing a value fails on hosts whose limits cannot be raised (LXC, OpenVZ).
 		ReadOnly: sp.ReadOnly, Mounts: mounts,

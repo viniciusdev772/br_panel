@@ -496,6 +496,20 @@ func devicesOK(hc map[string]any) error {
 			return errors.New("create: HostConfig.ShmSize fora do limite")
 		}
 	}
+	if raw, ok := hc["GroupAdd"]; ok {
+		list, ok := raw.([]any)
+		if !ok {
+			return errors.New("create: HostConfig.GroupAdd inválido")
+		}
+		var groups []string
+		for _, g := range list {
+			s, _ := g.(string)
+			groups = append(groups, s)
+		}
+		if err := validate.GroupAdd(groups); err != nil {
+			return fmt.Errorf("create: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -520,7 +534,7 @@ func createOK(b map[string]any, pol Policy) error {
 	hc, _ := b["HostConfig"].(map[string]any)
 	hostKeys := []string{"PortBindings", "RestartPolicy", "Memory", "MemorySwap", "NanoCpus", "PidsLimit", "CapAdd", "CapDrop",
 		"SecurityOpt", "Init", "ReadonlyRootfs", "Tmpfs", "Mounts", "Ulimits", "ExtraHosts", "AutoRemove", "LogConfig", "NetworkMode",
-		"Devices", "ShmSize"}
+		"Devices", "ShmSize", "GroupAdd"}
 	for k := range hc {
 		if !slices.Contains(hostKeys, k) {
 			return fmt.Errorf("create: HostConfig.%s não é permitido em outro servidor", k)

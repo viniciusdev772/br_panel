@@ -21,6 +21,7 @@ import (
 	"github.com/viniciusdev772/br_panel/internal/secretbox"
 	"github.com/viniciusdev772/br_panel/internal/settings"
 	"github.com/viniciusdev772/br_panel/internal/store"
+	"github.com/viniciusdev772/br_panel/internal/sysinfo"
 )
 
 // dockerRig is a Deployer wired to the fake daemon. Probes never touch the network: dial decides
@@ -839,7 +840,28 @@ func TestContainerSpecEmulatorFields(t *testing.T) {
 	if len(spec.Devices) != 1 || spec.Devices[0] != "/dev/kvm" || spec.ShmSize != 1<<30 || !spec.Init {
 		t.Errorf("spec = %+v", spec)
 	}
+	if spec.GroupAdd != nil {
+		t.Errorf("sem /dev/kvm no servidor não há grupo: %v", spec.GroupAdd)
+	}
+	// With /dev/kvm owned by a kvm group (4242), the container user joins it instead of chown+sudo.
+	oldDev := sysinfo.DevRoot
+	t.Cleanup(func() { sysinfo.DevRoot = oldDev })
+	sysinfo.DevRoot = t.TempDir()
+	kvm := filepath.Join(sysinfo.DevRoot, "kvm")
+	if err := os.WriteFile(kvm, nil, 0o660); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(kvm, -1, 4242); err != nil {
+		t.Skip("mudar o grupo precisa de root:", err)
+	}
+	spec, _ = r.d.containerSpec(a, artifact{Image: "x"}, store.Release{Seq: 1}, 0, 3400, nil, nil)
+	if len(spec.GroupAdd) != 1 || spec.GroupAdd[0] != "4242" {
+		t.Errorf("grupo do kvm: %v", spec.GroupAdd)
+	}
 	plain, _ := r.d.containerSpec(store.App{Name: "web"}, artifact{Image: "x"}, store.Release{Seq: 1}, 0, 3401, nil, nil)
+	if plain.GroupAdd != nil {
+		t.Errorf("app sem /dev/kvm ganhou grupo: %v", plain.GroupAdd)
+	}
 	if !plain.Init || plain.Devices != nil || plain.ShmSize != 0 {
 		t.Errorf("app comum mudou: %+v", plain)
 	}

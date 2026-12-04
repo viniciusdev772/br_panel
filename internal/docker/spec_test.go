@@ -137,7 +137,7 @@ func TestContainerSpecDevicesAndShm(t *testing.T) {
 	srv := dockertest.New(t)
 	srv.AddImage("app:1", dockertest.ImageSpec{})
 	if _, err := srv.Client().CreateContainer(context.Background(), docker.ContainerSpec{Name: "emu", Image: "app:1",
-		Devices: []string{"/dev/kvm"}, ShmSize: 1 << 30}); err != nil {
+		Devices: []string{"/dev/kvm"}, ShmSize: 1 << 30, GroupAdd: []string{"992"}}); err != nil {
 		t.Fatal(err)
 	}
 	hc := createBody(t, srv)["HostConfig"].(map[string]any)
@@ -151,6 +151,9 @@ func TestContainerSpecDevicesAndShm(t *testing.T) {
 	}
 	if hc["ShmSize"] != float64(1<<30) {
 		t.Errorf("ShmSize = %v", hc["ShmSize"])
+	}
+	if g, _ := hc["GroupAdd"].([]any); len(g) != 1 || g[0] != "992" {
+		t.Errorf("GroupAdd = %v", hc["GroupAdd"])
 	}
 }
 

@@ -23,14 +23,19 @@ type Virt struct {
 	// InVM: the processor says it runs under a hypervisor, so the server is itself a virtual
 	// machine (a VPS): KVM there needs the provider to allow nested virtualization.
 	InVM bool `json:"in_vm"`
+	// KVMGroup is the group that owns /dev/kvm (the "kvm" group, often 0660), -1 when unknown. A
+	// container user that is not root joins it (docker --group-add) to open the device without
+	// anything inside the container having to chown it.
+	KVMGroup int `json:"kvm_group"`
 }
 
 // ReadVirt inspects this server.
 func ReadVirt() Virt {
-	v := Virt{Arch: runtime.GOARCH}
+	v := Virt{Arch: runtime.GOARCH, KVMGroup: -1}
 	if f, err := os.OpenFile(filepath.Join(DevRoot, "kvm"), os.O_RDWR, 0); err == nil {
 		v.KVM = true
 		_ = f.Close()
+		v.KVMGroup = fileGroup(filepath.Join(DevRoot, "kvm"))
 	}
 	f, err := os.Open(filepath.Join(ProcRoot, "cpuinfo"))
 	if err != nil {
