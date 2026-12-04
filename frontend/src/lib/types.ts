@@ -112,6 +112,23 @@ export type Task = {
 };
 export type SiteDomain = { name: string; to?: string; permanent?: boolean; container_port?: number; label?: string; ssl: boolean };
 
+/** DockerConfig is the container part of an app the Settings tab edits (internal/server/api_apps.go dockerView). */
+export type DockerConfig = {
+  registry?: string;
+  cmd?: string;
+  user?: string;
+  health_path?: string;
+  health_host?: string;
+  health_any?: boolean;
+  hardening: string; // standard | strict | permissive
+  cap_add: string[];
+  read_only?: boolean;
+  target?: string;
+  build_args?: string;
+  pull?: boolean;
+  dockerfile_inline?: boolean;
+};
+
 export type AppDetail = AppInfo & {
   node?: string; // server the app runs on: "" = this one
   root_dir: string;
@@ -137,6 +154,13 @@ export type AppDetail = AppInfo & {
   container_port?: number;
   dockerfile?: string; // source=dockerfile: path from the repository root ("" = Dockerfile)
   docker_context?: string; // source=dockerfile: build context from the repository root ("" = the root)
+  build_secrets?: string[]; // names only
+  compose_file?: string;
+  compose_inline?: boolean;
+  compose_service?: string;
+  compose_port?: number;
+  publish?: string[]; // extra TCP/UDP ports: [0.0.0.0:]HOST:CONTAINER[/udp]
+  docker?: DockerConfig; // Docker apps only
   strategy?: string;
   active_release?: number;
   badge: string;
@@ -149,7 +173,8 @@ export type AppDetail = AppInfo & {
   guide?: string;
   logins: Login[];
   db_vars: { db: string; kind: string; badge: string; refs: string[] }[];
-  mounts: { id: number; name: string; kind: "volume" | "bind" | "file" | string; source?: string; target: string }[];
+  // host: where the files really are on this server (empty for an app on another server); env: $VOLUME_<NAME>
+  mounts: { id: number; name: string; kind: "volume" | "bind" | "file" | string; source?: string; target: string; host?: string; env?: string }[];
   volume_backups: { file: string; size: number; time: string }[];
   volume_schedule: "off" | "daily" | "weekly" | string;
   volume_busy?: string;

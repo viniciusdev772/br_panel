@@ -11,6 +11,7 @@ import { act, errorText } from "@/lib/api";
 import type { AppDetail } from "@/lib/types";
 import { Console, DeployHook, Tasks } from "./advanced";
 import { appPath, saveConfig, serviceAction } from "./config";
+import { ContainerSettings, WhereIsEverything } from "./container";
 import { MoveApp } from "./move";
 
 const text = (n: number) => (n ? String(n) : "");
@@ -31,13 +32,11 @@ function Toggle({ on, onChange, children }: { on: boolean; onChange: (v: boolean
 
 export function SettingsTab({ app, refresh }: { app: AppDetail; refresh: () => unknown }) {
   const docker = app.runtime === "docker";
-  // A Docker app built from the repository's Dockerfile has no project folder: its paths start at
-  // the repository root. Only the automatic source still uses the folder (and the commands).
-  const ownDockerfile = docker && app.source === "dockerfile";
+  // A Docker app has no project folder nor commands of its own (the container section has its
+  // paths, from the repository root); only the automatic source still uses them to make its Dockerfile.
   const usesFolder = !docker || app.source === "auto";
+  const fromRepo = !!app.repo;
   const [f, setF] = useState({
-    dockerfile: app.dockerfile ?? "",
-    context: app.docker_context ?? "",
     branch: app.branch,
     build: app.build_cmd,
     start: app.start_cmd,
@@ -68,8 +67,7 @@ export function SettingsTab({ app, refresh }: { app: AppDetail; refresh: () => u
     try {
       const res = await saveConfig(app, {
         branch: f.branch.trim(),
-        ...(docker ? {} : { build_cmd: f.build.trim(), start_cmd: f.start.trim() }),
-        ...(ownDockerfile ? { dockerfile: f.dockerfile.trim(), docker_context: f.context.trim() } : {}),
+        ...(usesFolder ? { build_cmd: f.build.trim(), start_cmd: f.start.trim() } : {}),
         root_dir: f.root.trim(),
         watch_paths: f.watch,
         auto_deploy: f.auto,
@@ -99,23 +97,34 @@ export function SettingsTab({ app, refresh }: { app: AppDetail; refresh: () => u
 
   return (
     <div className="flex flex-col gap-6">
-      <Section title="Como publicar" help={docker ? "Este projeto roda como contêiner. A porta e os limites ficam em Avançado." : "Os comandos que o painel rodou ao detectar o projeto. Mude só se souber o que está fazendo."}>
-        <div className="flex max-w-[620px] flex-col gap-4">
-          {!docker && <Field label="Comando para construir" value={f.build} onChange={(v) => set("build", v)} mono placeholder="npm run build" hint="Roda depois de baixar o código. Pode ficar vazio se não há o que construir." />}
-          {!docker && <Field label="Comando para iniciar" value={f.start} onChange={(v) => set("start", v)} mono placeholder="npm start" hint="Use $PORT e $HOST: o painel define os dois." />}
-          {ownDockerfile && (
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Dockerfile" value={f.dockerfile} onChange={(v) => set("dockerfile", v)} mono placeholder="Dockerfile" hint="Caminho a partir da raiz do repositório, como apps/api/Dockerfile." />
-              <Field label="Pasta do build" value={f.context} onChange={(v) => set("context", v)} mono placeholder="." hint="O que o Dockerfile pode copiar. Vazio ou &quot;.&quot; é o repositório todo." />
-            </div>
-          )}
-          {usesFolder && <Field label="Pasta do projeto" value={f.root} onChange={(v) => set("root", v)} mono placeholder="apps/site" hint="Só para repositórios com mais de um projeto. Vazio publica a raiz." />}
-          <Field label="Branch" value={f.branch} onChange={(v) => set("branch", v)} mono placeholder="main" />
-          <Toggle on={f.auto} onChange={(v) => set("auto", v)}>
-            Publicar sozinho a cada envio ao GitHub
-          </Toggle>
-        </div>
-      </Section>
+      <WhereIsEverything app={app} />
+
+      {(usesFolder || fromRepo) && (
+        <Section
+          title="Como publicar"
+          help={
+            docker
+              ? app.source === "auto"
+                ? "O painel monta o contêiner com estes comandos. Vazios: ele descobre sozinho pelo tipo do projeto."
+                : "De onde vem o código. O que roda no contêiner fica na seção Contêiner, logo abaixo."
+              : "Os comandos que o painel rodou ao detectar o projeto. Mude só se souber o que está fazendo."
+          }
+        >
+          <div className="flex max-w-[620px] flex-col gap-4">
+            {usesFolder && <Field label="Comando para construir" value={f.build} onChange={(v) => set("build", v)} mono placeholder="npm run build" hint="Roda depois de baixar o código. Pode ficar vazio se não há o que construir." />}
+            {usesFolder && <Field label="Comando para iniciar" value={f.start} onChange={(v) => set("start", v)} mono placeholder="npm start" hint="Use $PORT e $HOST: o painel define os dois." />}
+            {usesFolder && <Field label="Pasta do projeto" value={f.root} onChange={(v) => set("root", v)} mono placeholder="apps/site" hint="Só para repositórios com mais de um projeto. Vazio publica a raiz." />}
+            {fromRepo && <Field label="Branch" value={f.branch} onChange={(v) => set("branch", v)} mono placeholder="main" hint="O ramo do repositório que vai ao ar." />}
+            {fromRepo && (
+              <Toggle on={f.auto} onChange={(v) => set("auto", v)}>
+                Publicar sozinho a cada envio ao GitHub
+              </Toggle>
+            )}
+          </div>
+        </Section>
+      )}
+
+      {docker && <ContainerSettings app={app} refresh={refresh} />}
 
       <Section title="Cópias e ajuste automático" help="Mais cópias atendem mais gente ao mesmo tempo e trocam uma de cada vez a cada publicação, sem tirar o site do ar.">
         <div className="flex max-w-[520px] flex-col gap-4">
@@ -136,11 +145,11 @@ export function SettingsTab({ app, refresh }: { app: AppDetail; refresh: () => u
       <details className="rounded-[14px] border border-border bg-surface p-4 sm:p-5">
         <summary className="cursor-pointer text-[15px] font-semibold select-none">Avançado: limites e portas</summary>
         <div className="mt-4 grid max-w-[620px] gap-4 sm:grid-cols-2">
-          <Field label="Porta" type="number" value={f.port} onChange={(v) => set("port", v)} hint={docker ? "Fixa depois da primeira publicação." : "Vazio: o painel escolhe uma livre."} />
+          <Field label={docker ? "Porta no servidor" : "Porta"} type="number" value={f.port} onChange={(v) => set("port", v)} hint={docker ? "Por onde o domínio chega ao contêiner. Fixa depois da primeira publicação; a porta de dentro da caixa fica na seção Contêiner." : "Vazio: o painel escolhe uma livre."} />
           <Field label="Limite de requisições por segundo" type="number" value={f.rate} onChange={(v) => set("rate", v)} hint="Por visitante. Vazio: sem limite." />
           <Field label="Memória por cópia (MB)" type="number" value={f.mem} onChange={(v) => set("mem", v)} hint="Vazio: sem limite." />
           <Field label="Processador por cópia (%)" type="number" value={f.cpu} onChange={(v) => set("cpu", v)} hint="100 = um núcleo. Vazio: sem limite." />
-          <Field className="sm:col-span-2" label="Outras pastas que também publicam" value={f.watch} onChange={(v) => set("watch", v)} multiline rows={2} mono hint="Uma por linha. Só em repositórios com mais de um projeto." />
+          {usesFolder && <Field className="sm:col-span-2" label="Outras pastas que também publicam" value={f.watch} onChange={(v) => set("watch", v)} multiline rows={2} mono hint="Uma por linha. Só em repositórios com mais de um projeto." />}
         </div>
       </details>
 

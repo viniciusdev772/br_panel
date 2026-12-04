@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"net/http"
 	"time"
 
@@ -46,6 +47,29 @@ type mountView struct {
 	Kind   string `json:"kind"` // volume | bind | file
 	Source string `json:"source,omitempty"`
 	Target string `json:"target"`
+	// Host is where the files really are on this server, so a person can find them over SSH;
+	// empty for an app on another server (its data folder is that server's).
+	Host string `json:"host,omitempty"`
+	// Env is the variable that carries the path to the app ($VOLUME_<NAME>).
+	Env string `json:"env,omitempty"`
+}
+
+// dockerView is the container configuration the Settings tab edits. Registry passwords, build
+// secret values and inline files never leave the panel (only their names).
+type dockerView struct {
+	Registry   string   `json:"registry,omitempty"`
+	Command    string   `json:"cmd,omitempty"`
+	User       string   `json:"user,omitempty"`
+	HealthPath string   `json:"health_path,omitempty"`
+	HealthHost string   `json:"health_host,omitempty"`
+	HealthAny  bool     `json:"health_any,omitempty"`
+	Hardening  string   `json:"hardening"` // standard | strict | permissive
+	CapAdd     []string `json:"cap_add"`
+	ReadOnly   bool     `json:"read_only,omitempty"`
+	Target     string   `json:"target,omitempty"`
+	BuildArgs  string   `json:"build_args,omitempty"` // not secret: they stay in the image history
+	Pull       bool     `json:"pull,omitempty"`
+	Inline     bool     `json:"dockerfile_inline,omitempty"` // the Dockerfile was pasted in the panel
 }
 
 type siteDomainView struct {
@@ -90,6 +114,7 @@ type appDetail struct {
 	Logins         []loginView        `json:"logins"`
 	DBVars         []dbVarsView       `json:"db_vars"`
 	Mounts         []mountView        `json:"mounts"`
+	Docker         *dockerView        `json:"docker,omitempty"` // Docker apps only
 	VolumeBackups  []volumeBackupView `json:"volume_backups"`
 	VolumeSchedule string             `json:"volume_schedule"`
 	VolumeBusy     string             `json:"volume_busy,omitempty"`
@@ -200,7 +225,24 @@ func (s *Server) handleAPIAppDetail(w http.ResponseWriter, r *http.Request) {
 		out.DBVars = append(out.DBVars, v)
 	}
 	for _, m := range p.Mounts {
-		out.Mounts = append(out.Mounts, mountView{ID: m.ID, Name: m.Name, Kind: m.Kind, Source: m.Source, Target: m.Target})
+		v := mountView{ID: m.ID, Name: m.Name, Kind: m.Kind, Source: m.Source, Target: m.Target, Env: validate.MountEnvName(m.Name)}
+		if a.Node == "" {
+			switch m.Kind {
+			case store.MountVolume:
+				v.Host = s.dep.Paths.VolumeDir(a.Name, m.Name)
+			case store.MountBind:
+				v.Host = m.Source
+			case store.MountFile:
+				v.Host = s.dep.Paths.FileMount(a.Name, m.ID)
+			}
+		}
+		out.Mounts = append(out.Mounts, v)
+	}
+	if a.IsDocker() {
+		sp := a.Docker
+		out.Docker = &dockerView{Registry: sp.Registry, Command: sp.Command, User: sp.User, HealthPath: sp.HealthPath, HealthHost: sp.HealthHost,
+			HealthAny: sp.HealthAny, Hardening: cmp.Or(sp.Hardening, "standard"), CapAdd: append([]string{}, sp.CapAdd...), ReadOnly: sp.ReadOnly,
+			Target: sp.Target, BuildArgs: sp.BuildArgs, Pull: sp.Pull, Inline: sp.DockerfileInline != ""}
 	}
 	for _, b := range p.VolumeBackups {
 		out.VolumeBackups = append(out.VolumeBackups, volumeBackupView{File: b.File, Size: b.Size, Time: b.Time})

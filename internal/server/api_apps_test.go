@@ -76,3 +76,51 @@ func TestAPIAppDetail(t *testing.T) {
 		t.Errorf("secrets não pode ser guardado em cache: %q", w.Header().Get("Cache-Control"))
 	}
 }
+
+// The Settings tab edits the container and the Files tab says where each folder really is: the
+// detail carries both, and never the inline Dockerfile or a secret value.
+func TestAPIAppDetailDockerAndMountPaths(t *testing.T) {
+	s, h := newTestServer(t)
+	c := setup(t, s, h, nil)
+	app := store.App{Name: "api", Runtime: store.RuntimeDocker, Repo: "https://github.com/example/api", Branch: "main", Port: 3200, Replicas: 1,
+		Docker: store.DockerSpec{Source: "dockerfile", Dockerfile: "apps/api/Dockerfile", Context: ".", ContainerPort: 3000, HealthPath: "/up",
+			ReadOnly: true, CapAdd: []string{"NET_RAW"}, User: "1000", DockerfileInline: "FROM segredo-inline"}}
+	if err := s.store.Create(app); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.store.AddMount(store.Mount{App: "api", Name: "site", Kind: store.MountVolume, Target: "/home/node/zapleads-site"}); err != nil {
+		t.Fatal(err)
+	}
+	w := doJSON(h, "GET", "/api/v1/apps/api", nil, "", c)
+	if w.Code != http.StatusOK {
+		t.Fatalf("detalhe: %d %s", w.Code, w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), "segredo-inline") {
+		t.Fatal("o Dockerfile colado não sai no detalhe")
+	}
+	var d struct {
+		Dockerfile    string `json:"dockerfile"`
+		DockerContext string `json:"docker_context"`
+		Docker        struct {
+			HealthPath string   `json:"health_path"`
+			Hardening  string   `json:"hardening"`
+			CapAdd     []string `json:"cap_add"`
+			ReadOnly   bool     `json:"read_only"`
+			User       string   `json:"user"`
+			Inline     bool     `json:"dockerfile_inline"`
+		} `json:"docker"`
+		Mounts []struct {
+			Host, Env, Target string
+		} `json:"mounts"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil {
+		t.Fatal(err)
+	}
+	if d.Dockerfile != "apps/api/Dockerfile" || d.DockerContext != "." || d.Docker.HealthPath != "/up" || d.Docker.Hardening != "standard" ||
+		len(d.Docker.CapAdd) != 1 || !d.Docker.ReadOnly || d.Docker.User != "1000" || !d.Docker.Inline {
+		t.Errorf("contêiner: %+v", d)
+	}
+	if len(d.Mounts) != 1 || d.Mounts[0].Host != s.dep.Paths.VolumeDir("api", "site") || d.Mounts[0].Env != "VOLUME_SITE" {
+		t.Errorf("pastas: %+v", d.Mounts)
+	}
+}

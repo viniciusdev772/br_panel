@@ -4,6 +4,10 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 
 ## [Não lançado]
 
+### Alterado
+- **Configurações do contêiner depois de criado**: a aba Configurações dos apps Docker ganhou a seção **Contêiner (Docker)**, em linguagem simples e numerada (o que roda, como liga, teste de saúde, troca de versão, portas extras e segurança). Antes, quase tudo isso só aparecia na criação. O topo da aba mostra **Onde fica cada coisa**, com atalhos para as pastas guardadas (volumes), variáveis, domínios, publicações e logs. `GET /api/v1/apps/{name}` traz `docker` (sem senhas) e, em cada pasta, `host` (onde está no servidor) e `env`.
+- **Aba Arquivos**: "Pastas guardadas (volumes)" explica por que guardar pastas, mostra onde cada uma aparece no contêiner e no servidor, e o formulário vem em passos com exemplos clicáveis dos caminhos de imagens comuns. "Cópias das pastas" virou **Cópias de segurança (backup)** e o botão só liga quando há uma pasta que entra na cópia.
+
 ### Corrigido
 - **Dockerfile em subpasta de monorepo** (como `apps/api/Dockerfile`): a detecção agora informa o caminho a partir da raiz do repositório e a pasta do build certa (`.` quando o Dockerfile copia o lockfile da raiz, a própria pasta quando foi escrito para ela). A tela de criação envia os dois e mostra os campos "Dockerfile" e "Pasta do build"; antes, ao ligar o contêiner, o build procurava `Dockerfile` na raiz e falhava. Os dois campos também aparecem em Configurações dos apps Docker com origem Dockerfile, no lugar de "Pasta do projeto", que não vale para eles.
 - **Variáveis detectadas**: arquivos de teste (`*.test.ts`, `*_test.go`, `test_*.py`…) não contam mais; variáveis de outras hospedagens (`VERCEL*`, `NETLIFY*`, `RENDER*`, `RAILWAY_*`…) lidas no código deixam de aparecer; e uma variável só comparada ou negada (`=== "1"`, `!process.env.X`) passa a ser opcional.
