@@ -29,7 +29,9 @@ func TestCreateRefusesFieldsOfAnotherShape(t *testing.T) {
 		{"GroupAdd como texto", with(`{"GroupAdd":"0"}`), false},
 		{"log para outro endereço", with(`{"LogConfig":{"Type":"syslog","Config":{"syslog-address":"udp://203.0.113.9:514"}}}`), false},
 		{"LogConfig como texto", with(`{"LogConfig":"syslog"}`), false},
-		{"HostConfig como lista", `{"Image":"nginx:alpine","Labels":{"brpanel.managed":"1"},"HostConfig":[]}`, false},
+		// The daemon matches field names in any letter case: "type" alone is still the driver.
+		{"driver de log em minúsculas", with(`{"LogConfig":{"type":"syslog","Config":{"syslog-address":"udp://203.0.113.9:514"}}}`), false},
+		{"driver de log em maiúsculas", with(`{"LogConfig":{"TYPE":"fluentd"}}`), false}, {"HostConfig como lista", `{"Image":"nginx:alpine","Labels":{"brpanel.managed":"1"},"HostConfig":[]}`, false},
 	}
 	for _, c := range cases {
 		var body map[string]any

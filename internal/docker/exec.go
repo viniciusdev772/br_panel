@@ -66,7 +66,8 @@ func (c *Client) ExecInspect(ctx context.Context, execID string) (ExecState, err
 //
 // When ctx ends before the command does, Exec kills the process through its host PID (and its
 // children): cancelling the HTTP request alone leaves the process running inside the container.
-// It does not rely on `timeout` existing in the image.
+// It does not rely on `timeout` existing in the image. A daemon on another server (NewWithDialer)
+// is out of reach of that kill: there the process is left running.
 func (c *Client) Exec(ctx context.Context, id string, spec ExecSpec, stdout, stderr io.Writer) (ExecResult, error) {
 	if len(spec.Cmd) == 0 {
 		return ExecResult{}, errors.New("docker: exec sem comando")
@@ -154,6 +155,11 @@ func (c *Client) Exec(ctx context.Context, id string, spec ExecSpec, stdout, std
 // killExec kills a still-running exec process tree by host PID, with a context of its own (the
 // caller's is usually already cancelled). It returns the PID it saw (0 when none).
 func (c *Client) killExec(execID string) int {
+	if c.dial != nil {
+		// The PID of a daemon on another server is a PID of that machine: killing it here would hit
+		// an unrelated process of the panel's own server, one that the other server got to choose.
+		return 0
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	var pid int

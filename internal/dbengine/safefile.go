@@ -110,10 +110,37 @@ func chownFile(owner string) func(*os.File) error {
 	}
 }
 
+// openNoFollow opens rel below root and refuses it when its last component is a symlink. os.Root
+// keeps every path inside root but still follows a link that stays inside it, so the database
+// user could point data/pg_hba.conf at ../backups/<dump> (root would copy a dump into a file that
+// user reads) or pgbackrest/log at ../backups (root would hand the backups folder over). The
+// entry is compared with what was opened after the open, so swapping it in between is caught too.
+func openNoFollow(root *os.Root, rel string, flag int) (*os.File, error) {
+	f, err := root.OpenFile(rel, flag, 0)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	entry, err := root.Lstat(rel)
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	if entry.Mode()&fs.ModeSymlink != 0 || !os.SameFile(opened, entry) {
+		f.Close()
+		return nil, fmt.Errorf("%s é um link simbólico; recusado", filepath.Base(rel))
+	}
+	return f, nil
+}
+
 // readIn reads a small regular file below root. A FIFO or a device the database user left there
-// is refused instead of blocking the panel.
+// is refused instead of blocking the panel, and so is a symlink (openNoFollow).
 func readIn(root *os.Root, rel string) ([]byte, error) {
-	f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	f, err := openNoFollow(root, rel, os.O_RDONLY|syscall.O_NONBLOCK)
 	if err != nil {
 		return nil, err
 	}
@@ -136,8 +163,8 @@ func readIn(root *os.Root, rel string) ([]byte, error) {
 }
 
 // mkdirOwned creates dir (and what is missing above it, inside the runner's root) with mode and
-// hands it to owner. Mode and owner are set on the opened directory, so a symlink planted at dir
-// cannot redirect them to a folder outside the database's own.
+// hands it to owner. Mode and owner are set on the opened directory, and a symlink planted at dir
+// is refused, so they can never land on another folder (outside the database's or inside it).
 func (r runner) mkdirOwned(dir string, mode os.FileMode, owner string) error {
 	root, rel, ok, err := r.rooted(dir)
 	if err != nil {
@@ -156,7 +183,7 @@ func (r runner) mkdirOwned(dir string, mode os.FileMode, owner string) error {
 	if err := root.MkdirAll(rel, mode); err != nil {
 		return err
 	}
-	d, err := root.Open(rel)
+	d, err := openNoFollow(root, rel, os.O_RDONLY)
 	if err != nil {
 		return err
 	}
@@ -195,13 +222,50 @@ func (l *dirLocks) lockDir(dir, owner string) {
 		return
 	}
 	if o, known := ownerOfInfo(st); known && o.UID == 0 && o.GID == gid && st.Mode().Perm() == 0o750 {
+		takeBackBackups(dir)
 		l.done.Store(dir, true)
 		return
 	}
 	// The entry lives in the root-owned databases folder, so the database user cannot swap it for
 	// a link between the Lstat and here; Lchown would not follow one anyway.
 	if os.Lchown(dir, 0, gid) == nil && os.Chmod(dir, 0o750) == nil {
+		takeBackBackups(dir)
 		l.done.Store(dir, true)
+	}
+}
+
+// takeBackBackups makes <dir>/backups a folder only root can write again. Root writes every dump
+// there by path (pg_dump -f, mysqldump --result-file, the S3 download), so a link the database user
+// left in it would let a backup overwrite any file of the server. While the database's folder was
+// that user's (older versions, or a point-in-time copy made by one), it could replace backups/ or
+// fill it with links; dir is root's by now, so the entry can no longer change under us.
+func takeBackBackups(dir string) {
+	b := filepath.Join(dir, "backups")
+	st, err := os.Lstat(b)
+	if err != nil {
+		return
+	}
+	if !st.IsDir() { // a link or anything else in its place: provisioning creates the real folder
+		_ = os.Remove(b)
+		return
+	}
+	if o, known := ownerOfInfo(st); known && o.UID == 0 && st.Mode().Perm()&0o077 == 0 {
+		return
+	}
+	if os.Lchown(b, 0, 0) != nil || os.Chmod(b, 0o700) != nil {
+		return
+	}
+	entries, err := os.ReadDir(b)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		p := filepath.Join(b, e.Name())
+		if !e.Type().IsRegular() {
+			_ = os.RemoveAll(p) // links, pipes, folders: no backup is any of these
+			continue
+		}
+		_ = os.Lchown(p, 0, 0)
 	}
 }
 

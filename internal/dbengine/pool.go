@@ -38,11 +38,15 @@ type svc struct {
 	r    runner
 }
 
+// On this server the runner is anchored at the database's folder (safefile.go): pool/ and
+// pgbackrest/ belong to the database user, and root writes pgbouncer.ini, userlist.txt and
+// pgbackrest.conf there, so a plain path would follow a link that user planted (and chown its
+// target to it).
 func (m *Manager) svcFor(inst Instance) svc {
 	if inst.Remote() {
 		return svc{m: m, inst: inst, srv: m.serverFor(inst.Database), r: m.runnerFor(inst)}
 	}
-	return svc{m: m, inst: inst, srv: m.localNode(), r: runner{runUser: inst.RunUser}}
+	return svc{m: m, inst: inst, srv: m.localNode(), r: m.runnerFor(inst)}
 }
 
 // which finds a program on the server.

@@ -16,7 +16,8 @@ func TestTermSafeDropsControlSequences(t *testing.T) {
 		{"window title (OSC)", "\x1b]0;rm -rf /\x07fim", "]0;rm -rf /fim"},
 		{"terminal answerback", "\x1b[c\x1b[21t\x05", "[c[21t"},
 		{"8-bit CSI as UTF-8", "a\u009b2Jb", "a2Jb"},
-		{"carriage return alone", "ERRO: falhou\rOK: feito\r\n", "ERRO: falhouOK: feito\r\n"},
+		{"carriage return alone", "ERRO: falhou\rOK: feito\r\n", "ERRO: falhou\nOK: feito\r\n"},
+		{"progress bar", "10%\r50%\r100%\r\n", "10%\n50%\n100%\r\n"},
 		{"backspace, bell, DEL, NUL", "a\b\a\x7f\x00b", "ab"},
 		{"private mode", "\x1b[?1049h", "[?1049h"},
 	} {
@@ -38,6 +39,27 @@ func TestTermSafeDropsControlSequences(t *testing.T) {
 			t.Errorf("%s (byte by byte): got %q, want %q", c.name, out.String(), c.want)
 		}
 	}
+}
+
+// What is still pending when the output ends is released by flush, never kept or passed raw.
+func TestTermSafeFlushAtEnd(t *testing.T) {
+	for _, c := range []struct{ name, in, want string }{
+		{"lone CR at the end", "ERRO: falhou\r", "ERRO: falhou\n"},
+		{"unfinished CSI", "fim\x1b[12", "fim[12"},
+		{"lone ESC", "fim\x1b", "fim"},
+		{"half a UTF-8 character", "fim\xc2", "fim"},
+		{"nothing pending", "fim\n", "fim\n"},
+	} {
+		var out bytes.Buffer
+		w := &termSafe{w: &out}
+		_, _ = w.Write([]byte(c.in))
+		flushTerminal(w)
+		if out.String() != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, out.String(), c.want)
+		}
+	}
+	var b bytes.Buffer
+	flushTerminal(&b) // not a termSafe: nothing happens
 }
 
 // Piped output (agents, scripts, files) is never touched.

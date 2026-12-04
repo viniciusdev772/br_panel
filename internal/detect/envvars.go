@@ -108,13 +108,18 @@ func EnvVars(dir, root string) []EnvVar {
 			return nil
 		}
 		files++
-		f, err := openRegular(filepath.Dir(p), name)
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return nil
+		}
+		// Opened below dir, not below the file's own folder: the walk lists a folder by its path,
+		// so a folder the app user swaps for a link during the walk must not lead the read out.
+		f, err := openRegular(dir, rel)
 		if err != nil {
 			return nil
 		}
 		b, _ := io.ReadAll(io.LimitReader(f, maxEnvFileSize))
 		f.Close()
-		rel, _ := filepath.Rel(dir, p)
 		rel = filepath.ToSlash(rel)
 		src := string(b)
 		// In the code, a variable another host sets (VERCEL, RENDER...) is only a "where am I"

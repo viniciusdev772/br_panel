@@ -7,9 +7,11 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 )
 
 const (
+	treeMaxDirEntries  = 5000    // entries read from one folder by Tree
 	snapshotMaxEntries = 220     // lines of the file tree
 	snapshotMaxDepth   = 3       // folders below the project root that the tree shows
 	snapshotFileCap    = 6 << 10 // bytes read from one key file
@@ -43,12 +45,28 @@ var keyFiles = map[string]bool{
 // leave dir. It stops after maxEntries lines and descends maxDepth levels. keys are the paths of the
 // key files (see keyFiles) found within the first two levels.
 func Tree(dir string, maxEntries, maxDepth int) (lines, keys []string, truncated bool) {
+	// Every folder is opened through an os.Root: the listing skips links, but the app user owns
+	// the folder and can swap a sub-folder for a link between two reads; through the root such a
+	// link can never lead out of dir.
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, nil, false
+	}
+	defer root.Close()
 	var walk func(rel string, depth int)
 	walk = func(rel string, depth int) {
-		entries, err := os.ReadDir(filepath.Join(dir, rel))
+		name := rel
+		if name == "" {
+			name = "."
+		}
+		// O_NONBLOCK: a folder swapped for a FIFO must not hang the open.
+		f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 		if err != nil {
 			return
 		}
+		// A folder with millions of entries must not be read whole into memory.
+		entries, _ := f.ReadDir(treeMaxDirEntries)
+		_ = f.Close()
 		sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 		for _, e := range entries {
 			if len(lines) >= maxEntries {

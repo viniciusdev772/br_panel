@@ -578,6 +578,12 @@ func createOK(b map[string]any, pol Policy) error {
 		return err
 	}
 	if lc, ok := hc["LogConfig"].(map[string]any); ok {
+		// The keys are exact: the daemon also reads "type", which the check below would not see.
+		for k := range lc {
+			if k != "Type" && k != "Config" {
+				return fmt.Errorf("create: LogConfig.%s não é permitido", k)
+			}
+		}
 		// A log driver such as syslog or fluentd would send the container's output to an address
 		// the request chooses; the panel only uses the local file drivers.
 		if t, _ := lc["Type"].(string); !slices.Contains([]string{"", "local", "json-file", "none"}, t) {

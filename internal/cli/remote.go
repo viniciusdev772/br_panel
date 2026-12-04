@@ -111,12 +111,16 @@ func (t *termSafe) Write(p []byte) (int, error) {
 				out = append(out, b)
 				i++
 			}
-		case b == '\r': // kept only as part of a line ending: alone it overwrites the line
+		case b == '\r': // kept only as part of a line ending: alone it would overwrite the line
 			switch {
 			case i+1 >= len(data):
 				t.pend = []byte{b}
 			case data[i+1] == '\n':
 				out = append(out, b)
+			default:
+				// A progress bar (npm, pip, docker pull) redraws its line with a lone CR: each
+				// state goes on a line of its own instead of hiding the one before.
+				out = append(out, '\n')
 			}
 			i++
 		case b < 0x20 && b != '\n' && b != '\t', b == 0x7f:
@@ -130,6 +134,28 @@ func (t *termSafe) Write(p []byte) (int, error) {
 		return 0, err
 	}
 	return len(p), nil
+}
+
+// flush releases what the last write left pending once the output is over: a lone CR becomes the
+// line break it stands for, an unfinished escape sequence loses its ESC (as in Write), and half
+// a UTF-8 character is dropped.
+func (t *termSafe) flush() {
+	p := t.pend
+	t.pend = nil
+	switch {
+	case len(p) == 0:
+	case p[0] == '\r':
+		_, _ = t.w.Write([]byte{'\n'})
+	case p[0] == 0x1b && len(p) > 1:
+		_, _ = t.w.Write(p[1:])
+	}
+}
+
+// flushTerminal ends the output of Run on w (see forTerminal).
+func flushTerminal(w io.Writer) {
+	if t, ok := w.(*termSafe); ok {
+		t.flush()
+	}
 }
 
 // forTerminal wraps w in termSafe when it is a terminal.

@@ -223,6 +223,11 @@ func validateAdoptDocker(a store.App) error {
 		return errors.New("portas publicadas demais")
 	}
 	for _, p := range spec.Publish {
+		// The canonical spelling below drops an address or protocol it does not know, so those two
+		// are checked as stored: "::" or another interface must not slip in as "local".
+		if (p.HostIP != "" && p.HostIP != validate.PublishLocalIP && p.HostIP != validate.PublishPublicIP) || (p.Proto != "" && p.Proto != "tcp" && p.Proto != "udp") {
+			return errors.New("porta publicada inválida: o endereço é 127.0.0.1 ou 0.0.0.0 e o protocolo tcp ou udp")
+		}
 		if _, err := validate.ParsePublish(validate.Published{HostIP: p.IP(), Host: p.Host, Container: p.Container, Proto: p.Protocol()}.String(), validate.PublishOptions{Public: true, Low: true}); err != nil {
 			return err
 		}
@@ -399,21 +404,19 @@ func adoptRelease(app string, r cluster.AdoptRelease) (store.Release, error) {
 	if _, err := validate.ParseEnv(rel.Snapshot.Env); err != nil {
 		return rel, err
 	}
-	// A rollback runs from this copy: it gets the same checks as the app's own configuration.
+	// A rollback runs from this copy (deploy.appAt swaps the whole spec in: image, registry, ports,
+	// published ports, limits): it gets the same checks as the app's own configuration. An empty
+	// source is checked like the default one.
 	snap := rel.Snapshot
-	if err := validateAdoptSpecFields(snap.Spec); err != nil {
+	spec := snap.Spec
+	if spec.Source == "" {
+		spec.Source = "image"
+	}
+	if err := validateAdoptDocker(store.App{Name: app, Runtime: store.RuntimeDocker, Docker: spec}); err != nil {
 		return rel, err
 	}
-	if _, err := validate.Caps(snap.Spec.CapAdd); err != nil {
-		return rel, err
-	}
-	if snap.Spec.Command != "" {
-		if _, err := validate.CommandWords(snap.Spec.Command); err != nil {
-			return rel, err
-		}
-	}
-	if err := errors.Join(validate.DockerUser(snap.Spec.User), validate.HealthPath(snap.Spec.HealthPath), validate.DockerHardening(snap.Spec.Hardening),
-		validate.Command("Comando de início", snap.StartCmd, false)); err != nil {
+	if err := errors.Join(validate.Command("Comando de início", snap.StartCmd, false), validate.ContainerPort(snap.ContainerPort),
+		validate.Scale(1, snap.MemoryMB, snap.CPUPercent, 0)); err != nil {
 		return rel, err
 	}
 	if snap.ComposeModel != "" {
@@ -547,6 +550,11 @@ func firstErr(err error, fallback string) string {
 }
 
 func validateAdoptDB(d cluster.AdoptDatabase) error {
+	// The name becomes a unit, a container, a folder under <data> and a metrics key, exactly like
+	// an app's: "../x" or "a b" from the old server must never reach those.
+	if err := validate.Name(d.Name); err != nil {
+		return err
+	}
 	if !adoptDBKinds[d.Kind] {
 		return errors.New("tipo de banco inválido")
 	}

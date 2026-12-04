@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/viniciusdev772/br_panel/internal/docker"
 	"github.com/viniciusdev772/br_panel/internal/node"
@@ -385,10 +386,15 @@ func (sm *sampler) fetchHosts(now time.Time) []store.Sample {
 				return
 			}
 			target := "host:" + n.Name
+			kept := 0
 			mu.Lock()
 			for _, s := range got {
+				if kept >= maxRemoteSamples {
+					break
+				}
 				if validRemoteSample(s) {
 					out = append(out, store.Sample{Target: target, Name: s.Name, Label: s.Label, Value: s.Value})
+					kept++
 				}
 			}
 			mu.Unlock()
@@ -398,10 +404,30 @@ func (sm *sampler) fetchHosts(now time.Time) []store.Sample {
 	return out
 }
 
-// validRemoteSample accepts only the host metrics the panel knows, with finite values: what a
-// remote server sends is never trusted to name a series.
+// maxRemoteSamples bounds what one server's answer adds to a tick. A real host sends a few dozen
+// (one series per interface, disk and mount besides the fixed ones); a compromised agent could
+// otherwise send a million distinct labels every tick and fill the panel's database.
+const maxRemoteSamples = 1024
+
+// validRemoteSample accepts only the host metrics the panel knows, with finite values and a
+// short, printable label: what a remote server sends is never trusted to name a series, and the
+// label reaches alert messages and the notification channels.
 func validRemoteSample(s sysinfo.Sample) bool {
-	return KnownHostMetric(s.Name) && len(s.Label) <= 128 && s.Value == s.Value && s.Value < 1e18 && s.Value > -1e18
+	return KnownHostMetric(s.Name) && len(s.Label) <= 128 && printableLabel(s.Label) && s.Value == s.Value && s.Value < 1e18 && s.Value > -1e18
+}
+
+// printableLabel refuses control characters and invalid UTF-8 (a mount point or an interface name
+// never has them).
+func printableLabel(l string) bool {
+	if !utf8.ValidString(l) {
+		return false
+	}
+	for _, r := range l {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) {
+			return false
+		}
+	}
+	return true
 }
 
 // fetchRemote reads, in parallel and one request per server, the units of the systemd apps that

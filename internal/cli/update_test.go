@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -95,6 +96,38 @@ func TestUpdateYesReplacesAndKeepsBackup(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(exe), ".brpanel-novo-*")); len(left) != 0 {
 		t.Errorf("sobrou arquivo temporário: %v", left)
+	}
+}
+
+// The tag becomes part of the download URL: one that leaves the release folder is refused before
+// anything is downloaded.
+func TestUpdateRefusesTagThatIsAPath(t *testing.T) {
+	fakeRelease(t, "v0.2.0", "novo", false)
+	var downloads atomic.Int32
+	dl := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { downloads.Add(1) }))
+	t.Cleanup(dl.Close)
+	downloadBase = dl.URL
+	for _, tag := range []string{"v0.2.0-x/../../../outro/repo", "v0.2.0-a?b=1", "v0.2.0-#x", "v0.2.0-..", "v0.2.0 "} {
+		api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintf(w, `{"tag_name":%q}`, tag) }))
+		latestAPI = api.URL
+		exe := filepath.Join(t.TempDir(), "brpanel")
+		os.WriteFile(exe, []byte("velho"), 0o755)
+		exePath = func() (string, error) { return exe, nil }
+		if code, _, errw := runUpdate("--yes"); code == 0 || !strings.Contains(errw, "versão inesperada") {
+			t.Errorf("tag %q: code %d %q", tag, code, errw)
+		}
+		if b, _ := os.ReadFile(exe); string(b) != "velho" {
+			t.Errorf("tag %q: o programa mudou: %q", tag, b)
+		}
+		api.Close()
+	}
+	if n := downloads.Load(); n != 0 {
+		t.Errorf("%d downloads com uma tag inválida", n)
+	}
+	for _, tag := range []string{"v0.2.0", "v1.10.3-rc.1", "v0.2.0+build.5"} {
+		if !tagRe.MatchString(tag) {
+			t.Errorf("tag válida recusada: %q", tag)
+		}
 	}
 }
 
