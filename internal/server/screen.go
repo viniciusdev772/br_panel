@@ -137,6 +137,11 @@ func (s *Server) handleScreen(w http.ResponseWriter, r *http.Request) {
 	// The sandboxed page has an opaque origin ("null"): its module scripts and fetches to this same
 	// path are cross-origin. The token in the path is the access, so no credentials are involved.
 	h.Set("Access-Control-Allow-Origin", "*")
+	// The viewer keeps a WebSocket (and long polls) open: the 15 s / 30 s limits of the listener
+	// would cut it. The token in the path is the access, and the proxy ends with the client.
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Time{})
+	_ = rc.SetWriteDeadline(time.Time{})
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme, pr.Out.URL.Host = "http", addr

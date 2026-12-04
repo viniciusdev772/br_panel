@@ -209,6 +209,7 @@ func (s *Server) handleDBBackupDownload(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	w.Header().Set("Content-Disposition", `attachment; filename="`+d.Name+"-"+r.PathValue("file")+`"`)
+	extendWrite(w, 30*time.Minute) // a database dump can be large
 	http.ServeFile(w, r, path)
 }
 
