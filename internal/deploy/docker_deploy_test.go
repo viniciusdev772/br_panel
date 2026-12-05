@@ -891,6 +891,12 @@ func TestDockerEnvResolution(t *testing.T) {
 	if strings.LastIndex(joined, "PORT=8080") < strings.LastIndex(joined, "PORT=9999") {
 		t.Error("PORT do painel vem por último")
 	}
+	// HOST set by the app wins (dockurr/windows reads it as the computer name).
+	a.Env = "HOST=windows"
+	env, _ = dockerEnv(a, dbContext{}, nil)
+	if joined = strings.Join(env, "\n"); !strings.Contains(joined, "HOST=windows") || strings.Contains(joined, "HOST=0.0.0.0") {
+		t.Errorf("HOST da app: %q", joined)
+	}
 }
 
 func TestBuildFailsForSourcesNotYetSupported(t *testing.T) {

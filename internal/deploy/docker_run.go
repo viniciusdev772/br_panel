@@ -156,14 +156,21 @@ func dockerEnv(a store.App, dbc dbContext, volumeEnv [][2]string) ([]string, err
 		return nil, err
 	}
 	var env []string
+	own := map[string]bool{}
 	for _, p := range kv {
 		v, _ := dbc.Resolve(p[1])
 		env = append(env, p[0]+"="+v)
+		own[p[0]] = true
 	}
+	// PORT is the panel's (Docker keeps the last one given): the routing goes to that port. HOST
+	// set by the app wins: some images read it as something else (dockurr/windows takes it as the
+	// computer name and stops on "0.0.0.0").
 	if a.Docker.ContainerPort > 0 {
 		env = append(env, "PORT="+strconv.Itoa(a.Docker.ContainerPort))
 	}
-	env = append(env, "HOST=0.0.0.0")
+	if !own["HOST"] {
+		env = append(env, "HOST=0.0.0.0")
+	}
 	for _, p := range volumeEnv {
 		env = append(env, p[0]+"="+p[1])
 	}
