@@ -52,6 +52,9 @@ while (todo.length) {
 }
 // Shared pieces every field/overlay relies on.
 for (const d of ["close-button", "description", "error-message", "field-error", "label"]) done.add(d);
+// The parts used as ListBox.Item / ListBox.Section have stylesheets of their own: without
+// list-box-item.css the check mark of a selected option has no size and fills the whole list.
+for (const d of [...done]) for (const part of ["-item", "-section"]) if (has(d + part)) done.add(d + part);
 
 // 3. HeroUI's own order matters (shared first): keep the order of its components/index.css.
 const order = [...readFileSync(join(styles, "components/index.css"), "utf8").matchAll(/@import "\.\/([a-z-]+)\.css"/g)].map((m) => m[1]);

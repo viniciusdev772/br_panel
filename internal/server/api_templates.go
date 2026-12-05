@@ -33,11 +33,20 @@ type tplFieldView struct {
 	FromDomain bool     `json:"from_domain,omitempty"` // blank = the main domain without its first label
 	// Choices are the options of a "choice" question (value and text).
 	Choices []tplChoiceView `json:"choices,omitempty"`
+	// Version: the answer is the image version (the Versão box of Avançado is not offered).
+	// Largest: a resource question; the form suggests the largest option that fits the server.
+	Version bool `json:"version,omitempty"`
+	Largest bool `json:"largest,omitempty"`
 }
 
+// tplChoiceView is one option, with what the server needs for it (templates.Choice): the form
+// greys out what the chosen server cannot run and the install refuses it (CheckFit).
 type tplChoiceView struct {
-	Value string `json:"value"`
-	Label string `json:"label"`
+	Value string   `json:"value"`
+	Label string   `json:"label"`
+	MemMB int      `json:"mem_mb,omitempty"`
+	Cores int      `json:"cores,omitempty"`
+	Arch  []string `json:"arch,omitempty"`
 }
 
 type tplView struct {
@@ -113,12 +122,12 @@ func (s *Server) templateView(t templates.Template) tplView {
 	}
 	for _, f := range t.Fields {
 		fv := tplFieldView{Key: f.Key, Name: fieldName(f), Label: f.Label, Hint: f.Hint, Kind: f.KindOf(), Default: f.Default, Min: f.Min, DBKinds: f.DBKinds,
-			Optional: f.Optional, Confirm: f.Confirm, FromDomain: f.FromDomain}
+			Optional: f.Optional, Confirm: f.Confirm, FromDomain: f.FromDomain, Version: f.Version, Largest: f.Largest}
 		if f.Key == jmapURLField {
 			fv.Default = s.mailServerURL()
 		}
 		for _, c := range f.Choices {
-			fv.Choices = append(fv.Choices, tplChoiceView{Value: c.Value, Label: c.Label})
+			fv.Choices = append(fv.Choices, tplChoiceView{Value: c.Value, Label: c.Label, MemMB: c.MemMB, Cores: c.Cores, Arch: c.Arch})
 		}
 		if fv.Kind == templates.FieldDatabase {
 			for _, d := range s.store.ListDatabases() {

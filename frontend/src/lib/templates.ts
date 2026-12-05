@@ -1,12 +1,25 @@
 // The catalog document of /api/v1/templates (Go: internal/server/api_templates.go).
 
+import type { HostStats } from "./live";
+
+/** One option of a "choice" question, with what the server needs for it (templates.Choice). */
+export type TplChoice = {
+  value: string;
+  label: string;
+  mem_mb?: number; // memory the whole server needs
+  cores?: number; // processor cores the server needs
+  arch?: string[]; // processors the option exists for; absent = all of the template's
+};
+
 export type TplField = {
   key: string;
   name: string; // form field name (field_<KEY>)
   label: string;
   hint?: string;
   kind: "text" | "password" | "bool" | "database" | "choice" | string;
-  choices?: { value: string; label: string }[]; // options of a "choice" question
+  choices?: TplChoice[]; // options of a "choice" question
+  version?: boolean; // the answer is the image version (no Versão box under Avançado)
+  largest?: boolean; // a resource question: suggest the largest option that fits the server
   default?: string;
   min?: number;
   db_kinds?: string[];
@@ -64,4 +77,87 @@ export function tplTags(t: Tpl): string[] {
   if (t.needs_kvm) tags.push("Precisa de KVM");
   if (t.screen) tags.push("Tela no painel");
   return tags;
+}
+
+// ---- What fits the server (the same rules as templates.CheckFit in Go) ----
+
+/** What the form knows about the chosen server; zero values are unknown and never judged. */
+export type Fit = { memMB: number; cores: number; arch: string; kvm?: boolean };
+
+/** A "4 GB" plan shows about 3.6 to 3.9 GB: the kernel keeps part of it (templates.MemSlackMB). */
+const MEM_SLACK_MB = 512;
+
+export function fitOf(h?: HostStats): Fit {
+  return { memMB: h ? Math.floor(h.mem_total / 1048576) : 0, cores: h?.cpus ?? 0, arch: h?.virt?.arch ?? "", kvm: h?.virt?.kvm };
+}
+
+/** memText writes MB the way people read it: "512 MB", "4 GB", "3,5 GB". */
+export function memText(mb: number): string {
+  if (mb < 1024) return `${mb} MB`;
+  return `${(mb / 1024).toFixed(1).replace(/\.0$/, "").replace(".", ",")} GB`;
+}
+
+export function choiceFits(c: TplChoice, f: Fit): boolean {
+  return (
+    (!c.mem_mb || !f.memMB || c.mem_mb <= f.memMB + MEM_SLACK_MB) &&
+    (!c.cores || !f.cores || c.cores <= f.cores) &&
+    (!c.arch?.length || !f.arch || c.arch.includes(f.arch))
+  );
+}
+
+/** Why an option does not fit, in a few words ("precisa de 5 GB de memória"). */
+export function choiceWhyNot(c: TplChoice, f: Fit): string {
+  if (c.arch?.length && f.arch && !c.arch.includes(f.arch)) return "não existe para este processador";
+  if (c.mem_mb && f.memMB && c.mem_mb > f.memMB + MEM_SLACK_MB) return `precisa de ${memText(c.mem_mb)} no servidor`;
+  if (c.cores && f.cores && c.cores > f.cores) return `precisa de ${c.cores} núcleos`;
+  return "";
+}
+
+const choiceOf = (fl: TplField, v: string | undefined) => fl.choices?.find((c) => c.value === (v || fl.default));
+
+/**
+ * recommend fills the choice questions the person has not touched with what fits the server:
+ * an option that does not fit gives way to the first one that does, and a resource question
+ * (largest) gets the largest option that leaves the rest of the server room and still covers
+ * what the other answers need (Windows 11 needs 4 GB). With nothing known, it changes nothing.
+ */
+export function recommend(fields: TplField[], answers: Record<string, string>, touched: Record<string, boolean>, f: Fit): Record<string, string> {
+  if (!f.memMB && !f.cores && !f.arch) return answers;
+  const out = { ...answers };
+  const choices = fields.filter((fl) => fl.kind === "choice" && fl.choices?.length);
+  for (const fl of choices.filter((x) => !x.largest)) {
+    const cur = choiceOf(fl, out[fl.name]);
+    if (touched[fl.name] || (cur && choiceFits(cur, f))) continue;
+    const first = fl.choices!.find((c) => choiceFits(c, f));
+    if (first) out[fl.name] = first.value;
+  }
+  const need = Math.max(0, ...choices.filter((x) => !x.largest).map((fl) => choiceOf(fl, out[fl.name])?.mem_mb ?? 0));
+  for (const fl of choices.filter((x) => x.largest)) {
+    if (touched[fl.name]) continue;
+    const ok = fl.choices!.filter((c) => choiceFits(c, f) && (!c.mem_mb || c.mem_mb >= need));
+    // Room for the rest: the option's own number already counts the rest of the server, so
+    // only the slack is left out here.
+    const roomy = ok.filter((c) => (c.mem_mb ? !f.memMB || c.mem_mb <= f.memMB : !c.cores || !f.cores || c.cores <= f.cores));
+    const pick = roomy.length ? roomy[roomy.length - 1] : ok[0];
+    if (pick) out[fl.name] = pick.value;
+  }
+  return out;
+}
+
+/**
+ * tplFit says whether a template can run on the server: its processor, KVM and, for every
+ * question with requirements, at least one option that fits. ok is null when nothing is known.
+ */
+export function tplFit(t: Tpl, f: Fit): { ok: boolean | null; why: string } {
+  if (!f.arch && !f.memMB) return { ok: null, why: "" };
+  if (f.arch && t.arch?.length && !t.arch.includes(f.arch)) return { ok: false, why: "não existe para este processador" };
+  if (t.needs_kvm && f.kvm === false) return { ok: false, why: "o servidor não tem KVM" };
+  for (const fl of t.fields ?? []) {
+    if (fl.kind !== "choice" || !fl.choices?.some((c) => c.mem_mb || c.cores || c.arch)) continue;
+    if (!fl.choices.some((c) => choiceFits(c, f))) {
+      const light = Math.min(...fl.choices.map((c) => c.mem_mb ?? 0).filter((m) => m > 0));
+      return { ok: false, why: Number.isFinite(light) ? `pede pelo menos ${memText(light)} de memória` : "nenhuma opção serve" };
+    }
+  }
+  return { ok: true, why: "" };
 }

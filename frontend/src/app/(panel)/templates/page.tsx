@@ -7,12 +7,16 @@ import useSWR from "swr";
 import { ProjectNote } from "@/components/project-select";
 import { errorText, getJSON } from "@/lib/api";
 import { projectFromURL, withProject } from "@/lib/projects";
-import { tplTags, type Tpl, type TplCatalog } from "@/lib/templates";
+import { fitOf, tplFit, tplTags, type Fit, type Tpl, type TplCatalog } from "@/lib/templates";
+import type { ServersResponse } from "@/lib/types";
 
 const norm = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
 export default function TemplatesPage() {
   const { data, error } = useSWR("/api/v1/templates", getJSON<TplCatalog>);
+  // This server's facts: the cards of the emulators say whether they run here.
+  const { data: servers } = useSWR("/api/v1/servers", getJSON<ServersResponse>);
+  const here = fitOf(servers?.servers.find((s) => s.local)?.host);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
   // ?project=<name> (from a project page) goes on to the install page of the chosen template.
@@ -76,7 +80,7 @@ export default function TemplatesPage() {
         <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {shown.map((t) => (
             <li key={t.id}>
-              <TemplateCard t={t} project={project} />
+              <TemplateCard t={t} project={project} here={here} />
             </li>
           ))}
         </ul>
@@ -85,8 +89,11 @@ export default function TemplatesPage() {
   );
 }
 
-function TemplateCard({ t, project }: { t: Tpl; project: string }) {
+function TemplateCard({ t, project, here }: { t: Tpl; project: string; here: Fit }) {
   const tags = tplTags(t);
+  // Only the templates that depend on the machine (emulators) get the verdict.
+  const sized = !!t.needs_kvm || (t.arch?.length ?? 0) > 0 || (t.fields ?? []).some((f) => f.choices?.some((c) => c.mem_mb || c.cores || c.arch?.length));
+  const fit = sized ? tplFit(t, here) : { ok: null, why: "" };
   return (
     // A plain link: the install page is one template served for every id, so the browser must load it.
     <a
@@ -101,8 +108,18 @@ function TemplateCard({ t, project }: { t: Tpl; project: string }) {
         <ArrowRight className="mt-1 size-4 shrink-0 text-muted transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-accent" aria-hidden="true" />
       </div>
       <p className="text-muted">{t.summary}</p>
-      {tags.length > 0 && (
+      {(tags.length > 0 || fit.ok !== null) && (
         <div className="mt-auto flex flex-wrap gap-1.5 pt-1">
+          {fit.ok === true && (
+            <Chip size="sm" variant="soft" color="success">
+              Funciona neste servidor
+            </Chip>
+          )}
+          {fit.ok === false && (
+            <Chip size="sm" variant="soft" color="danger">
+              Não roda aqui: {fit.why}
+            </Chip>
+          )}
           {tags.map((x) => (
             <Chip key={x} size="sm" variant="soft">
               {x}

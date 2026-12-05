@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -15,18 +16,31 @@ import (
 // dedicated machine with VT-x/AMD-V on, or a VPS whose provider allows nested virtualization. The
 // install checks the chosen server first, so nobody waits for a 6 GB download that cannot start.
 
-// virtOf reads the virtualization facts of a server ("" = this one). nil means unknown: the server
-// is offline or runs an older agent that does not report them.
-func (s *Server) virtOf(node string) *sysinfo.Virt {
+// hostOf reads what the install of a template checks about a server ("" = this one): memory,
+// cores and, in Virt, the processor and KVM. nil means unknown: the server is offline.
+func (s *Server) hostOf(node string) *sysinfo.HostStats {
 	if node == "" {
-		v := sysinfo.ReadVirt()
-		return &v
+		h := sysinfo.ReadHost(s.cfg.DataDir, runtime.NumCPU())
+		return &h
 	}
 	hub := s.currentHub()
 	if hub == nil || !hub.Online(node) {
 		return nil
 	}
-	return hostWithin(hub.Node(node), s.cfg.DataDir, 3*time.Second).Virt
+	h := hostWithin(hub.Node(node), s.cfg.DataDir, 3*time.Second)
+	return &h
+}
+
+// fitHost is what templates.CheckFit needs from the host facts (zero values = unknown).
+func fitHost(h *sysinfo.HostStats) templates.Host {
+	if h == nil {
+		return templates.Host{}
+	}
+	out := templates.Host{MemMB: int(h.MemTotal >> 20), Cores: h.CPUs}
+	if h.Virt != nil {
+		out.Arch = h.Virt.Arch
+	}
+	return out
 }
 
 // checkVirt refuses a template the server cannot run, in words a person can act on. An unknown

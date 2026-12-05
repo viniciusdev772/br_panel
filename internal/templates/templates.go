@@ -118,7 +118,16 @@ type DockerPreset struct {
 	StopTimeout int
 	// Arch lists the processor architectures the image exists for ("amd64"); empty = any.
 	Arch []string
+	// ImageByArch replaces Image on a server with that processor (dockurr/windows-arm on arm64).
+	ImageByArch map[string]string
+	// ImageField names a choice question whose answer replaces {{image}} in Image: the variants of
+	// a desktop (Ubuntu or Debian, with Firefox or Chromium) are different images.
+	ImageField string
 }
+
+// imageChoiceRe is an image name with an optional tag, as the answer of an ImageField question
+// ("ubuntu-vnc-xfce-firefox-g3:24.04"): it is written into the image reference.
+var imageChoiceRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._/-]{0,99}(:[A-Za-z0-9][A-Za-z0-9._-]{0,39})?$`)
 
 // KVMDevice is the device of hardware virtualization.
 const KVMDevice = "/dev/kvm"
@@ -302,6 +311,8 @@ type Input struct {
 	// PlainHTTP: Domain is served over HTTP only (an automatic sslip.io address), so the
 	// addresses written into the app's variables use http://.
 	PlainHTTP bool
+	// Arch is the processor of the server the app goes to ("" = unknown): it picks ImageByArch.
+	Arch string
 }
 
 // PlanEndpoint is an endpoint of the install: the container port and the domain chosen for it.
@@ -373,6 +384,13 @@ func (t Template) Instantiate(in Input) (Plan, error) {
 		return Plan{}, fmt.Errorf("%s não tem versão em contêiner Docker: use a execução systemd", t.Name)
 	}
 	version := in.Version
+	if version == "" && rt == RuntimeDocker {
+		for _, f := range t.Fields {
+			if f.Version {
+				version = f.answer(in.Fields) // checked against the list with the other answers
+			}
+		}
+	}
 	if version == "" {
 		version = t.DefaultVersion(rt)
 	}
@@ -407,7 +425,7 @@ func (t Template) Instantiate(in Input) (Plan, error) {
 func (t Template) instantiateDocker(in Input, version string) (Plan, error) {
 	d := *t.Docker
 	sub := func(s string) string { return strings.ReplaceAll(s, "{{version}}", version) }
-	plan := &DockerPlan{Image: sub(d.Image), Port: d.Port, Cmd: d.Cmd, User: d.User, HealthPath: d.HealthPath,
+	plan := &DockerPlan{Image: sub(t.imageFor(in)), Port: d.Port, Cmd: d.Cmd, User: d.User, HealthPath: d.HealthPath,
 		Caps: append([]string(nil), d.Caps...), Compose: sub(d.Compose), ComposeService: d.ComposeService,
 		Mounts: append([]DockerMount(nil), d.Mounts...), Devices: append([]string(nil), d.Devices...), ShmMB: d.ShmMB, StopTimeout: d.StopTimeout}
 	lines, err := t.envWithFields(d.Env, in, in.Domains)
@@ -553,6 +571,24 @@ func validateDocker(id string, d DockerPreset, tplFields []Field, httpsDomain bo
 		return fmt.Errorf("%s: /dev/shm vai até 4096 MB e o tempo para desligar até 600 s", id)
 	case slices.ContainsFunc(d.Arch, func(a string) bool { return a != "amd64" && a != "arm64" }):
 		return fmt.Errorf("%s: arquitetura desconhecida em %v (use amd64 ou arm64)", id, d.Arch)
+	case strings.Contains(d.Image, "{{image}}") != (d.ImageField != ""):
+		return fmt.Errorf("%s: {{image}} na imagem e ImageField andam juntos", id)
+	}
+	for arch, img := range d.ImageByArch {
+		if !slices.Contains(d.Arch, arch) || img == "" || d.Compose != "" ||
+			strings.Contains(img, "{{version}}") != strings.Contains(d.Image, "{{version}}") || strings.Contains(img, "{{image}}") != strings.Contains(d.Image, "{{image}}") {
+			return fmt.Errorf("%s: imagem para %s precisa estar em Arch e usar as mesmas marcas da imagem principal", id, arch)
+		}
+	}
+	if d.ImageField != "" {
+		i := slices.IndexFunc(tplFields, func(f Field) bool { return f.Key == d.ImageField })
+		if i < 0 || tplFields[i].KindOf() != FieldChoice ||
+			slices.ContainsFunc(tplFields[i].Choices, func(c Choice) bool { return !imageChoiceRe.MatchString(c.Value) || strings.Contains(c.Value, "..") }) {
+			return fmt.Errorf("%s: ImageField precisa ser uma lista cujas opções são nomes de imagem", id)
+		}
+	}
+	if i := slices.IndexFunc(tplFields, func(f Field) bool { return f.Version }); i >= 0 && (!strings.Contains(d.Image, "{{version}}") || tplFields[i].Default != d.Version) {
+		return fmt.Errorf("%s: a pergunta %s escolhe a versão: a imagem usa {{version}} e o padrão dela é a versão padrão", id, tplFields[i].Key)
 	}
 	seen := map[string]bool{}
 	for _, m := range d.Mounts {
@@ -637,12 +673,30 @@ func (t Template) Endpoints() []Endpoint {
 	return t.Docker.Endpoints
 }
 
-// DockerImage is the image reference of the Docker preset with the default version filled in.
+// DockerImage is the image reference of the Docker preset with the default answers filled in.
 func (t Template) DockerImage() string {
 	if t.Docker == nil {
 		return ""
 	}
-	return strings.ReplaceAll(t.Docker.Image, "{{version}}", t.DefaultVersion(RuntimeDocker))
+	return strings.ReplaceAll(t.imageFor(Input{}), "{{version}}", t.DefaultVersion(RuntimeDocker))
+}
+
+// imageFor is the preset's image for the install: the one of the server's processor, with the
+// answer of the ImageField question in place of {{image}}. {{version}} is left for the caller.
+func (t Template) imageFor(in Input) string {
+	d := t.Docker
+	img := d.Image
+	if a := d.ImageByArch[in.Arch]; a != "" {
+		img = a
+	}
+	if d.ImageField != "" {
+		for _, f := range t.Fields {
+			if f.Key == d.ImageField {
+				img = strings.ReplaceAll(img, "{{image}}", f.answer(in.Fields))
+			}
+		}
+	}
+	return img
 }
 
 // Categories lists the categories of the catalog, in catalog order, without repeats.
