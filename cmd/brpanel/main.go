@@ -62,6 +62,10 @@ func main() {
 		log.Fatal("migração do apps.json: ", err)
 	}
 
+	// Out of memory (an emulator's virtual machine), the kernel should stop a container, not the
+	// panel. The unit file says the same; this covers panels installed with an older one.
+	_ = os.WriteFile("/proc/self/oom_score_adj", []byte(agentOOMScore), 0o644)
+
 	srv, err := server.New(cfg, st)
 	if err != nil {
 		log.Fatal(err)

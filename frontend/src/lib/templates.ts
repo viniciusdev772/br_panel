@@ -81,14 +81,38 @@ export function tplTags(t: Tpl): string[] {
 
 // ---- What fits the server (the same rules as templates.CheckFit in Go) ----
 
-/** What the form knows about the chosen server; zero values are unknown and never judged. */
-export type Fit = { memMB: number; cores: number; arch: string; kvm?: boolean };
+/**
+ * What the form knows about the chosen server; zero values are unknown and never judged. availMB
+ * is the memory free right now: other services (another emulator) may already use most of it.
+ */
+export type Fit = { memMB: number; availMB: number; cores: number; arch: string; kvm?: boolean };
 
 /** A "4 GB" plan shows about 3.6 to 3.9 GB: the kernel keeps part of it (templates.MemSlackMB). */
 const MEM_SLACK_MB = 512;
 
+/** The part of an option's mem_mb that stands for "the rest of the server", already in use. */
+const REST_MB = 1024;
+
 export function fitOf(h?: HostStats): Fit {
-  return { memMB: h ? Math.floor(h.mem_total / 1048576) : 0, cores: h?.cpus ?? 0, arch: h?.virt?.arch ?? "", kvm: h?.virt?.kvm };
+  const mb = (b: number) => Math.floor(b / 1048576);
+  return {
+    memMB: h ? mb(h.mem_total) : 0,
+    availMB: h && h.mem_total > 0 ? Math.max(1, mb(h.mem_total - h.mem_used)) : 0,
+    cores: h?.cpus ?? 0,
+    arch: h?.virt?.arch ?? "",
+    kvm: h?.virt?.kvm,
+  };
+}
+
+/** fitsNow: the option fits in the memory free right now (not only in the server's total). */
+export function fitsNow(c: TplChoice, f: Fit): boolean {
+  return !c.mem_mb || !f.availMB || c.mem_mb - REST_MB <= f.availMB;
+}
+
+/** needNow is the memory the chosen options take beyond what the server already runs (MB). */
+export function needNow(fields: TplField[], answers: Record<string, string>): number {
+  const picked = fields.filter((fl) => fl.kind === "choice").map((fl) => choiceOf(fl, answers[fl.name])?.mem_mb ?? 0);
+  return Math.max(0, ...picked.map((m) => (m > 0 ? m - REST_MB : 0)));
 }
 
 /** memText writes MB the way people read it: "512 MB", "4 GB", "3,5 GB". */
@@ -110,6 +134,7 @@ export function choiceWhyNot(c: TplChoice, f: Fit): string {
   if (c.arch?.length && f.arch && !c.arch.includes(f.arch)) return "não existe para este processador";
   if (c.mem_mb && f.memMB && c.mem_mb > f.memMB + MEM_SLACK_MB) return `precisa de ${memText(c.mem_mb)} no servidor`;
   if (c.cores && f.cores && c.cores > f.cores) return `precisa de ${c.cores} núcleos`;
+  if (!fitsNow(c, f)) return "pouca memória livre agora";
   return "";
 }
 
@@ -125,10 +150,13 @@ export function recommend(fields: TplField[], answers: Record<string, string>, t
   if (!f.memMB && !f.cores && !f.arch) return answers;
   const out = { ...answers };
   const choices = fields.filter((fl) => fl.kind === "choice" && fl.choices?.length);
+  // Prefer what fits in the memory free right now (another emulator may hold the rest), then
+  // what fits the server at all.
+  const now = (c: TplChoice) => choiceFits(c, f) && fitsNow(c, f);
   for (const fl of choices.filter((x) => !x.largest)) {
     const cur = choiceOf(fl, out[fl.name]);
-    if (touched[fl.name] || (cur && choiceFits(cur, f))) continue;
-    const first = fl.choices!.find((c) => choiceFits(c, f));
+    if (touched[fl.name] || (cur && now(cur))) continue;
+    const first = fl.choices!.find(now) ?? (cur && choiceFits(cur, f) ? cur : fl.choices!.find((c) => choiceFits(c, f)));
     if (first) out[fl.name] = first.value;
   }
   const need = Math.max(0, ...choices.filter((x) => !x.largest).map((fl) => choiceOf(fl, out[fl.name])?.mem_mb ?? 0));
@@ -137,7 +165,7 @@ export function recommend(fields: TplField[], answers: Record<string, string>, t
     const ok = fl.choices!.filter((c) => choiceFits(c, f) && (!c.mem_mb || c.mem_mb >= need));
     // Room for the rest: the option's own number already counts the rest of the server, so
     // only the slack is left out here.
-    const roomy = ok.filter((c) => (c.mem_mb ? !f.memMB || c.mem_mb <= f.memMB : !c.cores || !f.cores || c.cores <= f.cores));
+    const roomy = ok.filter((c) => (c.mem_mb ? (!f.memMB || c.mem_mb <= f.memMB) && fitsNow(c, f) : !c.cores || !f.cores || c.cores <= f.cores));
     const pick = roomy.length ? roomy[roomy.length - 1] : ok[0];
     if (pick) out[fl.name] = pick.value;
   }

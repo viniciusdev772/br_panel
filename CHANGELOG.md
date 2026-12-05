@@ -12,6 +12,13 @@ Emuladores que se ajustam ao servidor:
 - **Mais desktops Linux**: Ubuntu 24.04 ou Debian 13, com Firefox, Chromium ou sem navegador (o mais leve). O Debian com Chromium foi testado com as configurações de contêiner do painel: a área de trabalho liga e o navegador abre pelo ícone.
 
 ### Corrigido
+- **Servidor sem memória deixava o painel "sem contato"**:
+  - Quando um emulador ocupava a memória de outro servidor, o agente ficava lento e o painel derrubava o túnel depois de três batidas sem resposta, interrompendo até uma publicação em andamento. Agora o painel só desiste quando nem o túnel responde ao ping; um agente lento, mas vivo, continua ligado.
+  - O túnel espera até 30 s, em vez de 10 s, por uma resposta antes de desistir.
+  - Depois de reconectar, o painel não tenta mais usar conexões do túnel antigo, o que fazia falhar a primeira chamada.
+  - O agente e o painel pedem ao kernel para serem os últimos a serem encerrados por falta de memória (`OOMScoreAdjust=-500`, também aplicado em instalações antigas ao iniciar): o emulador cai antes deles.
+  - A página do serviço explica as causas comuns de "sem contato" e como reiniciar o agente.
+- **Emulador que não cabia na memória livre**: o formulário de instalação agora considera também a memória livre agora, não só a total. Ele sugere opções que cabem no que sobra e marca as outras com "pouca memória livre agora". Também avisa quando já há outro emulador no mesmo servidor (dois raramente cabem juntos; sem memória, o Android fica parado no fundo DOCKERANDROID). `GET /api/apps` traz `screen` em cada serviço.
 - **Windows parava em "The HOST variable may only contain letters…"**: o painel dá `HOST=0.0.0.0` a todo contêiner, e a imagem `dockurr/windows` lê `HOST` como o nome do computador. Agora um `HOST` definido nas variáveis do serviço vale sobre o do painel, e o modelo do Windows já vem com `HOST=windows`. Quem já instalou: em Variáveis do serviço, acrescente `HOST=windows` e publique de novo.
 - **Listas de escolha com um "✓" gigante**: ao abrir uma lista (modelo do Windows, servidor, tamanho do disco…), o sinal de escolhido ocupava a lista inteira e escondia as opções. O CSS gerado do HeroUI deixava de fora as partes `ListBox.Item` e `ListBox.Section`; agora entram.
 

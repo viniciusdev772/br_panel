@@ -40,10 +40,15 @@ Wants=network-online.target
 ExecStart=/usr/local/bin/brpanel-agent agent run
 Restart=always
 RestartSec=5
+OOMScoreAdjust=` + agentOOMScore + `
 
 [Install]
 WantedBy=multi-user.target
 `
+
+// agentOOMScore keeps the agent away from the kernel's out-of-memory killer (-1000 = never; this
+// leaves room for it to go when nothing else is left).
+const agentOOMScore = "-500"
 
 func agentMain(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
@@ -121,6 +126,10 @@ func installAgentService() error {
 func agentRun(stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	// When the server runs out of memory (an emulator's virtual machine), the kernel should stop
+	// a container, not the agent: without it the panel loses the server and cannot even stop that
+	// container. Set here too, for agents installed with an older unit file.
+	_ = os.WriteFile("/proc/self/oom_score_adj", []byte(agentOOMScore), 0o644)
 	run := func(name string, args ...string) error { return exec.Command(name, args...).Run() }
 	err := agent.RunWith(ctx, agentDir, func(cfg agent.Config) http.Handler {
 		for _, r := range cfg.Roots { // the panel's folders must exist here too
