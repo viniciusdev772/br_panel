@@ -32,6 +32,7 @@ func fakeVirt(t *testing.T, kvm bool, flags string) {
 
 func TestCheckVirt(t *testing.T) {
 	win, _ := templates.Get("windows")
+	and, _ := templates.Get("android")
 	desk, _ := templates.Get("desktop-linux")
 	for _, c := range []struct {
 		name string
@@ -44,7 +45,8 @@ func TestCheckVirt(t *testing.T) {
 		{"VPS sem aninhada", win, &sysinfo.Virt{Arch: "amd64", InVM: true}, "nested virtualization"},
 		{"módulo faltando", win, &sysinfo.Virt{Arch: "amd64", CPUFlag: true}, "modprobe"},
 		{"BIOS", win, &sysinfo.Virt{Arch: "amd64"}, "BIOS"},
-		{"ARM", win, &sysinfo.Virt{Arch: "arm64", KVM: true}, "arm64"},
+		{"Android em ARM", and, &sysinfo.Virt{Arch: "arm64", KVM: true}, "arm64"},
+		{"Windows em ARM (imagem própria)", win, &sysinfo.Virt{Arch: "arm64", KVM: true}, ""},
 		{"desktop sem KVM", desk, &sysinfo.Virt{Arch: "amd64", InVM: true}, ""},
 	} {
 		err := checkVirt(c.t, c.v, "")
@@ -88,6 +90,24 @@ func TestTemplateInstallEmulatorNeedsKVM(t *testing.T) {
 	if r := tplPost(t, h, c, csrf, "windows", url.Values{"name": {"win2"}, "field_VERSION": {"11; reboot"}}); r.Code != http.StatusUnprocessableEntity {
 		t.Errorf("opção fora da lista: %d", r.Code)
 	}
+
+	// On a "4 GB" server, Windows 11 is refused before anything is created, naming a lighter
+	// choice; Tiny11 with 2 GB fits.
+	if err := os.WriteFile(filepath.Join(sysinfo.ProcRoot, "meminfo"), []byte("MemTotal:        3900000 kB\nMemAvailable:    3000000 kB\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r = tplPost(t, h, c, csrf, "windows", url.Values{"name": {"win3"}, "field_VERSION": {"11"}, "field_RAM_SIZE": {"2G"}})
+	if r.Code != http.StatusUnprocessableEntity || !strings.Contains(r.Body, "pelo menos 5 GB") {
+		t.Errorf("Windows 11 em servidor de 4 GB: %d %s", r.Code, r.Body)
+	}
+	if _, ok := s.store.Get("win3"); ok {
+		t.Error("a app foi criada mesmo recusada")
+	}
+	r = tplPost(t, h, c, csrf, "windows", url.Values{"name": {"win3"}, "field_VERSION": {"tiny11"}, "field_RAM_SIZE": {"2G"}})
+	if r.Code != http.StatusSeeOther {
+		t.Errorf("Tiny11 em servidor de 4 GB: %d %s", r.Code, r.Body)
+	}
+	waitIdle(t, s, "win3")
 
 	// The servers list says whether emulators run here, in words.
 	w := doJSON(h, "GET", "/api/v1/servers", nil, "", c)

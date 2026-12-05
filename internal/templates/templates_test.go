@@ -357,11 +357,11 @@ func TestEmulatorPresetsAndChoices(t *testing.T) {
 		t.Errorf("desktop: %+v", desk.Docker)
 	}
 	bad := Template{ID: "x", Name: "X", Summary: "s", Category: "c", Docker: &DockerPreset{Image: "a:1", Port: 80},
-		Fields: []Field{{Key: "A", Label: "A", Kind: FieldChoice, Default: "z", Choices: []Choice{{"a", "A"}}}}}
+		Fields: []Field{{Key: "A", Label: "A", Kind: FieldChoice, Default: "z", Choices: []Choice{{Value: "a", Label: "A"}}}}}
 	if Validate(bad) == nil {
 		t.Error("padrão fora das opções deveria ser recusado")
 	}
-	bad.Fields[0].Default, bad.Fields[0].Choices = "a", []Choice{{"a", "A"}, {"a$(id)", "B"}}
+	bad.Fields[0].Default, bad.Fields[0].Choices = "a", []Choice{{Value: "a", Label: "A"}, {Value: "a$(id)", Label: "B"}}
 	if Validate(bad) == nil {
 		t.Error("opção com caractere perigoso deveria ser recusada")
 	}

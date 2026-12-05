@@ -20,7 +20,15 @@ const (
 )
 
 // Choice is one option of a FieldChoice question: the value written and the text people read.
-type Choice struct{ Value, Label string }
+// MemMB, Cores and Arch say what the server needs for the option to work (zero or empty = nothing
+// special): the install form recommends what fits the chosen server and greys out the rest, and
+// the install refuses what cannot work there (Template.CheckFit).
+type Choice struct {
+	Value, Label string
+	MemMB        int      // memory the whole server needs, in MB (what the option uses plus the rest)
+	Cores        int      // processor cores the server needs
+	Arch         []string // processors the option exists for; empty = every one the template runs on
+}
 
 // Field is one question of the install form; the answer becomes the variable Key of the app.
 type Field struct {
@@ -44,6 +52,12 @@ type Field struct {
 	Format  string
 	// Choices are the options of a FieldChoice question; Default must be one of their values.
 	Choices []Choice
+	// Version: the answer of this choice is also the image version ({{version}}) unless the install
+	// names one (the Android version is the tag of the emulator image).
+	Version bool
+	// Largest: a resource question (memory, cores) whose options grow down the list: the form
+	// picks the largest that fits the server and still covers what the other answers need.
+	Largest bool
 }
 
 // Credential is a login shown on the app page: the value of the app variable Key, or a fixed
@@ -221,6 +235,22 @@ func validateFields(id string, t Template) error {
 			return fmt.Errorf("%s: padrão inválido no campo %s", id, f.Key)
 		case f.KindOf() == FieldChoice && !validChoices(f):
 			return fmt.Errorf("%s: a lista %s precisa de opções com valor e rótulo, e o padrão entre elas", id, f.Key)
+		case (f.Version || f.Largest) && f.KindOf() != FieldChoice:
+			return fmt.Errorf("%s: Version e Largest só valem para listas (%s)", id, f.Key)
+		case f.Version && slices.ContainsFunc(f.Choices, func(c Choice) bool { return !ValidVersion(c.Value) }):
+			return fmt.Errorf("%s: as opções de %s viram a versão da imagem e precisam ser versões válidas", id, f.Key)
+		case f.Version && slices.ContainsFunc(t.Fields, func(o Field) bool { return o.Version && o.Key != f.Key }):
+			return fmt.Errorf("%s: só uma pergunta pode escolher a versão", id)
+		}
+		for _, c := range f.Choices {
+			switch {
+			case c.MemMB < 0 || c.MemMB > 1<<20 || c.Cores < 0 || c.Cores > 1024:
+				return fmt.Errorf("%s: requisitos fora da faixa na opção %s de %s", id, c.Value, f.Key)
+			case slices.ContainsFunc(c.Arch, func(a string) bool {
+				return (a != "amd64" && a != "arm64") || (t.Docker != nil && len(t.Docker.Arch) > 0 && !slices.Contains(t.Docker.Arch, a))
+			}):
+				return fmt.Errorf("%s: arquitetura inválida na opção %s de %s", id, c.Value, f.Key)
+			}
 		}
 		seen[f.Key] = true
 	}

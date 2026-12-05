@@ -13,6 +13,7 @@ import (
 	"github.com/viniciusdev772/br_panel/internal/cli"
 	"github.com/viniciusdev772/br_panel/internal/dbengine"
 	"github.com/viniciusdev772/br_panel/internal/store"
+	"github.com/viniciusdev772/br_panel/internal/sysinfo"
 	"github.com/viniciusdev772/br_panel/internal/templates"
 	"github.com/viniciusdev772/br_panel/internal/validate"
 )
@@ -184,13 +185,19 @@ func (s *Server) handleTemplateInstall(w http.ResponseWriter, r *http.Request) {
 		err = perr
 	}
 	var plan templates.Plan
+	// The facts of the chosen server (processor, KVM, memory, cores), read only for the templates
+	// that depend on them (emulators): the image of its processor, and options that fit it.
+	var host *sysinfo.HostStats
+	if t.ChecksHost() {
+		host = s.hostOf(formNode(r, nil))
+	}
 	if err == nil {
 		form["domain"] = domain
 		for _, e := range t.Endpoints() {
 			form[templates.EndpointField(e)] = domains[e.ID]
 		}
 		plan, err = t.Instantiate(templates.Input{Name: form["name"], Domain: domain, Version: form["version"], Runtime: form["runtime"],
-			Domains: domains, Fields: answers, PlainHTTP: validate.IsAutoDomain(domain)})
+			Domains: domains, Fields: answers, PlainHTTP: validate.IsAutoDomain(domain), Arch: fitHost(host).Arch})
 	}
 	if err == nil {
 		err = errors.Join(validate.Name(form["name"]), validate.Domain(form["domain"]))
@@ -203,7 +210,11 @@ func (s *Server) handleTemplateInstall(w http.ResponseWriter, r *http.Request) {
 	var mounts []store.Mount
 	if err == nil && plan.Runtime == templates.RuntimeDocker {
 		// Before the Docker check: "this VPS has no KVM" is the answer that matters for an emulator.
-		err = checkVirt(t, s.virtOf(a.Node), a.Node)
+		var virt *sysinfo.Virt
+		if host != nil {
+			virt = host.Virt
+		}
+		err = errors.Join(checkVirt(t, virt, a.Node), t.CheckFit(answers, fitHost(host)))
 	}
 	if err == nil && plan.Runtime == templates.RuntimeDocker {
 		err = s.planDocker(&a, plan, &mounts)

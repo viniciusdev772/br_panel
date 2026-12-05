@@ -4,6 +4,10 @@ package templates
 // Git tag; a release binary only with a published SHA-256), keep Build and Start to one line each
 // (longer logic goes into a script in Files), persist data in a Mount, and run it on a real server
 // before listing it. Start must listen on $PORT and $HOST.
+
+// amd64Only marks an option whose image exists only for Intel and AMD processors.
+var amd64Only = []string{"amd64"}
+
 var catalog = []Template{
 	{
 		ID: "n8n", Name: "n8n", Category: "Automação", Icon: "account_tree",
@@ -345,6 +349,8 @@ var catalog = []Template{
 	},
 
 	// ---- Emulators and remote desktops: a screen in the browser, shown inside the panel ----
+	// MemMB, Cores and Arch on the options let the install form recommend what fits the chosen
+	// server (and refuse what cannot work there): see templates.CheckFit.
 	// None runs privileged and none gets NET_ADMIN: the only extra is /dev/kvm (validate.AllowedDevices).
 	{
 		ID: "android", Name: "Celular Android (emulador)", Category: "Emuladores", Icon: "android",
@@ -354,17 +360,42 @@ var catalog = []Template{
 		After:       "Abra a aba Tela do serviço. O Android leva de 2 a 5 minutos para ligar na primeira vez. Se a tela pedir senha, use a Senha da tela, em Como acessar.",
 		MainLabel:   "Tela do celular (noVNC)",
 		Fields: []Field{
+			// The free images of the README (checked on Docker Hub, 2026-12): emulator_11.0 to
+			// emulator_14.0 and the same with the Google Play Store. The 9.0 and 10.0 tags are older
+			// releases that the README no longer lists, so they stay out.
+			{Key: "ANDROID_VERSION", Label: "Versão do Android", Kind: FieldChoice, Default: "emulator_14.0", Version: true,
+				Hint: "Com Google Play dá para instalar apps da loja (entre com uma conta Google no celular). As versões mais novas pedem mais memória.",
+				Choices: []Choice{
+					{Value: "emulator_14.0", Label: "Android 14", MemMB: 4096},
+					{Value: "emulator_13.0", Label: "Android 13", MemMB: 4096},
+					{Value: "emulator_12.0", Label: "Android 12 (mais leve)", MemMB: 3584},
+					{Value: "emulator_11.0", Label: "Android 11 (o mais leve)", MemMB: 3072},
+					{Value: "emulator_playstore_14.0", Label: "Android 14 com Google Play", MemMB: 4096},
+					{Value: "emulator_playstore_13.0", Label: "Android 13 com Google Play", MemMB: 4096},
+					{Value: "emulator_playstore_12.0", Label: "Android 12 com Google Play", MemMB: 3584},
+					{Value: "emulator_playstore_11.0", Label: "Android 11 com Google Play (o mais leve)", MemMB: 3072},
+				}},
 			{Key: "EMULATOR_DEVICE", Label: "Modelo do celular", Kind: FieldChoice, Default: "Samsung Galaxy S10",
 				Hint: "Só muda o tamanho e o formato da tela.",
-				Choices: []Choice{{"Samsung Galaxy S10", "Samsung Galaxy S10"}, {"Samsung Galaxy S9", "Samsung Galaxy S9"}, {"Nexus 5", "Nexus 5 (tela menor, mais leve)"},
-					{"Nexus 7", "Nexus 7 (tablet)"}, {"Pixel C", "Pixel C (tablet grande)"}}},
+				Choices: []Choice{
+					{Value: "Samsung Galaxy S10", Label: "Samsung Galaxy S10"}, {Value: "Samsung Galaxy S9", Label: "Samsung Galaxy S9"},
+					{Value: "Samsung Galaxy S8", Label: "Samsung Galaxy S8"}, {Value: "Samsung Galaxy S7 Edge", Label: "Samsung Galaxy S7 Edge"},
+					{Value: "Samsung Galaxy S7", Label: "Samsung Galaxy S7"}, {Value: "Samsung Galaxy S6", Label: "Samsung Galaxy S6"},
+					{Value: "Nexus 5", Label: "Nexus 5 (tela menor, mais leve)"}, {Value: "Nexus 4", Label: "Nexus 4 (tela pequena)"},
+					{Value: "Nexus S", Label: "Nexus S (tela bem pequena)"}, {Value: "Nexus One", Label: "Nexus One (tela bem pequena)"},
+					{Value: "Nexus 7", Label: "Nexus 7 (tablet)"}, {Value: "Pixel C", Label: "Pixel C (tablet grande)"},
+				}},
+			// EMULATOR_DATA_PARTITION is the image's own setting (default 550m, documented as "900m").
+			{Key: "EMULATOR_DATA_PARTITION", Label: "Espaço para apps no celular", Kind: FieldChoice, Default: "2048m",
+				Hint: "O armazenamento interno do celular, onde ficam os apps instalados. Ocupa o disco do servidor.",
+				Choices: []Choice{{Value: "550m", Label: "550 MB (o padrão da imagem, cabem poucos apps)"}, {Value: "2048m", Label: "2 GB"},
+					{Value: "4096m", Label: "4 GB"}, {Value: "8192m", Label: "8 GB"}}},
 			{Key: "VNC_PASSWORD", Label: "Senha da tela", Kind: FieldPassword, Min: 6,
 				Hint: "Pedida ao abrir a tela. Em branco, o painel gera uma (ela aparece em Como acessar)."},
 		},
 		Credentials: []Credential{{Label: "Senha da tela", Key: "VNC_PASSWORD", Secret: true}},
 		Docker: &DockerPreset{
-			// The free images are emulator_11.0 to emulator_14.0 (Android 14, API 34); the
-			// emulator_playstore_* ones bring the Google Play Store.
+			// The version comes from the ANDROID_VERSION question (its answer is the image tag).
 			Image: "budtmo/docker-android:{{version}}", Version: "emulator_14.0",
 			VersionHint: "emulator_11.0 a emulator_14.0 (versão do Android); com a Play Store: emulator_playstore_14.0",
 			Port:        6080,
@@ -388,24 +419,60 @@ var catalog = []Template{
 	},
 	{
 		ID: "windows", Name: "Windows (máquina virtual)", Category: "Emuladores", Icon: "desktop_windows",
-		Summary:     "Um computador Windows 11 ou 10 completo rodando no servidor, com a tela dentro do painel.",
-		Description: "Roda o Windows numa máquina virtual dentro de um contêiner Docker (imagem dockurr/windows): na primeira vez, o próprio contêiner baixa o Windows da Microsoft e instala sozinho, sem você clicar em nada. A tela aparece no navegador, pela aba Tela do serviço. Precisa de virtualização de hardware (KVM) no servidor; o painel confere antes de instalar. A rede do Windows sai pela do contêiner (modo usuário): a internet funciona, mas o Windows não recebe conexões de fora. O disco do Windows fica numa pasta guardada e sobrevive às publicações. A licença do Windows é sua responsabilidade.",
+		Summary:     "Um computador Windows completo (do 2000 ao 11, Windows Server, Tiny11 e ReactOS) rodando no servidor, com a tela dentro do painel.",
+		Description: "Roda o Windows numa máquina virtual dentro de um contêiner Docker (imagem dockurr/windows; em servidor ARM, dockurr/windows-arm, com o Windows 11 e 10 para ARM): na primeira vez, o próprio contêiner baixa o Windows e instala sozinho, sem você clicar em nada. A tela aparece no navegador, pela aba Tela do serviço. Precisa de virtualização de hardware (KVM) no servidor; o painel confere antes de instalar e sugere a versão, a memória e os núcleos que cabem no servidor escolhido. A rede do Windows sai pela do contêiner (modo usuário): a internet funciona, mas o Windows não recebe conexões de fora. O disco do Windows fica numa pasta guardada e sobrevive às publicações. A licença do Windows é sua responsabilidade.",
 		Docs:        "https://github.com/dockur/windows",
 		After:       "Abra a aba Tela do serviço e acompanhe: o download e a instalação levam de 15 a 40 minutos. Depois o Windows entra sozinho com o usuário e a senha mostrados em Como acessar.",
 		MainLabel:   "Tela do Windows",
 		Fields: []Field{
+			// The VERSION values of dockur/windows (readme, v6.06): every one boots the same way. MemMB
+			// is the whole server: the guest's minimum plus about 1 GB for the rest. The amd64-only
+			// ones do not exist in dockurr/windows-arm (its readme lists the 11, 10 and Tiny11 ones).
 			{Key: "VERSION", Label: "Qual Windows", Kind: FieldChoice, Default: "11",
-				Hint: "Baixado direto da Microsoft na primeira vez.",
-				Choices: []Choice{{"11", "Windows 11 Pro"}, {"10", "Windows 10 Pro"}, {"11l", "Windows 11 LTSC (sem apps da loja, mais leve)"},
-					{"10l", "Windows 10 LTSC (mais leve)"}, {"2025", "Windows Server 2025"}, {"2022", "Windows Server 2022"}}},
-			{Key: "RAM_SIZE", Label: "Memória para o Windows", Kind: FieldChoice, Default: "4G",
-				Hint:    "Sai da memória do servidor. Deixe sobrar pelo menos 1 GB para o resto.",
-				Choices: []Choice{{"4G", "4 GB (mínimo para o Windows 11)"}, {"6G", "6 GB"}, {"8G", "8 GB"}, {"12G", "12 GB"}, {"16G", "16 GB"}}},
-			{Key: "CPU_CORES", Label: "Núcleos do processador", Kind: FieldChoice, Default: "2",
-				Choices: []Choice{{"2", "2 núcleos"}, {"4", "4 núcleos"}, {"6", "6 núcleos"}, {"8", "8 núcleos"}}},
+				Hint: "Baixado direto da Microsoft na primeira vez (o Tiny11, o Tiny10 e o ReactOS vêm dos próprios projetos). Num servidor com pouca memória, prefira o Tiny11, o Windows 10 LTSC ou um Windows antigo.",
+				Choices: []Choice{
+					{Value: "11", Label: "Windows 11 Pro", MemMB: 5120},
+					{Value: "11l", Label: "Windows 11 LTSC (sem apps da loja, mais leve)", MemMB: 5120},
+					{Value: "11e", Label: "Windows 11 Enterprise", MemMB: 5120},
+					{Value: "tiny11", Label: "Tiny11 (Windows 11 enxuto, pede menos memória)", MemMB: 3072},
+					{Value: "core11", Label: "Tiny11 Core (o Windows 11 mínimo, sem atualizações)", MemMB: 3072},
+					{Value: "10", Label: "Windows 10 Pro", MemMB: 3072},
+					{Value: "10l", Label: "Windows 10 LTSC (mais leve)", MemMB: 3072},
+					{Value: "10e", Label: "Windows 10 Enterprise", MemMB: 3072},
+					{Value: "tiny10", Label: "Tiny10 (Windows 10 enxuto)", MemMB: 2048, Arch: amd64Only},
+					{Value: "8e", Label: "Windows 8.1 Enterprise", MemMB: 3072, Arch: amd64Only},
+					{Value: "7u", Label: "Windows 7 Ultimate", MemMB: 2048, Arch: amd64Only},
+					{Value: "vu", Label: "Windows Vista Ultimate", MemMB: 2048, Arch: amd64Only},
+					{Value: "xp", Label: "Windows XP Professional (bem leve)", MemMB: 2048, Arch: amd64Only},
+					{Value: "2k", Label: "Windows 2000 Professional (bem leve)", MemMB: 2048, Arch: amd64Only},
+					{Value: "2025", Label: "Windows Server 2025", MemMB: 5120, Arch: amd64Only},
+					{Value: "2022", Label: "Windows Server 2022", MemMB: 5120, Arch: amd64Only},
+					{Value: "2019", Label: "Windows Server 2019", MemMB: 4096, Arch: amd64Only},
+					{Value: "2016", Label: "Windows Server 2016", MemMB: 4096, Arch: amd64Only},
+					{Value: "2012", Label: "Windows Server 2012", MemMB: 3072, Arch: amd64Only},
+					{Value: "2008", Label: "Windows Server 2008", MemMB: 3072, Arch: amd64Only},
+					{Value: "2003", Label: "Windows Server 2003 (bem leve)", MemMB: 2048, Arch: amd64Only},
+					{Value: "reactos", Label: "ReactOS (livre e gratuito, parecido com o Windows, o mais leve)", MemMB: 2048, Arch: amd64Only},
+				}},
+			{Key: "RAM_SIZE", Label: "Memória para o Windows", Kind: FieldChoice, Default: "4G", Largest: true,
+				Hint: "Sai da memória do servidor. O painel sugere o máximo que cabe deixando o resto respirar.",
+				Choices: []Choice{
+					{Value: "1G", Label: "1 GB (só para Windows antigos)", MemMB: 2048}, {Value: "2G", Label: "2 GB", MemMB: 3072},
+					{Value: "3G", Label: "3 GB", MemMB: 4096}, {Value: "4G", Label: "4 GB (mínimo para o Windows 11)", MemMB: 5120},
+					{Value: "6G", Label: "6 GB", MemMB: 7168}, {Value: "8G", Label: "8 GB", MemMB: 9216}, {Value: "12G", Label: "12 GB", MemMB: 13312},
+					{Value: "16G", Label: "16 GB", MemMB: 17408}, {Value: "24G", Label: "24 GB", MemMB: 25600}, {Value: "32G", Label: "32 GB", MemMB: 33792},
+				}},
+			{Key: "CPU_CORES", Label: "Núcleos do processador", Kind: FieldChoice, Default: "2", Largest: true,
+				Hint: "Os núcleos são divididos com o resto do servidor, não ficam presos ao Windows.",
+				Choices: []Choice{
+					{Value: "1", Label: "1 núcleo", Cores: 1}, {Value: "2", Label: "2 núcleos", Cores: 2}, {Value: "4", Label: "4 núcleos", Cores: 4},
+					{Value: "6", Label: "6 núcleos", Cores: 6}, {Value: "8", Label: "8 núcleos", Cores: 8}, {Value: "12", Label: "12 núcleos", Cores: 12},
+					{Value: "16", Label: "16 núcleos", Cores: 16},
+				}},
 			{Key: "DISK_SIZE", Label: "Tamanho do disco C:", Kind: FieldChoice, Default: "64G",
-				Hint:    "Ocupa espaço no servidor só conforme o Windows usa.",
-				Choices: []Choice{{"64G", "64 GB"}, {"96G", "96 GB"}, {"128G", "128 GB"}, {"256G", "256 GB"}}},
+				Hint: "Ocupa espaço no servidor só conforme o Windows usa.",
+				Choices: []Choice{{Value: "32G", Label: "32 GB (bom para Windows antigos e Tiny)"}, {Value: "64G", Label: "64 GB"},
+					{Value: "96G", Label: "96 GB"}, {Value: "128G", Label: "128 GB"}, {Value: "256G", Label: "256 GB"}, {Value: "512G", Label: "512 GB"}}},
 			{Key: "USERNAME", Label: "Usuário do Windows", Default: "usuario", Min: 3},
 			{Key: "PASSWORD", Label: "Senha do Windows", Kind: FieldPassword, Min: 8,
 				Hint: "Em branco, o painel gera uma senha forte (ela aparece em Como acessar)."},
@@ -416,12 +483,14 @@ var catalog = []Template{
 		Docker: &DockerPreset{
 			// v6.06 is the latest release (2026-10). The container asks for NET_ADMIN and /dev/net/tun only
 			// for bridged networking; without them it falls back to user-mode networking (passt).
+			// On an ARM server the same setup runs dockurr/windows-arm, released with the same tags.
 			Image: "dockurr/windows:{{version}}", Version: "6.06", VersionHint: "uma tag da imagem dockurr/windows, como 6.06",
+			ImageByArch: map[string]string{"arm64": "dockurr/windows-arm:{{version}}"},
 			Port:        8006,
 			Mounts:      []DockerMount{{Name: "disco", Target: "/storage"}},
 			Devices:     []string{KVMDevice},
 			StopTimeout: 120, // the guest gets time to shut down cleanly (the image asks for 2 minutes)
-			Arch:        []string{"amd64"},
+			Arch:        []string{"amd64", "arm64"},
 		},
 		Screen:   &Screen{Hint: "Clique na tela para usar o mouse e o teclado. Para colar texto, use a barra lateral do visualizador."},
 		MemoryMB: 5120,
@@ -429,20 +498,36 @@ var catalog = []Template{
 	},
 	{
 		ID: "desktop-linux", Name: "Desktop Linux no navegador", Category: "Emuladores", Icon: "computer",
-		Summary:     "Uma área de trabalho Ubuntu com Firefox, com a tela dentro do painel. Funciona em qualquer VPS.",
-		Description: "Roda uma área de trabalho Ubuntu (Xfce) com o navegador Firefox num contêiner Docker (imagem accetto/ubuntu-vnc-xfce-firefox-g3) e mostra a tela pela aba Tela do serviço. Não usa máquina virtual, por isso não precisa de KVM: é a opção para VPS sem virtualização aninhada. Os arquivos da pasta \"arquivos\" (dentro da pasta pessoal) sobrevivem às publicações; o resto volta ao original.",
+		Summary:     "Uma área de trabalho Ubuntu ou Debian, com Firefox, Chromium ou sem navegador, com a tela dentro do painel. Funciona em qualquer VPS.",
+		Description: "Roda uma área de trabalho Linux (Xfce) num contêiner Docker (imagens accetto/*-vnc-xfce-*-g3) e mostra a tela pela aba Tela do serviço. Você escolhe o sistema (Ubuntu 24.04 ou Debian 13) e o navegador (Firefox, Chromium ou nenhum, que é a opção mais leve). Não usa máquina virtual, por isso não precisa de KVM: é a opção para VPS sem virtualização aninhada. Os arquivos da pasta \"arquivos\" (dentro da pasta pessoal) sobrevivem às publicações; o resto volta ao original.",
 		Docs:        "https://github.com/accetto/ubuntu-vnc-xfce-g3",
 		After:       "Abra a aba Tela do serviço e entre com a Senha da tela, mostrada em Como acessar. Guarde o que for importante na pasta \"arquivos\".",
 		MainLabel:   "Área de trabalho",
 		Fields: []Field{
+			// Each option is another image of the same family (same startup, port and home folder),
+			// all amd64 only. Tags checked on Docker Hub (2026-12); Debian+Chromium tried with the
+			// panel's container settings: the desktop comes up and Chromium opens from its desktop
+			// icon (which passes --no-sandbox, needed as root).
+			{Key: "DESKTOP", Label: "Sistema e navegador", Kind: FieldChoice, Default: "ubuntu-vnc-xfce-firefox-g3:24.04",
+				Hint: "Sem navegador é o mais leve. No Chromium, abra o navegador pelo ícone da área de trabalho.",
+				Choices: []Choice{
+					{Value: "ubuntu-vnc-xfce-firefox-g3:24.04", Label: "Ubuntu 24.04 com Firefox", MemMB: 2048},
+					{Value: "ubuntu-vnc-xfce-chromium-g3:24.04", Label: "Ubuntu 24.04 com Chromium", MemMB: 2048},
+					{Value: "debian-vnc-xfce-firefox-g3:13", Label: "Debian 13 com Firefox", MemMB: 2048},
+					{Value: "debian-vnc-xfce-chromium-g3:13", Label: "Debian 13 com Chromium", MemMB: 2048},
+					{Value: "ubuntu-vnc-xfce-g3:24.04", Label: "Ubuntu 24.04 sem navegador (mais leve)", MemMB: 1024},
+					{Value: "debian-vnc-xfce-g3:13", Label: "Debian 13 sem navegador (mais leve)", MemMB: 1024},
+				}},
 			{Key: "VNC_RESOLUTION", Label: "Tamanho da tela", Kind: FieldChoice, Default: "1360x768",
-				Choices: []Choice{{"1280x720", "1280 × 720"}, {"1360x768", "1360 × 768"}, {"1600x900", "1600 × 900"}, {"1920x1080", "1920 × 1080 (Full HD)"}}},
+				Choices: []Choice{{Value: "1024x768", Label: "1024 × 768 (tela pequena)"}, {Value: "1280x720", Label: "1280 × 720"},
+					{Value: "1360x768", Label: "1360 × 768"}, {Value: "1600x900", Label: "1600 × 900"}, {Value: "1920x1080", Label: "1920 × 1080 (Full HD)"}}},
 			{Key: "VNC_PW", Label: "Senha da tela", Kind: FieldPassword, Min: 6,
 				Hint: "Pedida ao abrir a tela. Em branco, o painel gera uma (ela aparece em Como acessar)."},
 		},
 		Credentials: []Credential{{Label: "Senha da tela", Key: "VNC_PW", Secret: true}},
 		Docker: &DockerPreset{
-			Image: "accetto/ubuntu-vnc-xfce-firefox-g3:{{version}}", Version: "latest", VersionHint: "uma tag da imagem accetto/ubuntu-vnc-xfce-firefox-g3, como latest",
+			// The image is the DESKTOP answer (name and tag); there is no separate version.
+			Image: "accetto/{{image}}", ImageField: "DESKTOP",
 			Port: 6901,
 			// Root, on purpose. The image's startup ("user generator") makes /dockerstartup and the home
 			// folder its user's with `sudo chown`, and every container of the panel runs with
@@ -458,7 +543,7 @@ var catalog = []Template{
 			ShmMB: 512, // Firefox crashes tabs with Docker's 64 MiB /dev/shm
 			Arch:  []string{"amd64"},
 		},
-		Screen:   &Screen{Path: "vnc.html?autoconnect=true&resize=scale&reconnect=true&path={{base}}websockify", Hint: "Clique na tela para usar o mouse e o teclado.", PasswordKey: "VNC_PW"},
+		Screen:   &Screen{Path: "vnc.html?autoconnect=true&resize=scale&reconnect=true&path={{base}}websockify", Hint: "Clique na tela para usar o mouse e o teclado. O navegador abre pelo ícone da área de trabalho.", PasswordKey: "VNC_PW"},
 		MemoryMB: 1024,
 		DiskGB:   4,
 	},

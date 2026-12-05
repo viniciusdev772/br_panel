@@ -4,6 +4,16 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 
 ## [Não lançado]
 
+### Adicionado
+Emuladores que se ajustam ao servidor:
+- **O painel escolhe o que mais funciona no servidor**: ao instalar um emulador, a memória, os núcleos e o processador do servidor escolhido definem o que já vem marcado. Uma versão que não cabe dá lugar à primeira que cabe (num servidor de 4 GB, o Windows 11 vira Tiny11), a memória e os núcleos sugeridos são os maiores que cabem e ainda cobrem a versão, e as opções que não funcionam ficam apagadas com o motivo. A instalação confere o mesmo (também pela CLI) e recusa antes de criar qualquer coisa. Na lista de modelos, cada emulador diz se funciona neste servidor. API: as opções de `GET /api/v1/templates` trazem `mem_mb`, `cores` e `arch`, e as perguntas `version` e `largest`.
+- **Mais Windows**: 22 versões, entre elas Windows 8.1, 7, Vista, XP e 2000, as edições Enterprise, Windows Server 2019 a 2003, Tiny11, Tiny11 Core, Tiny10 e ReactOS; memória de 1 a 32 GB, de 1 a 16 núcleos e disco de 32 a 512 GB. Em servidor ARM, o mesmo modelo usa `dockurr/windows-arm` (Windows 11, 10 e Tiny11 para ARM), em vez de ser recusado.
+- **Mais Android**: a versão vira uma pergunta (Android 11, 12, 13 ou 14, com ou sem Google Play), há 12 modelos de celular e tablet e uma escolha do espaço para apps (550 MB a 8 GB).
+- **Mais desktops Linux**: Ubuntu 24.04 ou Debian 13, com Firefox, Chromium ou sem navegador (o mais leve). O Debian com Chromium foi testado com as configurações de contêiner do painel: a área de trabalho liga e o navegador abre pelo ícone.
+
+### Corrigido
+- **Listas de escolha com um "✓" gigante**: ao abrir uma lista (modelo do Windows, servidor, tamanho do disco…), o sinal de escolhido ocupava a lista inteira e escondia as opções. O CSS gerado do HeroUI deixava de fora as partes `ListBox.Item` e `ListBox.Section`; agora entram.
+
 ### Segurança
 Revisão de segurança do projeto inteiro (detalhes em `docs/security.md`):
 - **Links e pipes plantados**: o painel (root) não segue mais links nem trava em pipes nas pastas que as aplicações e os bancos controlam (estado do deploy, arquivos de modelos, volumes, pastas de montagem, detecção, configurações dos bancos, ferramentas de leitura do assistente). A pasta de cada banco e de cada app Docker volta a ser do root; `backups/` dos bancos é só do root.
