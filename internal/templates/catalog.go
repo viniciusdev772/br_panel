@@ -488,6 +488,9 @@ var catalog = []Template{
 			ImageByArch: map[string]string{"arm64": "dockurr/windows-arm:{{version}}"},
 			Port:        8006,
 			Mounts:      []DockerMount{{Name: "disco", Target: "/storage"}},
+			// The image takes HOST as the computer name (letters, digits and hyphens) and stops on the
+			// panel's "0.0.0.0" ("The HOST variable may only contain letters…", seen on a real server).
+			Env:         []EnvVar{{Key: "HOST", Value: "windows"}},
 			Devices:     []string{KVMDevice},
 			StopTimeout: 120, // the guest gets time to shut down cleanly (the image asks for 2 minutes)
 			Arch:        []string{"amd64", "arm64"},

@@ -12,6 +12,7 @@ Emuladores que se ajustam ao servidor:
 - **Mais desktops Linux**: Ubuntu 24.04 ou Debian 13, com Firefox, Chromium ou sem navegador (o mais leve). O Debian com Chromium foi testado com as configurações de contêiner do painel: a área de trabalho liga e o navegador abre pelo ícone.
 
 ### Corrigido
+- **Windows parava em "The HOST variable may only contain letters…"**: o painel dá `HOST=0.0.0.0` a todo contêiner, e a imagem `dockurr/windows` lê `HOST` como o nome do computador. Agora um `HOST` definido nas variáveis do serviço vale sobre o do painel, e o modelo do Windows já vem com `HOST=windows`. Quem já instalou: em Variáveis do serviço, acrescente `HOST=windows` e publique de novo.
 - **Listas de escolha com um "✓" gigante**: ao abrir uma lista (modelo do Windows, servidor, tamanho do disco…), o sinal de escolhido ocupava a lista inteira e escondia as opções. O CSS gerado do HeroUI deixava de fora as partes `ListBox.Item` e `ListBox.Section`; agora entram.
 
 ### Segurança
