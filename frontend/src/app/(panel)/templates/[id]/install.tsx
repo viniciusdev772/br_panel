@@ -10,8 +10,8 @@ import { ProjectNote, ProjectPick } from "@/components/project-select";
 import { ServerSelect, serverChoices } from "@/components/server-select";
 import { act, errorText, getJSON } from "@/lib/api";
 import { projectFromURL, withProject } from "@/lib/projects";
-import { choiceFits, choiceWhyNot, fitOf, memText, recommend, tplTags, type Fit, type Tpl, type TplCatalog, type TplField } from "@/lib/templates";
-import type { ServersResponse } from "@/lib/types";
+import { choiceFits, choiceWhyNot, fitOf, memText, needNow, recommend, tplTags, type Fit, type Tpl, type TplCatalog, type TplField } from "@/lib/templates";
+import type { AppInfo, ServersResponse } from "@/lib/types";
 
 type Addr = "auto" | "own" | "none";
 
@@ -161,8 +161,13 @@ function InstallForm({ tpl, autoDomain, project, setProject }: { tpl: Tpl; autoD
   // greyed out with the reason. The install checks the same (templates.CheckFit).
   const fit: Fit = fitOf(target?.host);
   const sized = allFields.some((f) => f.choices?.some((c) => c.mem_mb || c.cores || c.arch?.length));
-  const fitKey = `${fit.memMB}/${fit.cores}/${fit.arch}`;
+  const fitKey = `${fit.memMB}/${Math.round(fit.availMB / 256)}/${fit.cores}/${fit.arch}`;
   const versionField = allFields.some((f) => f.version);
+  // Other emulators already on that server: two virtual machines rarely fit in one server's
+  // memory, and a server out of memory also stops answering the panel.
+  const { data: apps } = useSWR(sized ? "/api/apps" : null, getJSON<AppInfo[]>);
+  const others = (apps ?? []).filter((a) => a.screen && (a.node ?? "") === (remote ? node : ""));
+  const short = sized && fit.availMB > 0 && needNow(allFields, answers) > fit.availMB;
   useEffect(() => {
     if (!sized) return;
     setAnswers((a) => {
@@ -441,10 +446,26 @@ function InstallForm({ tpl, autoDomain, project, setProject }: { tpl: Tpl; autoD
                 <Info className="mt-0.5 size-4 shrink-0 text-muted" aria-hidden="true" />
                 <span>
                   Já escolhemos o que mais funciona {remote ? `em ${node}` : "neste servidor"}: {memText(fit.memMB)} de memória
+                  {fit.availMB ? ` (${memText(fit.availMB)} livres agora)` : ""}
                   {fit.cores ? `, ${fit.cores} ${fit.cores === 1 ? "núcleo" : "núcleos"}` : ""}
                   {fit.arch ? `, processador ${fit.arch === "arm64" ? "ARM" : "Intel ou AMD"}` : ""}. O que não cabe fica apagado na lista; mudar uma opção é com você.
                 </span>
               </p>
+            )}
+            {sized && (short || others.length > 0) && (
+              <Alert status="warning">
+                <Alert.Indicator />
+                <Alert.Content>
+                  <Alert.Title>{short ? "Pouca memória livre agora" : "Já há um emulador neste servidor"}</Alert.Title>
+                  <Alert.Description>
+                    {others.length > 0 && `Já ${others.length === 1 ? "roda" : "rodam"} aqui: ${others.map((a) => a.name).join(", ")}. `}
+                    {short
+                      ? `O que você escolheu precisa de uns ${memText(needNow(allFields, answers))} livres, e agora há ${memText(fit.availMB)}. `
+                      : "Dois emuladores raramente cabem na memória de um servidor. "}
+                    Sem memória, o emulador não liga (fica na tela de espera) e o servidor fica tão lento que o painel perde contato com ele. Pare ou remova o outro emulador, ou escolha uma opção mais leve.
+                  </Alert.Description>
+                </Alert.Content>
+              </Alert>
             )}
             {confirmFields.map((f) => (
               <Alert key={f.name} status="warning">

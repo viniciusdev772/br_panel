@@ -62,6 +62,10 @@ const (
 	tunnelBacklog  = 1 // streams an agent may leave waiting (see handleTunnel)
 )
 
+// TunnelWriteTimeout is how long either side of the tunnel waits for a write or a keepalive
+// answer before giving the tunnel up (yamux ConnectionWriteTimeout; the agent uses it too).
+const TunnelWriteTimeout = 30 * time.Second
+
 // Hub accepts the agents and keeps one tunnel per server.
 type Hub struct {
 	ID      *Identity
@@ -243,6 +247,9 @@ func (h *Hub) handleTunnel(w http.ResponseWriter, r *http.Request) {
 	cfg := yamux.DefaultConfig()
 	cfg.LogOutput = io.Discard
 	cfg.KeepAliveInterval = 20 * time.Second
+	// A server short of memory (an emulator using all of it) can take well over yamux's default
+	// 10 s to answer a keepalive; it is slow, not gone. The tunnel only drops after this.
+	cfg.ConnectionWriteTimeout = TunnelWriteTimeout
 	// Only the panel opens streams and nothing here accepts one. A stream the (possibly compromised)
 	// server opens waits in this queue holding up to a receive window of data, and past the queue
 	// yamux resets it: the default of 256 would let one server park 64 MiB in the panel.
@@ -278,6 +285,7 @@ func (h *Hub) attach(name string, t *tunnel) {
 		_ = old.sess.Close() // the agent reconnected: the newest tunnel wins
 	}
 	h.sessions[name] = t
+	h.dropIdle(name)
 }
 
 func (h *Hub) detach(name string, sess *yamux.Session) {
@@ -287,6 +295,16 @@ func (h *Hub) detach(name string, sess *yamux.Session) {
 		delete(h.sessions, name)
 	}
 	_ = sess.Close()
+	h.dropIdle(name)
+}
+
+// dropIdle forgets the kept-alive connections of the server's client: they are streams of the
+// tunnel that just closed, and reusing one would fail the first call after the agent is back.
+// Called with h.mu held.
+func (h *Hub) dropIdle(name string) {
+	if r := h.remotes[name]; r != nil {
+		r.CloseIdle()
+	}
 }
 
 func (h *Hub) closeAll() {
@@ -308,13 +326,21 @@ func (h *Hub) heartbeat(name string, sess *yamux.Session, ip string) {
 		start := time.Now()
 		hello, err := r.Hello(ctx)
 		cancel()
-		if err == nil {
+		switch {
+		case err == nil:
 			h.setRTT(name, time.Since(start))
 			misses = 0
 			h.Reg.Seen(name, ip, hello)
-		} else if misses++; misses >= heartbeatMiss {
-			h.detach(name, sess)
-			return
+		case alive(sess):
+			// The agent is too busy to answer (a server out of memory swaps for minutes) but the
+			// tunnel itself still answers: closing it would only cut the work in progress, such as
+			// a deploy, and the agent would have to reconnect into the same slow machine.
+			misses = 0
+		default:
+			if misses++; misses >= heartbeatMiss {
+				h.detach(name, sess)
+				return
+			}
 		}
 		select {
 		case <-sess.CloseChan():
@@ -323,6 +349,12 @@ func (h *Hub) heartbeat(name string, sess *yamux.Session, ip string) {
 		case <-t.C:
 		}
 	}
+}
+
+// alive pings the tunnel itself (no agent code involved); yamux bounds it by TunnelWriteTimeout.
+func alive(sess *yamux.Session) bool {
+	_, err := sess.Ping()
+	return err == nil
 }
 
 func (h *Hub) setRTT(name string, d time.Duration) {

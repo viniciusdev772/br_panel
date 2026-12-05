@@ -234,6 +234,7 @@ func serveOnce(ctx context.Context, dir string, cfg Config, cert tls.Certificate
 	ycfg := yamux.DefaultConfig()
 	ycfg.LogOutput = io.Discard
 	ycfg.KeepAliveInterval = 20 * time.Second
+	ycfg.ConnectionWriteTimeout = cluster.TunnelWriteTimeout // slow is not gone (see the hub)
 	sess, err := yamux.Server(&readerConn{Conn: conn, r: br}, ycfg)
 	if err != nil {
 		conn.Close()

@@ -38,6 +38,10 @@ func NewRemote(name string, dial func(ctx context.Context) (net.Conn, error)) *R
 // Name implements Node.
 func (r *Remote) Name() string { return r.name }
 
+// CloseIdle drops the kept-alive connections, which are streams of one tunnel: after the tunnel
+// is replaced they are dead, and the next call must open a stream on the new one.
+func (r *Remote) CloseIdle() { r.hc.CloseIdleConnections() }
+
 // call posts in to path on the agent and decodes the answer into out.
 func (r *Remote) call(ctx context.Context, path string, in, out any) error {
 	body, err := json.Marshal(in)

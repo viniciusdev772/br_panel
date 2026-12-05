@@ -20,6 +20,7 @@ export type AppInfo = {
   missing_env?: string[];
   node?: string; // server it runs on: "" = this one
   project?: string; // project it belongs to; absent = none
+  screen?: boolean; // an emulator or remote desktop (aba Tela)
 };
 
 export type DBInfo = {

@@ -129,7 +129,7 @@ export function Project() {
               </p>
               {app.node && (live?.state ?? app.state) === "unknown" && (
                 <p className="max-w-[560px] text-[13px] text-muted">
-                  O painel não consegue falar com o servidor {app.node} agora. O serviço provavelmente continua rodando lá; só não dá para ver o estado nem mudar nada até o servidor voltar.
+                  O painel não consegue falar com o servidor {app.node} agora e volta sozinho quando ele responder. O serviço provavelmente continua rodando lá. Causas comuns: o servidor está sem memória (um emulador ou outro serviço usando tudo: veja a memória em Servidores), desligado ou sem internet. Se não voltar em alguns minutos, reinicie o agente no servidor com <code>systemctl restart brpanel-agent</code>.
                 </p>
               )}
             </div>

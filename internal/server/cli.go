@@ -73,6 +73,7 @@ func (s *Server) appInfo(a store.App) cli.AppInfo {
 		AutoScale: cli.ScaleInfo{Enabled: a.AutoScale.Enabled, Min: a.AutoScale.Min, Max: a.AutoScale.Max, CPU: a.AutoScale.TargetCPU,
 			Mem: a.AutoScale.TargetMem, OutCD: a.AutoScale.OutCooldown, InCD: a.AutoScale.InCooldown},
 	}
+	_, info.Screen = screenOf(a)
 	if a.Domain != "" {
 		info.URL = "https://" + a.Domain
 	}
