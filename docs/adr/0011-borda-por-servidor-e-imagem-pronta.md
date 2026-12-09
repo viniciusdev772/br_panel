@@ -1,6 +1,6 @@
 # ADR 0011 — Borda em cada servidor, imagem pronta entre servidores e balanceamento por DNS
 
-- **Status:** proposta (dez/2026); pacotes 1 e 2 implementados. Este texto fixa o desenho e a ordem dos pacotes.
+- **Status:** proposta (dez/2026); pacotes 1, 2 e 3 implementados. Este texto fixa o desenho e a ordem dos pacotes.
 - **Contexto:** pela [ADR 0010](0010-varios-servidores.md), o Nginx e o Let's Encrypt existem só no servidor principal, e todo domínio aponta para ele; o principal encaminha cada requisição pelo túnel WireGuard até a app. Quando o principal é a máquina mais fraca (2 CPUs, 3,8 GB) e a app roda numa máquina forte (6 CPUs, 11,7 GB), o principal vira o gargalo e o ponto único de falha da entrada: se ele cai, o site sai do ar com a app saudável. Além disso, cada deploy num servidor remoto constrói a imagem lá, e mudar uma app de servidor (ou espalhar cópias) reconstrói tudo do zero.
 - **O que outras ferramentas fazem** (pesquisa de dez/2026):
   - **Coolify** roda um proxy em cada servidor que hospeda recursos e o DNS do domínio aponta para o servidor da app ([documentação](https://coolify.io/docs/core/networking/proxy/overview)); **Dokploy** instala o Traefik também nos servidores remotos e manda apontar o registro A para o IP do servidor ([documentação](https://mintlify.com/Dokploy/dokploy/core-concepts/domains-routing)). Nenhum dos dois documenta um proxy central roteando para IPs privados de outros servidores como padrão.
@@ -23,7 +23,7 @@
 - **Ordem dos pacotes** (cada um entregue e publicado antes do próximo):
   1. ~~`nginx` vira folha; rotas `nginx/*` e pacotes no agente; `App.Edge` e a coluna no SQLite; deploy remoto com borda no servidor e registro A no IP dele; testes com entradas hostis.~~ *(feito)*
   2. ~~Envio de imagem entre servidores (`images/get` → `images/load`) e uso em "Mover" e "Cópia".~~ *(feito: `ShipImage` e uso em "Mover"; "Cópia" entra no pacote 3)*
-  3. Cópia de teste, "Promover" e "Descartar".
+  3. ~~Cópia de teste, "Promover" e "Descartar".~~ *(feito: `Deployer.Clone`/`TestClone`/`PromoteClone`, `apps.cloned_from`, rotas `/apps/{name}/clone|test|promote` e comandos `apps clone|test|promote`)*
   4. Várias cópias em servidores diferentes com DNS de vários A e verificação de saúde pelo painel.
   5. Telas e CLI.
 - **Consequências:** + o painel fraco deixa de segurar o tráfego e de ser ponto único da entrada; + deploy entre servidores sem reconstruir; − cada servidor com borda precisa das portas 80/443 abertas ao mundo e do Nginx/certbot instalados; − o certificado só sai depois do DNS apontar (propagação, TTL); − o Nginx do principal e o do servidor da app precisam concordar sobre quem serve o domínio (a troca de `Edge` muda o registro e remove o vhost do outro lado).
