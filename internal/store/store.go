@@ -76,6 +76,10 @@ type App struct {
 	// uses the panel server; EdgeNode runs Nginx and certbot on the app's own remote server.
 	Edge string
 
+	// ClonedFrom is the source app name when this app was created as a ready-image clone on
+	// another server (docs/adr/0011); "" for normal apps. Only Create writes it.
+	ClonedFrom string
+
 	// Project is the project the app belongs to ("" = none). Create stores it; afterwards only
 	// SetAppProject changes it, never UpdateConfig.
 	Project string
@@ -471,6 +475,8 @@ ALTER TABLE apps ADD COLUMN project TEXT NOT NULL DEFAULT '';
 ALTER TABLE databases ADD COLUMN project TEXT NOT NULL DEFAULT '';
 `, `
 ALTER TABLE apps ADD COLUMN edge TEXT NOT NULL DEFAULT '';
+`, `
+ALTER TABLE apps ADD COLUMN cloned_from TEXT NOT NULL DEFAULT '';
 `}
 
 // Store is the panel's SQLite database: settings and apps.
@@ -566,7 +572,7 @@ func (s *Store) migrate() error {
 	return nil
 }
 
-const appCols = `name, repo, branch, build_cmd, start_cmd, port, domain, auto_deploy, env, kind, status, last_deploy, replicas, memory_mb, cpu_percent, rate_limit, autoscale, scale_at, web, root_dir, watch_paths, runtime, docker, port_off, active_n, active_release, node, project, edge`
+const appCols = `name, repo, branch, build_cmd, start_cmd, port, domain, auto_deploy, env, kind, status, last_deploy, replicas, memory_mb, cpu_percent, rate_limit, autoscale, scale_at, web, root_dir, watch_paths, runtime, docker, port_off, active_n, active_release, node, project, edge, cloned_from`
 
 type rowScanner interface{ Scan(...any) error }
 
@@ -575,7 +581,7 @@ func scanApp(r rowScanner) (App, error) {
 	var auto, last, scaled int64
 	var as, web, dk string
 	err := r.Scan(&a.Name, &a.Repo, &a.Branch, &a.BuildCmd, &a.StartCmd, &a.Port, &a.Domain, &auto, &a.Env, &a.Kind, &a.Status, &last, &a.Replicas, &a.MemoryMB, &a.CPUPercent, &a.RateLimit, &as, &scaled, &web, &a.RootDir, &a.WatchPaths,
-		&a.Runtime, &dk, &a.PortOff, &a.ActiveN, &a.ActiveRelease, &a.Node, &a.Project, &a.Edge)
+		&a.Runtime, &dk, &a.PortOff, &a.ActiveN, &a.ActiveRelease, &a.Node, &a.Project, &a.Edge, &a.ClonedFrom)
 	a.AutoDeploy = auto != 0
 	if dk != "" {
 		_ = json.Unmarshal([]byte(dk), &a.Docker) // a damaged value just means an empty spec
@@ -625,9 +631,18 @@ func b2i(b bool) int {
 	return 0
 }
 
+// validateAppEdge validates Edge for Create/UpdateConfig: a clone on another server may inherit
+// EdgeNode before it receives a domain upon promotion.
+func validateAppEdge(edge, nodeName, domain, clonedFrom string) error {
+	if edge == EdgeNode && clonedFrom != "" && nodeName != "" && domain == "" {
+		return nil
+	}
+	return ValidateEdge(edge, nodeName, domain)
+}
+
 // Create inserts a new app; ErrExists if the name or domain is already taken.
 func (s *Store) Create(a App) error {
-	if err := ValidateEdge(a.Edge, a.Node, a.Domain); err != nil {
+	if err := validateAppEdge(a.Edge, a.Node, a.Domain, a.ClonedFrom); err != nil {
 		return err
 	}
 	var taken int
@@ -637,13 +652,59 @@ func (s *Store) Create(a App) error {
 	if err := projectExists(s.db, a.Project); err != nil {
 		return err
 	}
-	_, err := s.db.Exec(`INSERT INTO apps (name, repo, branch, build_cmd, start_cmd, port, domain, auto_deploy, env, replicas, memory_mb, cpu_percent, rate_limit, autoscale, root_dir, watch_paths, runtime, docker, status, created_at, node, project, edge)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		a.Name, a.Repo, a.Branch, a.BuildCmd, a.StartCmd, a.Port, a.Domain, b2i(a.AutoDeploy), a.Env, max(a.Replicas, 1), a.MemoryMB, a.CPUPercent, a.RateLimit, a.autoscaleJSON(), a.RootDir, a.WatchPaths, a.Runtime, a.dockerJSON(), StatusIdle, time.Now().Unix(), a.Node, a.Project, a.Edge)
+	_, err := s.db.Exec(`INSERT INTO apps (name, repo, branch, build_cmd, start_cmd, port, domain, auto_deploy, env, replicas, memory_mb, cpu_percent, rate_limit, autoscale, root_dir, watch_paths, runtime, docker, status, created_at, node, project, edge, cloned_from)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		a.Name, a.Repo, a.Branch, a.BuildCmd, a.StartCmd, a.Port, a.Domain, b2i(a.AutoDeploy), a.Env, max(a.Replicas, 1), a.MemoryMB, a.CPUPercent, a.RateLimit, a.autoscaleJSON(), a.RootDir, a.WatchPaths, a.Runtime, a.dockerJSON(), StatusIdle, time.Now().Unix(), a.Node, a.Project, a.Edge, a.ClonedFrom)
 	if isConstraint(err) {
 		return ErrExists
 	}
 	return err
+}
+
+// TransferDomain atomically moves the main domain and extra domains from srcName to dstName
+// inside one transaction (required because apps.domain has a UNIQUE index). If srcName used
+// EdgeNode, its edge is reset to "" because it no longer owns a domain.
+func (s *Store) TransferDomain(srcName, dstName string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	src, err := scanApp(tx.QueryRow(`SELECT `+appCols+` FROM apps WHERE name = ?`, srcName))
+	if err != nil {
+		return ErrNotFound
+	}
+	dst, err := scanApp(tx.QueryRow(`SELECT `+appCols+` FROM apps WHERE name = ?`, dstName))
+	if err != nil {
+		return ErrNotFound
+	}
+	if src.Domain == "" {
+		return errors.New("a aplicação de origem não tem domínio configurado")
+	}
+
+	movedDomain := src.Domain
+	movedExtras := src.Web.Domains
+
+	srcWeb := src.Web
+	srcWeb.Domains = nil
+	srcEdge := src.Edge
+	if srcEdge == EdgeNode {
+		srcEdge = ""
+	}
+	dstWeb := dst.Web
+	dstWeb.Domains = movedExtras
+
+	if _, err := tx.Exec(`UPDATE apps SET domain = '', web = ?, edge = ? WHERE name = ?`, srcWeb.json(), srcEdge, srcName); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE apps SET domain = ?, web = ? WHERE name = ?`, movedDomain, dstWeb.json(), dstName); err != nil {
+		if isConstraint(err) {
+			return ErrExists
+		}
+		return err
+	}
+	return tx.Commit()
 }
 
 // SetNode moves an app to another server in the database only. UpdateConfig never touches the
@@ -673,11 +734,11 @@ func (s *Store) SetNode(name, node string) error {
 // server (SetNode), its project (SetAppProject) or the state of its live containers (port_off,
 // active_n, active_release).
 func (s *Store) UpdateConfig(a App) error {
-	curNode := a.Node
-	if err := s.db.QueryRow(`SELECT node FROM apps WHERE name = ?`, a.Name).Scan(&curNode); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	curNode, curCloned := a.Node, a.ClonedFrom
+	if err := s.db.QueryRow(`SELECT node, cloned_from FROM apps WHERE name = ?`, a.Name).Scan(&curNode, &curCloned); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	if err := ValidateEdge(a.Edge, curNode, a.Domain); err != nil {
+	if err := validateAppEdge(a.Edge, curNode, a.Domain, curCloned); err != nil {
 		return err
 	}
 	_, err := s.db.Exec(`UPDATE apps SET repo=?, branch=?, build_cmd=?, start_cmd=?, port=?, domain=?, auto_deploy=?, env=?, replicas=?, memory_mb=?, cpu_percent=?, rate_limit=?, autoscale=?, root_dir=?, watch_paths=?, docker=?, edge=? WHERE name=?`,
