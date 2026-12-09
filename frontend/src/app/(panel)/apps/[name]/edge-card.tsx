@@ -183,7 +183,7 @@ export function EdgeCard({ app, onTab, refresh }: { app: AppDetail; onTab: (tab:
           </p>
         )}
 
-        {selected === "node" && canUseNode && (
+        {selected === "node" && canUseNode && (changed || !app.ssl) && (
           <Alert status="warning">
             <Alert.Indicator />
             <Alert.Content>

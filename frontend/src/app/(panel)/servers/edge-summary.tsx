@@ -44,7 +44,7 @@ export function ServerTrafficSummary({
   return (
     <div className="flex flex-col gap-2 border-t border-separator pt-2.5 text-[13px]">
       {edgeApps.length > 0 && (
-        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className="inline-flex items-center gap-1.5 text-muted">
             <Globe className="size-3.5 shrink-0" aria-hidden="true" />
             {s.local ? "Entrada pelo principal:" : "Entrada direta:"}

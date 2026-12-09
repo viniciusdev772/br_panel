@@ -249,8 +249,8 @@ function DesktopDiagram({
         <text x="14" y="52" fontSize="11.5" className="lb-muted">
           Cache 120 s · {activeCount} {activeCount === 1 ? "IP ativo" : "IPs ativos"}
         </text>
-        <rect x="14" y="63" width={group.dns_configured ? 116 : 98} height="18" rx="9" className="lb-accent-soft" />
-        <text x="22" y="75.5" fontSize="10.5" fontWeight="600" className="lb-accent-fill">
+        <rect x="14" y="63" width={group.dns_configured ? 96 : 80} height="18" rx="9" className="lb-accent-soft" />
+        <text x={14 + (group.dns_configured ? 48 : 40)} y="75.5" textAnchor="middle" fontSize="10.5" fontWeight="600" className="lb-accent-fill">
           {group.dns_configured ? "DNS automático" : "DNS manual"}
         </text>
       </g>
@@ -301,8 +301,8 @@ function DesktopDiagram({
 
       {/* 6. Divider separating control plane from traffic path */}
       <line x1="24" y1={dividerY} x2="856" y2={dividerY} className="lb-sep-stroke" strokeWidth="1" strokeDasharray="5 5" />
-      <rect x="342" y={dividerY - 10} width="196" height="20" rx="10" className="lb-divider-bg" />
-      <text x="440" y={dividerY + 4} textAnchor="middle" fontSize="11" fontWeight="600" className="lb-muted">
+      <rect x="24" y={dividerY - 10} width="184" height="20" rx="10" className="lb-divider-bg" />
+      <text x="116" y={dividerY + 4} textAnchor="middle" fontSize="11" fontWeight="600" className="lb-muted">
         Fora do caminho do tráfego
       </text>
 
@@ -326,7 +326,7 @@ function DesktopDiagram({
           strokeLinecap="round"
           strokeLinejoin="round"
         />
-        <text x={dnsCenterX - 8} y={panelY - 18} textAnchor="end" fontSize="10.5" className="lb-muted">
+        <text x={dnsCenterX + 10} y={panelY - 10} textAnchor="start" fontSize="10.5" className="lb-muted">
           atualiza o DNS
         </text>
 
