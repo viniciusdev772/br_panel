@@ -24,6 +24,7 @@ type AppInfo struct {
 	Deploying  bool   `json:"deploying"`
 	LastDeploy string `json:"last_deploy,omitempty"`
 	Node       string `json:"node"`              // server the app runs on: "" = the panel's own (docs/adr/0010)
+	Edge       string `json:"edge"`              // where Nginx and SSL live: "" / "panel" (panel server) or "node" (app's remote server, docs/adr/0011)
 	Project    string `json:"project,omitempty"` // project the app belongs to; absent = none
 	// Screen: an emulator or remote desktop (aba Tela). The install form warns when one already
 	// runs on the chosen server: two of them rarely fit in the same memory.

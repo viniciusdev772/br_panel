@@ -54,7 +54,7 @@ Convenção: em `NOME` você coloca o nome da app ou do banco; `--opção VALOR`
 
 **Opções de configuração** (valem em `apps create` e `apps set`): `--branch BRANCH` (padrão `main`),
 `--root PASTA` (monorepo: pasta da app no repositório, como `apps/web`), `--watch PADROES` (monorepo:
-pastas extras que também publicam), `--domain DOMINIO` (`--domain auto` gera `NOME.IP.sslip.io`, sem DNS e só HTTP), `--port PORTA` (1024 a 65535; vazio = o
+pastas extras que também publicam), `--domain DOMINIO` (`--domain auto` gera `NOME.IP.sslip.io`, sem DNS e só HTTP), `--edge panel|node` (onde ficam o Nginx e o SSL: `panel` = este servidor, padrão; `node` = no servidor remoto da app, exige domínio), `--port PORTA` (1024 a 65535; vazio = o
 painel escolhe), `--build COMANDO`, `--start COMANDO` (use `$PORT` e `$HOST`), `--replicas N` (1 a 16),
 `--memory-mb MB` (0 = sem limite, ou 32 em diante), `--cpu-percent PCT` (0 = sem limite, ou 5 em
 diante; 100 = uma CPU), `--rate-limit REQ_S` (0 = desligado), `--auto-deploy` / `--no-auto-deploy`,

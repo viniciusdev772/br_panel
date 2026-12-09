@@ -27,6 +27,16 @@ func formNode(r *http.Request, old *store.App) string {
 	return v
 }
 
+// formEdge reads the posted edge ("", "panel" or "node"). On an edit a form that does not send
+// the field keeps the stored edge.
+func formEdge(r *http.Request, old *store.App) string {
+	v := strings.TrimSpace(r.PostFormValue("edge"))
+	if old != nil && !r.PostForm.Has("edge") {
+		return old.Edge
+	}
+	return v
+}
+
 // checkAppNode accepts this server or an existing other one for a systemd app, and refuses to move
 // an app that was already published (moving is not supported yet).
 func (s *Server) checkAppNode(a store.App, old *store.App) error {

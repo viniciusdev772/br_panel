@@ -226,7 +226,7 @@ func cmdAppsShow(x *call) error {
 		return nil
 	}
 	rows := [][]string{
-		{"nome:", a.Name}, {"projeto:", dash(a.Project)}, {"servidor:", dflt(a.Node, "local")}, {"estado:", dash(a.State)}, {"status do deploy:", dash(a.Status)}, {"último deploy:", dash(a.LastDeploy)},
+		{"nome:", a.Name}, {"projeto:", dash(a.Project)}, {"servidor:", dflt(a.Node, "local")}, {"borda:", dflt(a.Edge, "panel")}, {"estado:", dash(a.State)}, {"status do deploy:", dash(a.Status)}, {"último deploy:", dash(a.LastDeploy)},
 		{"repositório:", a.Repo}, {"branch:", a.Branch}, {"pasta no repositório:", dash(a.RootDir)}, {"pastas extras:", dash(strings.ReplaceAll(a.WatchPaths, "\n", ", "))}, {"tipo detectado:", dash(a.Kind)},
 		{"build:", dash(a.BuildCmd)}, {"início:", dash(a.StartCmd)}, {"porta:", strconv.Itoa(a.Port)},
 		{"domínio:", dash(a.Domain)}, {"url:", dash(a.URL)},
@@ -299,6 +299,7 @@ func appForm(x *call, b AppInfo) (url.Values, error) {
 	str("root_dir", "root", b.RootDir)
 	str("watch_paths", "watch", b.WatchPaths)
 	str("domain", "domain", b.Domain)
+	str("edge", "edge", b.Edge)
 	str("build_cmd", "build", b.BuildCmd)
 	str("start_cmd", "start", b.StartCmd)
 	num("port", "port", b.Port)

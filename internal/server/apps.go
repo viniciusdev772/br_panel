@@ -60,6 +60,7 @@ func appFromFormFor(r *http.Request, name string, old *store.App) (store.App, er
 		a.Branch = "main"
 	}
 	a.Node = formNode(r, old)
+	a.Edge = formEdge(r, old)
 	if old != nil {
 		a.Runtime = old.Runtime
 	} else {
@@ -87,6 +88,7 @@ func appFromFormFor(r *http.Request, name string, old *store.App) (store.App, er
 		validate.Command("Comando de build", a.BuildCmd, false),
 		validate.Command("Comando de início", a.StartCmd, false),
 		validate.Port(a.Port), validate.Domain(a.Domain),
+		store.ValidateEdge(a.Edge, a.Node, a.Domain),
 		validate.Scale(a.Replicas, a.MemoryMB, a.CPUPercent, a.RateLimit),
 		validate.AutoScale(as.Enabled, as.Min, as.Max, as.TargetCPU, as.TargetMem, as.OutCooldown, as.InCooldown, a.MemoryMB),
 	} {
@@ -192,7 +194,7 @@ func (s *Server) autoPlace(r *http.Request) string {
 	remotes := err == nil && rt != store.RuntimeDocker && s.settings().AppUser != ""
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	needWG := strings.TrimSpace(r.PostForm.Get("domain")) != ""
+	needWG := strings.TrimSpace(r.PostForm.Get("domain")) != "" && strings.TrimSpace(r.PostForm.Get("edge")) != store.EdgeNode
 	p := s.dep.PickServer(ctx, remotes, needWG)
 	if p.Node == "" {
 		r.PostForm.Set("node", node.LocalName)
@@ -265,15 +267,15 @@ func (s *Server) handleEdit(w http.ResponseWriter, r *http.Request) {
 	if a.Port == 0 {
 		a.Port = s.dep.PickPortRangeOn(a.Node, a.Name, a.Slots())
 	}
-	if err := s.store.UpdateConfig(a); err != nil {
-		http.Error(w, "erro ao salvar", http.StatusInternalServerError)
-		return
-	}
-	if a.Node != old.Node { // checkAppNode allowed it: nothing was published yet
+	if a.Node != old.Node { // checkAppNode allowed it: nothing was published yet; update node before UpdateConfig validates Edge
 		if err := s.store.SetNode(a.Name, a.Node); err != nil {
 			http.Error(w, "erro ao salvar", http.StatusInternalServerError)
 			return
 		}
+	}
+	if err := s.store.UpdateConfig(a); err != nil {
+		http.Error(w, "erro ao salvar", http.StatusInternalServerError)
+		return
 	}
 	http.Redirect(w, r, "/apps/"+a.Name+"?msg=Configura%C3%A7%C3%A3o+salva.+Fa%C3%A7a+um+novo+deploy+para+aplicar.", http.StatusSeeOther)
 }
