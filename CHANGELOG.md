@@ -4,6 +4,12 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 
 ## [Não lançado]
 
+## [0.13.1] - 2026-12-09
+
+### Corrigido
+- **Limpeza do Docker de outro servidor apagava as camadas do último deploy**: a reserva de cache de build (a parte mais recente, que fica) era calculada pelo disco do painel, não pelo do servidor limpo. Com um painel de disco pequeno e um servidor grande, a reserva ficava curta e a limpeza levava junto camadas pesadas como `apt-get install` do Chromium, que o deploy seguinte refazia do zero (vários minutos). Agora a reserva segue o disco do servidor (um quinto dele, de 1 a 20 GB).
+- **Release 0.13.0 só com os binários do Windows**: a 0.13.1 volta a trazer os 18 arquivos (servidor Linux e CLI de todos os sistemas), então `brpanel update` e os instaladores voltam a funcionar.
+
 ## [0.13.0] - 2026-12-09
 
 ### Adicionado

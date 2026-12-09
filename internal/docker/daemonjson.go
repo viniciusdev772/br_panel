@@ -232,8 +232,13 @@ func KeepStorageGB(path string) int {
 	if err := syscall.Statfs(path, &st); err != nil {
 		return 20
 	}
-	gb := int(uint64(st.Blocks) * uint64(st.Bsize) / (1 << 30) / 5)
-	return min(20, max(1, gb))
+	return KeepStorageForTotal(uint64(st.Blocks) * uint64(st.Bsize))
+}
+
+// KeepStorageForTotal is KeepStorageGB for a filesystem of total bytes that is not this machine's:
+// the Docker of another server must be sized by its own disk, not by the panel's.
+func KeepStorageForTotal(total uint64) int {
+	return min(20, max(1, int(total/(1<<30)/5)))
 }
 
 // ---- applying ----

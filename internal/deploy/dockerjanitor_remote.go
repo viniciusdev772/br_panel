@@ -48,6 +48,13 @@ func (d *Deployer) PruneDockerOn(ctx context.Context, name string, spec docker.P
 	if spec.UntilHours < 0 {
 		spec.UntilHours = 0
 	}
+	// The build cache reserve follows the disk of that server: measured here it would follow the
+	// panel's disk, and a small panel would wipe the layers of a big server on every cleanup.
+	if spec.KeepStorageGB == 0 && d.dkw.remoteDisk != nil {
+		if _, total := d.dkw.remoteDisk(name); total > 0 {
+			spec.KeepStorageGB = docker.KeepStorageForTotal(total)
+		}
+	}
 	return dk.Prune(ctx, d.dockerKeep(spec), log)
 }
 

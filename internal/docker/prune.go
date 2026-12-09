@@ -34,6 +34,10 @@ type PruneSpec struct {
 	Volumes bool
 	// UntilHours is the minimum age of what is removed (0 = anything).
 	UntilHours int
+	// KeepStorageGB is how much build cache stays, most recently used first, so the layers of the
+	// last deploy (a base image, apt) survive a cleanup. 0 = sized from the disk this client sees
+	// (right for the panel's own daemon only; callers of another server's daemon set it).
+	KeepStorageGB int
 
 	// KeepImage, KeepContainer and KeepVolume let the caller protect what only it knows about (an
 	// image referenced by a release row in the retention window, the container of the active
@@ -294,9 +298,12 @@ func (c *Client) pruneBuildCache(ctx context.Context, spec PruneSpec, res *Prune
 	if spec.UntilHours > 0 {
 		q.Set("filters", filtersJSON(map[string][]string{"until": {strconv.Itoa(spec.UntilHours) + "h"}}))
 	}
-	keep := int64(20)
-	if info, err := c.Info(ctx); err == nil && info.DockerRootDir != "" {
-		keep = int64(KeepStorageGB(info.DockerRootDir))
+	keep := int64(spec.KeepStorageGB)
+	if keep <= 0 {
+		keep = 20
+		if info, err := c.Info(ctx); err == nil && info.DockerRootDir != "" {
+			keep = int64(KeepStorageGB(info.DockerRootDir))
+		}
 	}
 	q.Set("keep-storage", strconv.FormatInt(keep<<30, 10))
 	var out struct {
