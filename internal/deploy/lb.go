@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"context"
+	"crypto/x509"
 	"fmt"
 	"io"
 	"os"
@@ -29,9 +30,11 @@ type lbState struct {
 	allDown map[string]bool            // keyed by domain: suppresses repeated all-down alert spam
 
 	// Test hooks (nil in production).
-	interval time.Duration
-	now      func() time.Time
-	probe    func(ctx context.Context, domain, ip, path string) error
+	interval  time.Duration
+	now       func() time.Time
+	probe     func(ctx context.Context, domain, ip, path string, anyStatus bool) error
+	probePort string
+	rootCAs   *x509.CertPool
 }
 
 // LBMemberStatus describes one member of a DNS load-balancing group.

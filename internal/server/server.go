@@ -167,6 +167,7 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.dep.RunJobScheduler(ctx)
 	go s.dep.RunDockerJanitor(ctx)
 	go s.dep.RunDockerWatcher(ctx)
+	go s.dep.RunLBHealth(ctx)
 	go s.runFirewall(ctx)
 	go s.retryWireGuard(ctx)
 	s.runCtx = ctx
