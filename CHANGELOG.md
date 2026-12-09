@@ -4,6 +4,8 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 
 ## [Não lançado]
 
+## [0.13.0] - 2026-12-09
+
 ### Adicionado
 Emuladores que se ajustam ao servidor:
 - **O painel escolhe o que mais funciona no servidor**: ao instalar um emulador, a memória, os núcleos e o processador do servidor escolhido definem o que já vem marcado. Uma versão que não cabe dá lugar à primeira que cabe (num servidor de 4 GB, o Windows 11 vira Tiny11), a memória e os núcleos sugeridos são os maiores que cabem e ainda cobrem a versão, e as opções que não funcionam ficam apagadas com o motivo. A instalação confere o mesmo (também pela CLI) e recusa antes de criar qualquer coisa. Na lista de modelos, cada emulador diz se funciona neste servidor. API: as opções de `GET /api/v1/templates` trazem `mem_mb`, `cores` e `arch`, e as perguntas `version` e `largest`.
