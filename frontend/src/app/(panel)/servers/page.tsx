@@ -8,14 +8,19 @@ import { AddServer } from "@/components/add-server";
 import { FormError } from "@/components/form-error";
 import { Meter } from "@/components/meter";
 import { act, errorText, getJSON } from "@/lib/api";
+import { useLBList } from "@/lib/balancing";
 import { ago, bytes } from "@/lib/format";
+import type { AppInfo, LBGroupStatus } from "@/lib/types";
 import { DockerOnServer } from "./docker";
+import { ServerTrafficSummary } from "./edge-summary";
 import { FirewallBadge, Network } from "./network";
 import type { NetServer as ServerView, NetServersResponse as ServersResponse } from "./types";
 import { DrainServer } from "./drain";
 
 export default function ServersPage() {
   const { data, mutate } = useSWR("/api/v1/servers", getJSON<ServersResponse>, { refreshInterval: 15000 });
+  const { data: apps } = useSWR("/api/apps", getJSON<AppInfo[]>);
+  const { data: lbGroups } = useLBList();
   const [adding, setAdding] = useState(false);
 
   return (
@@ -41,7 +46,7 @@ export default function ServersPage() {
           <ul className="grid gap-4 md:grid-cols-2">
             {data.servers.map((s) => (
               <li key={s.name}>
-                <ServerCard s={s} servers={data.servers} onRemoved={() => mutate()} />
+                <ServerCard s={s} servers={data.servers} apps={apps} lbGroups={lbGroups} onRemoved={() => mutate()} />
               </li>
             ))}
           </ul>
@@ -77,7 +82,19 @@ export default function ServersPage() {
   );
 }
 
-function ServerCard({ s, servers, onRemoved }: { s: ServerView; servers: ServerView[]; onRemoved: () => void }) {
+function ServerCard({
+  s,
+  servers,
+  apps,
+  lbGroups,
+  onRemoved,
+}: {
+  s: ServerView;
+  servers: ServerView[];
+  apps?: AppInfo[];
+  lbGroups?: LBGroupStatus[];
+  onRemoved: () => void;
+}) {
   const h = s.host;
   const title = s.local ? "Este servidor" : s.name;
   return (
@@ -126,6 +143,7 @@ function ServerCard({ s, servers, onRemoved }: { s: ServerView; servers: ServerV
         {!s.local && <DockerOnServer name={s.name} online={s.online} />}
         <Network s={s} />
         <FirewallBadge f={s.firewall} />
+        <ServerTrafficSummary s={s} apps={apps} lbGroups={lbGroups} />
         <a href={`/servers/${s.local ? "local" : encodeURIComponent(s.name)}/`} className="w-fit text-[13.5px] font-medium text-accent no-underline hover:underline">
           Ver monitoramento detalhado
         </a>
