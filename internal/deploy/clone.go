@@ -2,11 +2,14 @@ package deploy
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -252,4 +255,71 @@ func (d *Deployer) Clone(ctx context.Context, src string, dst CloneSpec) (store.
 		return saved, nil
 	}
 	return clone, nil
+}
+
+// CloneTestResult is the private HTTP probe answer of Deployer.TestClone: status code, latency
+// and at most node.MaxProbeSnippet (4 KiB) bytes of the body, without response headers.
+type CloneTestResult struct {
+	OK         bool   `json:"ok"`
+	Status     int    `json:"status"`
+	DurationMS int64  `json:"duration_ms"`
+	Path       string `json:"path"`
+	Snippet    string `json:"snippet,omitempty"`
+	Error      string `json:"error,omitempty"`
+}
+
+// TestClone probes a clone privately on its own server using node.Prober (/v1/docker/probe for
+// remote servers, ProbeDetail locally) at the app's health path or "/". Nothing is exposed to
+// the internet and response headers are never returned.
+func (d *Deployer) TestClone(ctx context.Context, cloneName string) (CloneTestResult, error) {
+	a, ok := d.Store.Get(cloneName)
+	if !ok {
+		return CloneTestResult{}, errors.New("aplicação não encontrada")
+	}
+	if a.Port == 0 {
+		return CloneTestResult{}, errors.New("a aplicação não publica porta HTTP para testar")
+	}
+	path := a.Docker.HealthPath
+	if path == "" {
+		path = "/"
+	}
+	host := a.Docker.HealthHost
+	if host == "" && a.Domain != "" {
+		host = a.Domain
+	}
+	if host == "" && a.ClonedFrom != "" {
+		if orig, ok := d.Store.Get(a.ClonedFrom); ok && orig.Domain != "" {
+			host = orig.Domain
+		}
+	}
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	addr := net.JoinHostPort(cmp.Or(d.instanceHost(a), "127.0.0.1"), strconv.Itoa(a.InstancePort(0)))
+	req := node.ProbeReq{Addr: addr, Path: path, Host: host, Any: a.Docker.HealthAny}
+	if err := req.Validate(); err != nil {
+		return CloneTestResult{}, err
+	}
+	pctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+
+	var rep node.ProbeReply
+	if a.Remote() {
+		if dp, ok := d.serverFor(a).(node.DetailProber); ok {
+			rep = dp.ProbeHTTPDetail(pctx, req)
+		} else {
+			ok, why := d.prober(a).ProbeHTTP(pctx, req)
+			rep = node.ProbeReply{OK: ok, Why: why}
+		}
+	} else {
+		rep = node.ProbeDetail(pctx, d.dialer(), req)
+	}
+	return CloneTestResult{
+		OK:         rep.OK,
+		Status:     rep.Status,
+		DurationMS: rep.DurationMS,
+		Path:       path,
+		Snippet:    rep.Snippet,
+		Error:      rep.Why,
+	}, nil
 }

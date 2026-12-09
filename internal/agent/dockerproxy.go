@@ -154,9 +154,9 @@ func registerDocker(mux *http.ServeMux, p Policy) {
 			var nd net.Dialer
 			dial = nd.DialContext
 		}
-		ok, why := node.Probe(r.Context(), dial, in)
+		rep := node.ProbeDetail(r.Context(), dial, in)
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(node.ProbeReply{OK: ok, Why: why})
+		_ = json.NewEncoder(w).Encode(rep)
 	})
 }
 

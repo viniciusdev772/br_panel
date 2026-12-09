@@ -2,10 +2,15 @@ package deploy
 
 import (
 	"context"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/viniciusdev772/br_panel/internal/agent"
 	"github.com/viniciusdev772/br_panel/internal/docker/dockertest"
+	"github.com/viniciusdev772/br_panel/internal/node"
 	"github.com/viniciusdev772/br_panel/internal/store"
 )
 
@@ -135,5 +140,71 @@ func TestCloneRefusals(t *testing.T) {
 		if _, err := e.d.Clone(ctx, tc.src, tc.spec); err == nil {
 			t.Errorf("%s: deveria ter sido recusado", tc.name)
 		}
+	}
+}
+
+func TestTestClonePrivateProbeAndSnippetLimit(t *testing.T) {
+	e := newMoveShipEnv(t, "amd64")
+
+	// Start a fake private HTTP app on loopback and route the agent's ProbeDial to it.
+	var gotHost, gotPath string
+	appSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotHost = r.Host
+		gotPath = r.URL.Path
+		w.Header().Set("Set-Cookie", "segredo=nao-vazar")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("saudavel:" + strings.Repeat("z", node.MaxProbeSnippet+500)))
+	}))
+	defer appSrv.Close()
+	appAddr := strings.TrimPrefix(appSrv.URL, "http://")
+
+	h := agent.Handler(node.Local{}, agent.Policy{
+		Roots:        []string{t.TempDir()},
+		DockerSocket: e.remote.Sock,
+		ProbeDial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "tcp", appAddr)
+		},
+	})
+	hs := httptest.NewServer(h)
+	defer hs.Close()
+	agentAddr := strings.TrimPrefix(hs.URL, "http://")
+	rem := node.NewRemote("srv2", func(ctx context.Context) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "tcp", agentAddr)
+	})
+	e.d.Servers = func(name string) node.Node {
+		if name == "srv2" {
+			return rem
+		}
+		return nil
+	}
+
+	orig := store.App{
+		Name: "loja", Port: 3100, Domain: "loja.example.com", Runtime: store.RuntimeDocker,
+		Docker: store.DockerSpec{Source: "image", Image: "nginx:1.27", ContainerPort: 80, HealthPath: "/healthz"},
+	}
+	if err := e.st.Create(orig); err != nil {
+		t.Fatal(err)
+	}
+	clone := store.App{
+		Name: "loja-teste", Port: 3100, Node: "srv2", Edge: store.EdgeNode, ClonedFrom: "loja",
+		Runtime: store.RuntimeDocker,
+		Docker:  store.DockerSpec{Source: "image", Image: "nginx:1.27", ContainerPort: 80, HealthPath: "/healthz"},
+	}
+	if err := e.st.Create(clone); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := e.d.TestClone(context.Background(), "loja-teste")
+	if err != nil {
+		t.Fatalf("TestClone: %v", err)
+	}
+	if !res.OK || res.Status != http.StatusOK || res.Path != "/healthz" {
+		t.Fatalf("TestClone resultado inesperado: %+v", res)
+	}
+	if gotPath != "/healthz" || gotHost != "loja.example.com" {
+		t.Fatalf("sondagem enviou path=%q host=%q, quero /healthz loja.example.com", gotPath, gotHost)
+	}
+	if len(res.Snippet) != node.MaxProbeSnippet || !strings.HasPrefix(res.Snippet, "saudavel:") || strings.Contains(res.Snippet, "nao-vazar") {
+		t.Fatalf("snippet inesperado: len=%d", len(res.Snippet))
 	}
 }
