@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/viniciusdev772/br_panel/internal/nginx"
+	"github.com/viniciusdev772/br_panel/internal/deploy"
 	"github.com/viniciusdev772/br_panel/internal/store"
 	"github.com/viniciusdev772/br_panel/internal/templates"
 	"github.com/viniciusdev772/br_panel/internal/validate"
@@ -36,7 +36,7 @@ func appTemplate(a store.App) (templates.Template, bool) {
 // accessLinks lists the addresses of an app: the main domain, the domains that open another port
 // of the container, and the published loopback ports that have no domain yet.
 func (s *Server) accessLinks(a store.App) []accessLink {
-	mgr := nginx.FromSettings(s.settings())
+	mgr := deploy.NginxFromSettings(s.settings())
 	tpl, fromTpl := appTemplate(a)
 	scheme := func(domain string) string {
 		if mgr.HasCert(domain) {

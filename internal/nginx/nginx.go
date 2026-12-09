@@ -17,7 +17,6 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/viniciusdev772/br_panel/internal/execx"
-	"github.com/viniciusdev772/br_panel/internal/settings"
 	"github.com/viniciusdev772/br_panel/internal/validate"
 )
 
@@ -141,11 +140,6 @@ type Manager struct {
 	AcmeRoot string // webroot for ACME HTTP-01 challenges
 	CertDir  string // Let's Encrypt "live" directory
 	Email    string // ACME account e-mail; empty disables certificate issuance
-}
-
-// FromSettings builds a Manager from the panel settings.
-func FromSettings(s settings.Settings) *Manager {
-	return &Manager{Dir: s.NginxDir, AcmeRoot: s.AcmeRoot, CertDir: s.CertDir, Email: s.AcmeEmail}
 }
 
 func (m *Manager) vhostPath(key string) string {

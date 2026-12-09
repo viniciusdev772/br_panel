@@ -13,8 +13,8 @@ import (
 
 	"github.com/viniciusdev772/br_panel/internal/auth"
 	"github.com/viniciusdev772/br_panel/internal/cloudflare"
+	"github.com/viniciusdev772/br_panel/internal/deploy"
 	"github.com/viniciusdev772/br_panel/internal/githubapp"
-	"github.com/viniciusdev772/br_panel/internal/nginx"
 	"github.com/viniciusdev772/br_panel/internal/settings"
 )
 
@@ -110,7 +110,7 @@ func (s *Server) handleGitHubAppNew(w http.ResponseWriter, r *http.Request) {
 	case set.GitHubAppID != "":
 		writeFlowPage(w, http.StatusConflict, flowPage{Title: "GitHub App", Error: "O GitHub App já está configurado. Remova-o em Configurações para criar outro."})
 		return
-	case set.PanelDomain == "" || !nginx.FromSettings(set).HasCert(set.PanelDomain):
+	case set.PanelDomain == "" || !deploy.NginxFromSettings(set).HasCert(set.PanelDomain):
 		writeFlowPage(w, http.StatusConflict, flowPage{Title: "GitHub App", Error: "O painel ainda não tem um domínio com SSL. Conclua o passo anterior primeiro."})
 		return
 	case !strings.EqualFold(hostOnly(r.Host), set.PanelDomain):

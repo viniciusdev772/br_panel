@@ -15,7 +15,7 @@ monitor     → store, sysinfo, systemd, docker, node
 dbengine    → execx, settings, store, systemd, validate, docker, node   (node: bancos em outro servidor, ADR 0010; nunca agent, cluster nem server — só os testes importam agent)
 autoscale   → store
 alerts      → store, notify   (lê métricas por uma interface `Source`; nunca importa server, deploy nem settings)
-nginx       → execx, settings, validate store → settings, secretbox     settings → ai, cloudflare, githubapp, nodeenv, validate
+nginx       → execx, validate           store → settings, secretbox     settings → ai, cloudflare, githubapp, nodeenv, validate
 docker      → execx, validate          (nunca importa store, settings nem deploy: recebe valores simples)
 ai          → cli (só o catálogo)
 systemd     → sysinfo                  detect → validate

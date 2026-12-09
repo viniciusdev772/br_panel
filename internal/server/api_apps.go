@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/viniciusdev772/br_panel/internal/cli"
-	"github.com/viniciusdev772/br_panel/internal/nginx"
+	"github.com/viniciusdev772/br_panel/internal/deploy"
 	"github.com/viniciusdev772/br_panel/internal/store"
 	"github.com/viniciusdev772/br_panel/internal/systemd"
 	"github.com/viniciusdev772/br_panel/internal/validate"
@@ -168,7 +168,7 @@ func (s *Server) appPage(a store.App) appData {
 	}
 	return appData{
 		State: st.State, Info: st.Info, Releases: releases,
-		SSL: a.Domain != "" && nginx.FromSettings(s.settings()).HasCert(a.Domain), VarGroups: s.varGroups(), Bdg: appBadge(a.Kind),
+		SSL: a.Domain != "" && deploy.NginxFromSettings(s.settings()).HasCert(a.Domain), VarGroups: s.varGroups(), Bdg: appBadge(a.Kind),
 		Mounts: s.store.ListMounts(a.Name), VolumeBackups: s.dep.VolumeBackups(a.Name),
 		VolumeSchedule: s.store.VolumeBackup(a.Name), VolumeBusy: s.dep.VolumeBusy(a.Name),
 		HookOn: s.store.HasDeployToken(a.Name), Jobs: s.jobViews(a), Access: s.accessLinks(a), Guide: appGuide(a), Creds: appCredentials(a),
@@ -182,7 +182,7 @@ func (s *Server) handleAPIAppDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := s.appPage(a)
-	mgr := nginx.FromSettings(s.settings())
+	mgr := deploy.NginxFromSettings(s.settings())
 	info := s.appInfo(a)
 	info.Env = "" // values leave only through /secrets
 	out := appDetail{

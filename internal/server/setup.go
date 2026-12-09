@@ -17,6 +17,7 @@ import (
 
 	"github.com/viniciusdev772/br_panel/internal/auth"
 	"github.com/viniciusdev772/br_panel/internal/cloudflare"
+	"github.com/viniciusdev772/br_panel/internal/deploy"
 	"github.com/viniciusdev772/br_panel/internal/nginx"
 	"github.com/viniciusdev772/br_panel/internal/nodeenv"
 	"github.com/viniciusdev772/br_panel/internal/settings"
@@ -254,7 +255,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		if set.PanelDomain != "" {
 			go s.publishPanel()
 		} else {
-			go func() { _ = nginx.FromSettings(cur).Remove(context.Background(), os.Stderr, "_panel") }()
+			go func() { _ = deploy.NginxFromSettings(cur).Remove(context.Background(), os.Stderr, "_panel") }()
 		}
 	}
 	http.Redirect(w, r, "/settings?msg=Configura%C3%A7%C3%B5es+salvas.", http.StatusSeeOther)
@@ -331,7 +332,7 @@ func (s *Server) publishPanelNow() error {
 	defer cancel()
 	tail := &tailBuf{}
 	site := nginx.Site{Key: "_panel", Domain: set.PanelDomain, Upstream: net.JoinHostPort(host, port), MaxBody: "6m"}
-	mgr := nginx.FromSettings(set)
+	mgr := deploy.NginxFromSettings(set)
 	if err := mgr.Ensure(ctx, io.MultiWriter(os.Stderr, tail), site); err != nil {
 		return err
 	}

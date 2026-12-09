@@ -195,7 +195,12 @@ func (d *Deployer) unitFile(app string, k int) string {
 	return filepath.Join(d.Settings().UnitDir, systemd.ReplicaUnitName(app, k))
 }
 
-func (d *Deployer) nginx() *nginx.Manager { return nginx.FromSettings(d.Settings()) }
+// NginxFromSettings builds an nginx.Manager from a snapshot of the panel settings.
+func NginxFromSettings(s settings.Settings) *nginx.Manager {
+	return &nginx.Manager{Dir: s.NginxDir, AcmeRoot: s.AcmeRoot, CertDir: s.CertDir, Email: s.AcmeEmail}
+}
+
+func (d *Deployer) nginx() *nginx.Manager { return NginxFromSettings(d.Settings()) }
 
 // MarkPending asks for one more deploy once the current one finishes.
 func (d *Deployer) MarkPending(name string) {

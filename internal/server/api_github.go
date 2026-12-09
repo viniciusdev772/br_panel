@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/viniciusdev772/br_panel/internal/auth"
-	"github.com/viniciusdev772/br_panel/internal/nginx"
+	"github.com/viniciusdev772/br_panel/internal/deploy"
 )
 
 // GET /api/v1/github feeds Configurações > GitHub of the new interface: the same state the classic
@@ -44,7 +44,7 @@ func (s *Server) handleAPIGitHub(w http.ResponseWriter, r *http.Request) {
 		WebhookURL:     scheme + "://" + host + "/webhooks/github",
 		HasCloudflare:  set.CloudflareToken != "",
 		PanelDomain:    set.PanelDomain,
-		PanelReady:     set.PanelDomain != "" && nginx.FromSettings(set).HasCert(set.PanelDomain),
+		PanelReady:     set.PanelDomain != "" && deploy.NginxFromSettings(set).HasCert(set.PanelDomain),
 		OnPanelDomain:  set.PanelDomain != "" && strings.EqualFold(hostOnly(r.Host), set.PanelDomain),
 		NeedEmail:      set.AcmeEmail == "",
 	}
