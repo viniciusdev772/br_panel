@@ -162,12 +162,91 @@ func (c ImageConfig) FirstTCPPort() int {
 type ImageInfo struct {
 	// ID is the image ID: with the containerd snapshotter it is a manifest digest, and locally
 	// built images have no RepoDigests, so record this, not a digest, for built images.
-	ID          string      `json:"Id"`
-	RepoTags    []string    `json:"RepoTags"`
-	RepoDigests []string    `json:"RepoDigests"`
-	Size        int64       `json:"Size"`
-	Created     string      `json:"Created"`
-	Config      ImageConfig `json:"Config"`
+	ID           string      `json:"Id"`
+	RepoTags     []string    `json:"RepoTags"`
+	RepoDigests  []string    `json:"RepoDigests"`
+	Architecture string      `json:"Architecture"`
+	OS           string      `json:"Os"`
+	Size         int64       `json:"Size"`
+	Created      string      `json:"Created"`
+	Config       ImageConfig `json:"Config"`
+}
+
+// ImageMeta returns the ID and CPU architecture of an image already present in the daemon.
+func (c *Client) ImageMeta(ctx context.Context, name string) (id, arch string, err error) {
+	info, err := c.InspectImage(ctx, name)
+	if err != nil {
+		return "", "", err
+	}
+	return info.ID, info.Architecture, nil
+}
+
+// ExportImage streams an image tarball from GET /images/{name}/get (equivalent to `docker save`).
+// The caller must close the returned reader.
+func (c *Client) ExportImage(ctx context.Context, name string) (io.ReadCloser, error) {
+	p, err := imagePath(name, "/get")
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.stream(ctx, request{method: http.MethodGet, path: p})
+	if err != nil {
+		return nil, err
+	}
+	return resp.Body, nil
+}
+
+// loadLine is one JSON line answered by POST /images/load.
+type loadLine struct {
+	Stream      string                    `json:"stream"`
+	Error       string                    `json:"error"`
+	ErrorDetail *struct{ Message string } `json:"errorDetail"`
+}
+
+// ImportImage streams a tarball into POST /images/load (equivalent to `docker load`) and validates
+// the JSON-lines answer from the daemon: any in-band daemon error becomes a Go error.
+func (c *Client) ImportImage(ctx context.Context, r io.Reader) error {
+	if r == nil {
+		return fmt.Errorf("docker: stream da imagem vazio")
+	}
+	hdr := http.Header{"Content-Type": {"application/x-tar"}}
+	resp, err := c.stream(ctx, request{
+		method: http.MethodPost,
+		path:   "/images/load",
+		query:  url.Values{"quiet": {"1"}},
+		raw:    r,
+		header: hdr,
+	})
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	sc := bufio.NewScanner(resp.Body)
+	sc.Buffer(make([]byte, 64<<10), 1<<20)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
+		}
+		var l loadLine
+		if err := json.Unmarshal([]byte(line), &l); err != nil {
+			return fmt.Errorf("docker: resposta inválida de /images/load: %w", err)
+		}
+		if l.Error != "" || (l.ErrorDetail != nil && l.ErrorDetail.Message != "") {
+			msg := l.Error
+			if l.ErrorDetail != nil && l.ErrorDetail.Message != "" {
+				msg = l.ErrorDetail.Message
+			}
+			return fmt.Errorf("docker: falha ao importar imagem: %s", msg)
+		}
+	}
+	if err := sc.Err(); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("docker: lendo resposta de /images/load: %w", err)
+	}
+	return nil
 }
 
 // InspectImage returns an image by tag or ID; IsNotFound when absent.

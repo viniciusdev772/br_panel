@@ -10,8 +10,11 @@
 package dockertest
 
 import (
+	"archive/tar"
 	"bytes"
+	"cmp"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -49,6 +52,7 @@ type Call struct {
 type ImageSpec struct {
 	Cmd, Entrypoint []string
 	User            string
+	Arch            string   // CPU architecture (default: Server.Arch or "amd64")
 	ExposedPorts    []string // "80/tcp"
 	Volumes         []string
 	Healthcheck     []string // Test, e.g. {"CMD-SHELL", "true"}
@@ -60,6 +64,9 @@ type Server struct {
 	t    testing.TB
 	Sock string
 	srv  *http.Server
+
+	// Arch is the CPU architecture reported by /version and as the default of images ("amd64" when empty).
+	Arch string
 
 	// ExecHook, when set, may answer an exec before the built-in interpreter does.
 	// CreateWarnings are returned in the Warnings of every container create.
@@ -376,7 +383,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ver, path = m[1], path[len(m[0]):]
 	}
 	var body []byte
-	if r.Body != nil {
+	if r.Body != nil && path != "/images/load" {
 		body, _ = io.ReadAll(io.LimitReader(r.Body, 256<<10))
 		r.Body = io.NopCloser(bytes.NewReader(body))
 	}
@@ -424,7 +431,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case path == "/version" && r.Method == http.MethodGet:
-		s.writeJSON(w, 200, map[string]any{"Version": "29.9.3", "ApiVersion": api, "MinAPIVersion": "1.40", "Os": "linux", "Arch": "amd64", "KernelVersion": "6.0"})
+		s.writeJSON(w, 200, map[string]any{"Version": "29.9.3", "ApiVersion": api, "MinAPIVersion": "1.40", "Os": "linux", "Arch": cmp.Or(s.Arch, "amd64"), "KernelVersion": "6.0"})
 	case path == "/info" && r.Method == http.MethodGet:
 		s.info(w)
 	case strings.HasPrefix(path, "/containers/"):
@@ -1408,8 +1415,12 @@ func (s *Server) images(w http.ResponseWriter, r *http.Request, rest string) {
 	switch {
 	case rest == "create" && r.Method == http.MethodPost:
 		s.pull(w, r)
+	case rest == "load" && r.Method == http.MethodPost:
+		s.loadImage(w, r)
 	case rest == "json" && r.Method == http.MethodGet:
 		s.listImages(w, r)
+	case strings.HasSuffix(rest, "/get") && r.Method == http.MethodGet:
+		s.getImage(w, r, strings.TrimSuffix(rest, "/get"))
 	case strings.HasSuffix(rest, "/json") && r.Method == http.MethodGet:
 		name := strings.TrimSuffix(rest, "/json")
 		s.mu.Lock()
@@ -1478,7 +1489,176 @@ func (s *Server) imageJSON(i *img) map[string]any {
 		cfg["Healthcheck"] = map[string]any{"Test": i.spec.Healthcheck}
 	}
 	return map[string]any{"Id": i.id, "RepoTags": i.tags, "RepoDigests": []string{}, "Size": i.size,
+		"Architecture": cmp.Or(i.spec.Arch, s.Arch, "amd64"), "Os": "linux",
 		"Created": i.built.UTC().Format(time.RFC3339Nano), "Config": cfg}
+}
+
+type fakeManifestItem struct {
+	Config   string   `json:"Config"`
+	RepoTags []string `json:"RepoTags"`
+	Layers   []string `json:"Layers"`
+}
+
+type fakeImageConfigFile struct {
+	ID   string    `json:"id"`
+	Arch string    `json:"architecture"`
+	Spec ImageSpec `json:"spec"`
+	Size int64     `json:"size"`
+}
+
+// getImage serves GET /images/{name}/get as a valid docker-save tar stream.
+func (s *Server) getImage(w http.ResponseWriter, _ *http.Request, name string) {
+	s.mu.Lock()
+	i := s.lookupImage(name)
+	var copyImg img
+	arch := cmp.Or(s.Arch, "amd64")
+	if i != nil {
+		copyImg = *i
+		copyImg.tags = append([]string(nil), i.tags...)
+		if copyImg.spec.Arch == "" {
+			copyImg.spec.Arch = arch
+		}
+	}
+	s.mu.Unlock()
+	if i == nil {
+		s.fail(w, http.StatusNotFound, "No such image: %s", name)
+		return
+	}
+	cfgName := strings.TrimPrefix(copyImg.id, "sha256:") + ".json"
+	cfgBytes, _ := json.Marshal(fakeImageConfigFile{ID: copyImg.id, Arch: copyImg.spec.Arch, Spec: copyImg.spec, Size: copyImg.size})
+	tags := copyImg.tags
+	if c := canonical(name); strings.Contains(name, ":") {
+		for _, t := range copyImg.tags {
+			if t == c {
+				tags = []string{t}
+				break
+			}
+		}
+	}
+	manBytes, _ := json.Marshal([]fakeManifestItem{{Config: cfgName, RepoTags: tags, Layers: []string{"layer.tar"}}})
+	layerBytes := []byte("fake-layer-data")
+
+	w.Header().Set("Content-Type", "application/x-tar")
+	w.WriteHeader(http.StatusOK)
+	tw := tar.NewWriter(w)
+	for _, entry := range []struct {
+		name string
+		data []byte
+	}{
+		{cfgName, cfgBytes},
+		{"manifest.json", manBytes},
+		{"layer.tar", layerBytes},
+	} {
+		_ = tw.WriteHeader(&tar.Header{Name: entry.name, Mode: 0o644, Size: int64(len(entry.data))})
+		_, _ = tw.Write(entry.data)
+	}
+	_ = tw.Close()
+}
+
+// loadImage serves POST /images/load, parsing manifest.json from the tar stream and reporting
+// malformed archives as in-band JSON errors like the real daemon.
+func (s *Server) loadImage(w http.ResponseWriter, r *http.Request) {
+	tr := tar.NewReader(r.Body)
+	files := map[string][]byte{}
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"error":       "invalid tar archive: " + err.Error(),
+				"errorDetail": map[string]string{"message": "invalid tar archive: " + err.Error()},
+			})
+			return
+		}
+		if hdr.Typeflag == tar.TypeReg || hdr.Typeflag == tar.TypeRegA {
+			if hdr.Name == "manifest.json" || strings.HasSuffix(hdr.Name, ".json") {
+				b, rerr := io.ReadAll(io.LimitReader(tr, 4<<20))
+				if rerr != nil {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusOK)
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"error":       "truncated tar entry: " + rerr.Error(),
+						"errorDetail": map[string]string{"message": "truncated tar entry: " + rerr.Error()},
+					})
+					return
+				}
+				files[hdr.Name] = b
+			} else {
+				if _, rerr := io.Copy(io.Discard, tr); rerr != nil {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusOK)
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"error":       "truncated tar layer: " + rerr.Error(),
+						"errorDetail": map[string]string{"message": "truncated tar layer: " + rerr.Error()},
+					})
+					return
+				}
+			}
+		}
+	}
+	rawMan, ok := files["manifest.json"]
+	if !ok {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"error":       "open manifest.json: no such file or directory",
+			"errorDetail": map[string]string{"message": "open manifest.json: no such file or directory"},
+		})
+		return
+	}
+	var man []fakeManifestItem
+	if err := json.Unmarshal(rawMan, &man); err != nil || len(man) == 0 {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"error":       "invalid manifest.json",
+			"errorDetail": map[string]string{"message": "invalid manifest.json"},
+		})
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	enc := json.NewEncoder(w)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, m := range man {
+		var cfg fakeImageConfigFile
+		if rawCfg, ok := files[m.Config]; ok {
+			_ = json.Unmarshal(rawCfg, &cfg)
+		}
+		id := cfg.ID
+		if id == "" {
+			sum := sha256.Sum256(append([]byte(m.Config), rawMan...))
+			id = "sha256:" + hex.EncodeToString(sum[:])
+		}
+		if cfg.Spec.Arch == "" {
+			cfg.Spec.Arch = cmp.Or(cfg.Arch, s.Arch, "amd64")
+		}
+		size := cfg.Size
+		if size == 0 {
+			size = 5 << 20
+		}
+		im := s.imgs[id]
+		if im == nil {
+			im = &img{id: id, spec: cfg.Spec, size: size, built: time.Now()}
+			s.imgs[id] = im
+		}
+		for _, tag := range m.RepoTags {
+			for _, o := range s.imgs {
+				o.tags = removeStr(o.tags, tag)
+			}
+			im.tags = append(im.tags, tag)
+			_ = enc.Encode(map[string]string{"stream": "Loaded image: " + tag + "\n"})
+		}
+		if len(m.RepoTags) == 0 {
+			_ = enc.Encode(map[string]string{"stream": "Loaded image ID: " + id + "\n"})
+		}
+	}
 }
 
 func (s *Server) listImages(w http.ResponseWriter, r *http.Request) {
