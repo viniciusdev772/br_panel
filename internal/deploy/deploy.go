@@ -143,6 +143,13 @@ type Deployer struct {
 	// ("criado", "atualizado", "já estava correto"), or "" with nil error when no DNS integration
 	// is configured. server.New injects it; nil falls back to Cloudflare settings.
 	EnsureDNS func(ctx context.Context, domain, ip string) (string, error)
+	// SetDNS reconciles the set of A records of domain (DNS load balancing, docs/adr/0011) to ips
+	// with a low TTL (120 s) without removing third-party records. Returns "" with nil error when
+	// no DNS integration is configured. server.New injects it; nil falls back to Cloudflare settings.
+	SetDNS func(ctx context.Context, domain string, ips []string) (string, error)
+	// ListDNS returns the IPv4 addresses currently published as A records for domain, or nil with
+	// nil error when no DNS integration is configured.
+	ListDNS func(ctx context.Context, domain string) ([]string, error)
 
 	appMu  sync.Mutex // guards appSem
 	appSem map[string]chan struct{}

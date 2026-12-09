@@ -39,6 +39,9 @@ func (d *Deployer) panelPublicIP() (string, error) {
 	return cloudflare.ServerIP()
 }
 
+// lbDNSTTL is the low TTL (in seconds) used for DNS load-balanced A records (docs/adr/0011).
+const lbDNSTTL = 120
+
 // ensureDNSAt points domain's A record at ip using EnsureDNS (or Cloudflare settings when nil).
 // Without a DNS integration configured it logs the manual A record and never fails the deploy.
 func (d *Deployer) ensureDNSAt(ctx context.Context, log io.Writer, domain, ip string) {
@@ -65,6 +68,71 @@ func (d *Deployer) ensureDNSAt(ctx context.Context, log io.Writer, domain, ip st
 	default:
 		fmt.Fprintf(log, "DNS: %s -> %s (%s)\n", domain, ip, res)
 	}
+}
+
+// setDNSAt reconciles the set of A records for domain to ips using SetDNS (or Cloudflare settings
+// when nil). Without DNS integration configured it never fails: it logs and records an event with
+// the exact A records the operator should maintain manually.
+func (d *Deployer) setDNSAt(ctx context.Context, log io.Writer, domain string, ips []string) error {
+	if validate.IsAutoDomain(domain) {
+		return nil
+	}
+	if len(ips) == 0 {
+		return errors.New("a lista de IPs saudáveis está vazia; o DNS não foi alterado")
+	}
+	if log == nil {
+		log = io.Discard
+	}
+	var (
+		res string
+		err error
+	)
+	if d.SetDNS != nil {
+		res, err = d.SetDNS(ctx, domain, ips)
+	} else {
+		cf := cloudflare.New(d.Settings().CloudflareEmail, d.Settings().CloudflareToken)
+		if cf != nil {
+			res, err = cf.SetA(ctx, domain, ips, lbDNSTTL)
+		}
+	}
+	list := strings.Join(ips, ", ")
+	switch {
+	case err != nil:
+		fmt.Fprintf(log, "AVISO: não foi possível ajustar os registros A de %s (%v). Mantenha manualmente: %s -> %s (TTL %d s).\n", domain, err, domain, list, lbDNSTTL)
+		d.Store.AddEventT("", "warn", "lb", domain, fmt.Sprintf("Falha ao atualizar DNS de %s (%v). Registros A esperados: %s", domain, err, list))
+		return err
+	case res == "":
+		msg := fmt.Sprintf("DNS não configurado no painel: mantenha os registros A de %s apontando para %s (TTL %d s)", domain, list, lbDNSTTL)
+		fmt.Fprintln(log, msg)
+		d.Store.AddEventT("", "info", "lb", domain, msg)
+		return nil
+	default:
+		fmt.Fprintf(log, "DNS: %s -> %s (%s)\n", domain, list, res)
+		return nil
+	}
+}
+
+// listDNSAt returns the current A records published for domain when a DNS integration is configured.
+func (d *Deployer) listDNSAt(ctx context.Context, domain string) ([]string, bool, error) {
+	if validate.IsAutoDomain(domain) {
+		return nil, false, nil
+	}
+	if d.ListDNS != nil {
+		ips, err := d.ListDNS(ctx, domain)
+		if err != nil {
+			return nil, true, err
+		}
+		if ips == nil {
+			return nil, false, nil
+		}
+		return ips, true, nil
+	}
+	cf := cloudflare.New(d.Settings().CloudflareEmail, d.Settings().CloudflareToken)
+	if cf == nil {
+		return nil, false, nil
+	}
+	ips, err := cf.ListA(ctx, domain)
+	return ips, true, err
 }
 
 // siteDomains lists the main domain of a followed by its extra domains.

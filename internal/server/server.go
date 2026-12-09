@@ -140,6 +140,8 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 	s.initDockerOps()
 	s.dep.Upload, s.dep.Download = s.uploadBackup, s.downloadBackup // S3 destinations of the backups
 	s.dep.EnsureDNS = s.ensureDNSRecord                             // DNS A record for edge servers (docs/adr/0011)
+	s.dep.SetDNS = s.setDNSRecords                                  // DNS A record set for load balancing (docs/adr/0011)
+	s.dep.ListDNS = s.listDNSRecords                                // current DNS A records for /api/lb
 	s.dbm.Upload, s.dbm.Download = s.uploadBackup, s.downloadBackup
 	s.dummyHash, _ = settings.HashPassword(auth.RandomToken(16))
 	s.screenKey = []byte(auth.RandomToken(32))
@@ -606,6 +608,28 @@ func (s *Server) ensureDNSRecord(ctx context.Context, domain, ip string) (string
 		return "", nil
 	}
 	return cf.EnsureA(ctx, domain, ip)
+}
+
+// setDNSRecords reconciles the set of panel-owned A records for domain (TTL 120 s) when
+// Cloudflare DNS automation is configured; returns "", nil when no DNS integration is configured.
+func (s *Server) setDNSRecords(ctx context.Context, domain string, ips []string) (string, error) {
+	set := s.settings()
+	cf := cloudflare.New(set.CloudflareEmail, set.CloudflareToken)
+	if cf == nil {
+		return "", nil
+	}
+	return cf.SetA(ctx, domain, ips, 120)
+}
+
+// listDNSRecords returns the A records currently published for domain when Cloudflare DNS
+// automation is configured; returns nil, nil when no DNS integration is configured.
+func (s *Server) listDNSRecords(ctx context.Context, domain string) ([]string, error) {
+	set := s.settings()
+	cf := cloudflare.New(set.CloudflareEmail, set.CloudflareToken)
+	if cf == nil {
+		return nil, nil
+	}
+	return cf.ListA(ctx, domain)
 }
 
 func humanBytes(n int64) string {
