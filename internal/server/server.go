@@ -458,6 +458,10 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /apps/{name}/clone", s.protected(s.handleAppClone))
 	mux.HandleFunc("POST /apps/{name}/test", s.protected(s.handleAppTest))
 	mux.HandleFunc("POST /apps/{name}/promote", s.protected(s.handleAppPromote))
+	mux.HandleFunc("GET /api/lb", s.protected(s.handleAPILBList))
+	mux.HandleFunc("GET /api/lb/{domain}", s.protected(s.handleAPILBShow))
+	mux.HandleFunc("POST /lb/{domain}/add", s.protected(s.handleLBAdd))
+	mux.HandleFunc("POST /lb/{domain}/remove", s.protected(s.handleLBRemove))
 	// Settings screens of the new interface (read only; changes go through the existing POST routes).
 	mux.HandleFunc("GET /api/v1/settings", s.protected(s.handleAPISettings))
 	// Restante da interface nova (Docker, GitHub, CLI): leituras sem segredos; as ações são as rotas POST existentes.

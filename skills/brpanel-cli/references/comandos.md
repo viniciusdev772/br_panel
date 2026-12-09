@@ -247,6 +247,15 @@ Só para apps instaladas pelo modelo `stalwart` (`brpanel templates install stal
 | `servers drain NOME` | Move todas as apps do servidor para outro, uma de cada vez, e diz o que fica (bancos e apps que não podem mudar). Roda em segundo plano | `--to SERVIDOR` (padrão: o painel escolhe; `local` = este), `--yes` obrigatório | `brpanel servers drain loja2 --yes` |
 | `servers update NOME` | Atualiza o agente do servidor para a versão do painel (até 5 minutos; as apps continuam rodando) | | `brpanel servers update loja2` |
 
+## Balanceamento (DNS)
+
+| Comando | Para quê | Opções | Exemplo |
+|---|---|---|---|
+| `lb list` | Lista os grupos de balanceamento DNS entre servidores com membros, IPs públicos e estado de saúde | | `brpanel lb list` |
+| `lb show DOMINIO` | Mostra os membros, IPs públicos, saúde e registros A no DNS de um domínio balanceado | | `brpanel lb show api.example.com` |
+| `lb add DOMINIO APP` | Adiciona um clone (com `edge=node` em outro servidor) ao balanceamento DNS do domínio, configurando o vhost dele sem tirar o domínio do líder | | `brpanel lb add api.example.com api-srv2` |
+| `lb remove DOMINIO APP` | Remove um membro do balanceamento DNS do domínio, apaga o vhost no servidor dele e tira seu IP do DNS (o líder só pode sair sozinho) | | `brpanel lb remove api.example.com api-srv2` |
+
 ## Backups no S3
 
 | Comando | Para quê | Opções | Exemplo |
