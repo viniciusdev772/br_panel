@@ -623,7 +623,8 @@ func (s *Server) setDNSRecords(ctx context.Context, domain string, ips []string)
 	if cf == nil {
 		return "", nil
 	}
-	return cf.SetA(ctx, domain, ips, 120)
+	res, _, err := cf.SetA(ctx, domain, ips, nil, 120)
+	return res, err
 }
 
 // listDNSRecords returns the A records currently published for domain when Cloudflare DNS

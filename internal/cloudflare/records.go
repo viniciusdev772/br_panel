@@ -220,25 +220,27 @@ func (c *Client) ListA(ctx context.Context, domain string) ([]string, error) {
 
 // SetA reconciles the set of panel-owned A records for domain to match ips with the given TTL
 // (defaults to 120 s when ttl is 0). Missing IPs are created with the panel ownership comment
-// (ownedAMarker, recognized by ownedKind), existing matching IPs are updated to the requested TTL
-// and ownership marker, and stale panel-owned A records not in ips are deleted. Third-party A
-// records (without the panel marker) and all other record types are left intact.
+// (ownedAMarker, recognized by ownedKind) and existing matching IPs are updated to the requested
+// TTL and ownership marker. Stale A records are deleted when they carry ownedAMarker OR when they
+// have no marker but their IP appears in adopt (known panel/node public IPs left behind by an
+// earlier EnsureA/EnsureServerA before load balancing existed).
 //
-// An empty ips list is refused so a domain is never left without any A record; callers should keep
-// the last known DNS state instead.
-func (c *Client) SetA(ctx context.Context, domain string, ips []string, ttl int) (string, error) {
+// Unmarked A records whose IP is outside both ips and adopt belong to third parties: they are left
+// intact and their IPs are returned in foreign so callers can warn the operator. All other record
+// types are untouched. An empty ips list is refused so a domain is never left without any A record.
+func (c *Client) SetA(ctx context.Context, domain string, ips, adopt []string, ttl int) (result string, foreign []string, err error) {
 	domain = cleanName(domain)
 	if !hostRe.MatchString(domain) {
-		return "", fmt.Errorf("nome de registro inválido: %q", domain)
+		return "", nil, fmt.Errorf("nome de registro inválido: %q", domain)
 	}
 	if len(ips) == 0 {
-		return "", errors.New("a lista de IPs não pode ficar vazia (o domínio ficaria sem registro A)")
+		return "", nil, errors.New("a lista de IPs não pode ficar vazia (o domínio ficaria sem registro A)")
 	}
 	if ttl == 0 {
 		ttl = 120
 	}
 	if ttl != 1 && (ttl < 60 || ttl > 86400) {
-		return "", fmt.Errorf("TTL inválido (%d s): use 1 (automático) ou entre 60 e 86400", ttl)
+		return "", nil, fmt.Errorf("TTL inválido (%d s): use 1 (automático) ou entre 60 e 86400", ttl)
 	}
 	wantIPs := make([]string, 0, len(ips))
 	wantSet := make(map[string]bool, len(ips))
@@ -246,7 +248,7 @@ func (c *Client) SetA(ctx context.Context, domain string, ips []string, ttl int)
 		raw = strings.TrimSpace(raw)
 		ip := net.ParseIP(raw)
 		if ip == nil || ip.To4() == nil || strings.Contains(raw, ":") {
-			return "", fmt.Errorf("IPv4 inválido: %q", raw)
+			return "", nil, fmt.Errorf("IPv4 inválido: %q", raw)
 		}
 		norm := ip.To4().String()
 		if !wantSet[norm] {
@@ -254,20 +256,28 @@ func (c *Client) SetA(ctx context.Context, domain string, ips []string, ttl int)
 			wantIPs = append(wantIPs, norm)
 		}
 	}
+	adoptSet := make(map[string]bool, len(adopt))
+	for _, raw := range adopt {
+		raw = strings.TrimSpace(raw)
+		if ip := net.ParseIP(raw); ip != nil && ip.To4() != nil && !strings.Contains(raw, ":") {
+			adoptSet[ip.To4().String()] = true
+		}
+	}
 
 	zone, err := c.zoneID(ctx, domain)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	have, err := c.list(ctx, zone, "A", domain)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 
-	// Index existing A records by IPv4; keep the first match per IP and mark any extra panel-owned
-	// duplicates for cleanup after creates/updates succeed.
+	// Index existing A records by IPv4; keep the first match per IP, schedule stale panel/adopted
+	// records for deletion after creates/updates succeed, and collect untouched foreign IPs.
 	kept := make(map[string]record, len(have))
 	var toDelete []record
+	foreignSeen := map[string]bool{}
 	for _, r := range have {
 		if wantSet[r.Content] {
 			if _, ok := kept[r.Content]; !ok {
@@ -275,8 +285,13 @@ func (c *Client) SetA(ctx context.Context, domain string, ips []string, ttl int)
 				continue
 			}
 		}
-		if ownedKind(r.Comment) == ownedAMarker {
+		if ownedKind(r.Comment) == ownedAMarker || adoptSet[r.Content] {
 			toDelete = append(toDelete, r)
+			continue
+		}
+		if !wantSet[r.Content] && r.Content != "" && !foreignSeen[r.Content] {
+			foreignSeen[r.Content] = true
+			foreign = append(foreign, r.Content)
 		}
 	}
 
@@ -293,7 +308,7 @@ func (c *Client) SetA(ctx context.Context, domain string, ips []string, ttl int)
 		}
 		if !exists {
 			if err := c.write(ctx, zone, "", want); err != nil {
-				return "", err
+				return "", foreign, err
 			}
 			created++
 			continue
@@ -303,24 +318,24 @@ func (c *Client) SetA(ctx context.Context, domain string, ips []string, ttl int)
 			continue
 		}
 		if err := c.write(ctx, zone, cur.ID, want); err != nil {
-			return "", err
+			return "", foreign, err
 		}
 		updated++
 	}
 	for _, r := range toDelete {
 		if err := c.remove(ctx, zone, r.ID); err != nil {
-			return "", err
+			return "", foreign, err
 		}
 		deleted++
 	}
 
 	switch {
 	case created == 0 && updated == 0 && deleted == 0:
-		return "já estava correto", nil
+		return "já estava correto", foreign, nil
 	case updated == 0 && deleted == 0:
-		return "criado", nil
+		return "criado", foreign, nil
 	default:
-		return "atualizado", nil
+		return "atualizado", foreign, nil
 	}
 }
 

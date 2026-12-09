@@ -93,7 +93,7 @@ func (d *Deployer) setDNSAt(ctx context.Context, log io.Writer, domain string, i
 	} else {
 		cf := cloudflare.New(d.Settings().CloudflareEmail, d.Settings().CloudflareToken)
 		if cf != nil {
-			res, err = cf.SetA(ctx, domain, ips, lbDNSTTL)
+			res, _, err = cf.SetA(ctx, domain, ips, nil, lbDNSTTL)
 		}
 	}
 	list := strings.Join(ips, ", ")
