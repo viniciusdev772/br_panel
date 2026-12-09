@@ -67,21 +67,30 @@ export async function getText(path: string): Promise<string> {
 
 export type FormValue = string | number | boolean | undefined | null | string[];
 
-/** act posts a form to an action route; a refused action throws ApiError with the panel's message. */
-export async function act(path: string, data: Record<string, FormValue> = {}): Promise<Result> {
+function encodeForm(data: Record<string, FormValue>): URLSearchParams {
   const body = new URLSearchParams();
   for (const [k, v] of Object.entries(data)) {
     if (v === undefined || v === null || v === false) continue;
     if (Array.isArray(v)) v.forEach((x) => body.append(k, x));
     else body.append(k, v === true ? "on" : String(v));
   }
+  return body;
+}
+
+/** postJSON posts a form with CSRF and parses a typed JSON document back (e.g. POST /apps/{name}/test). */
+export async function postJSON<T>(path: string, data: Record<string, FormValue> = {}): Promise<T> {
   const r = await send(path, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded", "X-CSRF-Token": csrfToken },
-    body,
+    body: encodeForm(data),
   });
   if (!r.ok) throw await failure(r);
-  return (await r.json()) as Result;
+  return (await r.json()) as T;
+}
+
+/** act posts a form to an action route; a refused action throws ApiError with the panel's message. */
+export async function act(path: string, data: Record<string, FormValue> = {}): Promise<Result> {
+  return postJSON<Result>(path, data);
 }
 
 /**
@@ -90,16 +99,10 @@ export async function act(path: string, data: Record<string, FormValue> = {}): P
  * is JSON and throws ApiError, like act. It resolves with the whole text.
  */
 export async function actStream(path: string, data: Record<string, FormValue>, onText: (all: string) => void, signal?: AbortSignal): Promise<string> {
-  const body = new URLSearchParams();
-  for (const [k, v] of Object.entries(data)) {
-    if (v === undefined || v === null || v === false) continue;
-    if (Array.isArray(v)) v.forEach((x) => body.append(k, x));
-    else body.append(k, v === true ? "on" : String(v));
-  }
   const r = await send(path, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded", "X-CSRF-Token": csrfToken },
-    body,
+    body: encodeForm(data),
     signal,
   });
   if (!r.ok) throw await failure(r);

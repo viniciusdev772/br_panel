@@ -19,6 +19,8 @@ export type AppInfo = {
   replicas: number;
   missing_env?: string[];
   node?: string; // server it runs on: "" = this one
+  edge?: string; // where Nginx and SSL live: "" / "panel" (panel server) or "node" (app's server)
+  cloned_from?: string; // source app when created as a ready-image clone; "" otherwise
   project?: string; // project it belongs to; absent = none
   screen?: boolean; // an emulator or remote desktop (aba Tela)
 };
@@ -34,6 +36,8 @@ export type DBInfo = {
   used_by: string[] | null;
   refs: string[] | null;
   node?: string; // server it runs on: "" = this one
+  edge?: string; // where Nginx and SSL live: "" / "panel" (panel server) or "node" (app's server)
+  cloned_from?: string; // source app when created as a ready-image clone; "" otherwise
   project?: string; // project it belongs to; absent = none
 };
 
@@ -233,3 +237,45 @@ export type AppSecrets = { env: string; logins: Login[] };
 
 export type MetricPoint = { ts: number; cpu: number; mem: number };
 export type Metrics = { info: { state: string; restarts: number; uptime: number }; points: MetricPoint[] | null; range: string; from: number; to: number };
+
+// Ready-image clone probe (POST /apps/{name}/test, internal/deploy/clone.go).
+export type CloneTestResult = {
+  ok: boolean;
+  status: number;
+  duration_ms: number;
+  path: string;
+  snippet?: string;
+  error?: string;
+};
+
+// DNS load balancing across servers (GET /api/lb and GET /api/lb/{domain}, internal/deploy/lb.go).
+export type LBMemberStatus = {
+  app: string;
+  node: string;
+  public_ip?: string;
+  leader: boolean;
+  position: number;
+  healthy: boolean;
+  in_dns: boolean;
+  consecutive_failures: number;
+  last_error?: string;
+  last_check?: string;
+};
+
+export type LBGroupStatus = {
+  domain: string;
+  leader: string;
+  created_at: string;
+  members: LBMemberStatus[];
+  dns_configured: boolean;
+  dns_records?: string[];
+  dns_error?: string;
+};
+
+// Subset of GET /api/v1/settings needed to display the panel's public IP and DNS integration state.
+export type PanelNetworkInfo = {
+  panel_domain?: string;
+  public_ip: string;
+  detected_ip: string;
+  cloudflare?: { has_token: boolean };
+};
