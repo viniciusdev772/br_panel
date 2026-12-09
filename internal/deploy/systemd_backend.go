@@ -124,7 +124,7 @@ func (b systemdBackend) scale(ctx context.Context, a store.App, n int, log io.Wr
 		}
 	}
 	if a.Domain != "" {
-		if err := d.nginx().Reload(ctx, log, d.site(grown)); err != nil {
+		if err := d.reloadSite(ctx, log, grown); err != nil {
 			if n > old {
 				d.removeSurplusInstances(ctx, log, a)
 			}

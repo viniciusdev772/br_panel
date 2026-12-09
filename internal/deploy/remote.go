@@ -47,10 +47,11 @@ func (d *Deployer) wgIP(a store.App) (string, error) {
 }
 
 // listenHost is where the app binds: ListenHost, except that an app with a domain on another
-// server listens on its address in the private network (Nginx is on the panel's server, and the
-// app must not be reachable from the internet).
+// server whose edge stays on the panel listens on its address in the private network (so the
+// panel's Nginx reaches it without exposing the app to the internet). When Edge == "node", Nginx
+// runs on the app's own server and the app listens on 127.0.0.1 there.
 func (d *Deployer) listenHost(a store.App) string {
-	if a.Remote() && a.Domain != "" {
+	if a.Remote() && a.Domain != "" && !a.EdgeOnNode() {
 		if ip, err := d.wgIP(a); err == nil {
 			return ip
 		}
@@ -66,9 +67,10 @@ func (d *Deployer) instanceHost(a store.App) string {
 	return ""
 }
 
-// site is the nginx vhost of the app, pointing at the server its instances run on.
+// site is the nginx vhost of the app, pointing at the server its instances run on (127.0.0.1 when
+// the edge runs on the app's own server, or the server's WireGuard IP when the panel holds the edge).
 func (d *Deployer) site(a store.App) nginx.Site {
-	if a.Remote() {
+	if a.Remote() && !a.EdgeOnNode() {
 		if ip, err := d.wgIP(a); err == nil {
 			return siteAt(a, ip)
 		}
@@ -124,7 +126,7 @@ func (d *Deployer) deployRemote(ctx context.Context, a store.App, log io.Writer,
 	if err != nil {
 		return err
 	}
-	if a.Domain != "" {
+	if a.Domain != "" && !a.EdgeOnNode() {
 		if _, err := d.wgIP(a); err != nil {
 			return err
 		}

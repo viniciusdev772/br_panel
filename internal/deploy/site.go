@@ -48,14 +48,25 @@ func applyWeb(site *nginx.Site, w store.Web) {
 	}
 }
 
-// publishSite points the DNS of every domain of the app here (when Cloudflare is set up), then
-// publishes the vhost and asks for the certificates that are missing.
+// publishSite points the DNS of every domain of the app at the edge server, publishes the vhost
+// there and asks for any missing certificates. When Edge == "node" the edge is the app's own
+// remote server; otherwise it is this panel server (and any old vhost on the remote server is
+// removed so switching back to "panel" leaves a single owner).
 func (d *Deployer) publishSite(ctx context.Context, log io.Writer, a store.App) error {
+	if a.EdgeOnNode() {
+		return d.publishRemoteEdge(ctx, log, a)
+	}
 	d.ensureDNS(ctx, log, a.Domain)
 	for _, x := range a.Web.Domains {
 		d.ensureDNS(ctx, log, x.Name)
 	}
-	return d.nginx().Ensure(ctx, log, d.site(a))
+	if err := d.nginx().Ensure(ctx, log, d.site(a)); err != nil {
+		return err
+	}
+	if a.Remote() {
+		d.removeRemoteEdge(ctx, log, a)
+	}
+	return nil
 }
 
 // ApplySite puts the saved site options of the app into nginx without a deploy. It reports whether
@@ -66,13 +77,20 @@ func (d *Deployer) publishSite(ctx context.Context, log io.Writer, a store.App) 
 // new domains also get their certificates; that waits for DNS and can take minutes, so it runs in
 // the background and writes to the app's log.
 func (d *Deployer) ApplySite(a store.App, withCerts bool) (bool, error) {
-	if a.Domain == "" || !d.nginx().Published(a.Name) {
+	if a.Domain == "" {
+		return false, nil
+	}
+	if a.EdgeOnNode() {
+		if a.Status != store.StatusDeployed {
+			return false, nil
+		}
+	} else if !d.nginx().Published(a.Name) {
 		return false, nil
 	}
 	if !withCerts {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		return true, d.nginx().Reload(ctx, io.Discard, d.site(a))
+		return true, d.reloadSite(ctx, io.Discard, a)
 	}
 	go func() {
 		log := io.Writer(io.Discard)

@@ -563,7 +563,7 @@ func (b dockerBackend) scale(ctx context.Context, a store.App, n int, log io.Wri
 		}
 	}
 	if hasPort && a.Domain != "" {
-		if err := d.nginx().Reload(ctx, log, d.site(grown)); err != nil {
+		if err := d.reloadSite(ctx, log, grown); err != nil {
 			if n > old {
 				var fresh []string
 				for _, c := range d.freshAbove(ctx, dk, a.Name, rel.Seq, old) {

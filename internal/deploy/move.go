@@ -212,6 +212,7 @@ func (d *Deployer) abortMove(mv moveState, log io.Writer) {
 	fmt.Fprintf(log, "desfazendo: a aplicação continua em %s\n", serverLabel(mv.old.Node))
 	_ = d.backendFor(mv.cur).remove(ctx, mv.cur, io.Discard)
 	if mv.cur.Remote() {
+		d.removeRemoteEdge(ctx, io.Discard, mv.cur)
 		_ = d.serverFor(mv.cur).RemoveAll(d.Paths.AppDir(mv.cur.Name))
 	} else {
 		d.discard(mv.cur.Name, d.Paths.AppDir(mv.cur.Name))
@@ -238,6 +239,7 @@ func (d *Deployer) finishMove(mv moveState, log io.Writer) {
 	}
 	d.eraseOldStorage(mv)
 	if old.Remote() {
+		d.removeRemoteEdge(ctx, log, old)
 		if err := d.serverFor(old).RemoveAll(d.Paths.AppDir(old.Name)); err != nil {
 			d.Store.AddEvent("app", old.Name, fmt.Sprintf("Não consegui apagar a pasta da aplicação no servidor %s: %v", old.Node, err))
 		}

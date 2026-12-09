@@ -139,6 +139,7 @@ func New(cfg Config, st *store.Store) (*Server, error) {
 	s.dep.DBs = s.dbm
 	s.initDockerOps()
 	s.dep.Upload, s.dep.Download = s.uploadBackup, s.downloadBackup // S3 destinations of the backups
+	s.dep.EnsureDNS = s.ensureDNSRecord                             // DNS A record for edge servers (docs/adr/0011)
 	s.dbm.Upload, s.dbm.Download = s.uploadBackup, s.downloadBackup
 	s.dummyHash, _ = settings.HashPassword(auth.RandomToken(16))
 	s.screenKey = []byte(auth.RandomToken(32))
@@ -591,6 +592,17 @@ func (s *Server) gate(next http.Handler) http.Handler {
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	s.auth.Logout(w, r)
 	http.Redirect(w, r, "/login/", http.StatusSeeOther)
+}
+
+// ensureDNSRecord creates or updates the A record of domain pointing at ip when Cloudflare DNS
+// automation is configured; returns "", nil when no DNS integration is configured.
+func (s *Server) ensureDNSRecord(ctx context.Context, domain, ip string) (string, error) {
+	set := s.settings()
+	cf := cloudflare.New(set.CloudflareEmail, set.CloudflareToken)
+	if cf == nil {
+		return "", nil
+	}
+	return cf.EnsureA(ctx, domain, ip)
 }
 
 func humanBytes(n int64) string {

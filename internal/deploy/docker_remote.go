@@ -101,7 +101,7 @@ func (d *Deployer) deployRemoteDocker(ctx context.Context, a store.App, log io.W
 	if err := d.remoteDockerOK(a); err != nil {
 		return err
 	}
-	if a.Domain != "" {
+	if a.Domain != "" && !a.EdgeOnNode() {
 		if _, err := d.wgIP(a); err != nil {
 			return err
 		}

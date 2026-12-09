@@ -139,6 +139,10 @@ type Deployer struct {
 	// the s3 package).
 	Upload   func(ctx context.Context, target, path, key string) error
 	Download func(ctx context.Context, target, key, dst string) error
+	// EnsureDNS creates or updates the A record of domain pointing at ip and returns the outcome
+	// ("criado", "atualizado", "já estava correto"), or "" with nil error when no DNS integration
+	// is configured. server.New injects it; nil falls back to Cloudflare settings.
+	EnsureDNS func(ctx context.Context, domain, ip string) (string, error)
 
 	appMu  sync.Mutex // guards appSem
 	appSem map[string]chan struct{}
@@ -633,6 +637,7 @@ func (d *Deployer) publishApp(ctx context.Context, a store.App, log io.Writer) e
 			fmt.Fprintln(log, "AVISO: sem domínio não há Nginx na frente: o balanceamento entre instâncias, o limite de requisições e a compressão só valem com um domínio.")
 		}
 		err = d.nginx().Remove(ctx, log, a.Name)
+		d.removeRemoteEdge(ctx, log, a)
 	} else {
 		err = d.publishSite(ctx, log, a)
 	}
@@ -846,11 +851,27 @@ func (d *Deployer) removeSurplusInstances(ctx context.Context, log io.Writer, a 
 	}
 }
 
-// ensureDNS points the domain at this server through Cloudflare, before certbot runs
-// (the HTTP-01 challenge needs the record). Failures only warn: DNS may be managed elsewhere.
+// ensureDNS points the domain at this server through EnsureDNS (or Cloudflare), before certbot
+// runs (the HTTP-01 challenge needs the record). Failures only warn: DNS may be managed elsewhere.
 func (d *Deployer) ensureDNS(ctx context.Context, log io.Writer, domain string) {
 	if validate.IsAutoDomain(domain) {
 		return // sslip.io answers for itself; it is not a zone of the account
+	}
+	if d.EnsureDNS != nil {
+		ip, err := d.panelPublicIP()
+		if err != nil {
+			fmt.Fprintf(log, "AVISO: %v (%v). Aponte %s para este servidor manualmente.\n", errNoPanelIP, err, domain)
+			return
+		}
+		res, err := d.EnsureDNS(ctx, domain, ip)
+		if err != nil {
+			fmt.Fprintf(log, "AVISO: não foi possível ajustar o DNS (%v). Aponte %s para %s manualmente.\n", err, domain, ip)
+			return
+		}
+		if res != "" {
+			fmt.Fprintf(log, "DNS: %s -> %s (%s)\n", domain, ip, res)
+		}
+		return
 	}
 	cf := cloudflare.New(d.Settings().CloudflareEmail, d.Settings().CloudflareToken)
 	if cf == nil {
@@ -934,6 +955,7 @@ func (d *Deployer) Remove(name string) error {
 	}
 	_ = d.nginx().Remove(context.Background(), io.Discard, name)
 	if a.Remote() {
+		d.removeRemoteEdge(context.Background(), io.Discard, a)
 		// The checkout lives on the app's server; the units are already gone, so a failure here
 		// only leaves files behind (said in the activity feed).
 		if err := d.serverFor(a).RemoveAll(d.Paths.AppDir(name)); err != nil {
