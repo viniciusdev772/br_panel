@@ -178,6 +178,8 @@ type Deployer struct {
 
 	probe      portProbe // what the post-deploy port check looks at (portcheck.go)
 	watchTimes portWatch
+
+	lb lbState // in-memory health state and test hooks for DNS load balancing (lb.go, lb_health.go)
 }
 
 // New returns a Deployer rooted at dataDir.
@@ -942,6 +944,12 @@ func (d *Deployer) Remove(name string) error {
 	if d.Moving(name) {
 		return errors.New("a aplicação está mudando de servidor; espere a mudança terminar e exclua de novo")
 	}
+	lbDomain, inLB := d.Store.LBGroupOfApp(name)
+	if inLB {
+		if g, ok := d.Store.GetLBGroup(lbDomain); ok && g.Leader == name && len(g.Members) > 1 {
+			return fmt.Errorf("a aplicação %s é líder do balanceamento de %s; promova outro clone ou remova os demais membros do balanceamento antes de excluir", name, lbDomain)
+		}
+	}
 	// Deleting never waits for a deploy: drop the queued re-run, stop the one in progress (and its
 	// build processes) and only then take the files away from under it.
 	d.takePending(name)
@@ -972,7 +980,16 @@ func (d *Deployer) Remove(name string) error {
 		}
 	}
 	d.discard(name, d.Paths.AppDir(name), d.Paths.VolumesDir(name), d.Paths.FilesDir(name), d.Paths.VolumeBackupDir(name))
-	return d.Store.Delete(name)
+	if err := d.Store.Delete(name); err != nil {
+		return err
+	}
+	if inLB {
+		d.dropLBState(name)
+		cctx, cancel := detached(30 * time.Second)
+		defer cancel()
+		_ = d.syncLBDNS(cctx, io.Discard, lbDomain)
+	}
+	return nil
 }
 
 // discard takes directories out of the way at once and deletes them in the background: a renaming

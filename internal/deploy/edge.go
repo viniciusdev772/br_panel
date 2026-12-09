@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/viniciusdev772/br_panel/internal/cloudflare"
+	"github.com/viniciusdev772/br_panel/internal/nginx"
 	"github.com/viniciusdev772/br_panel/internal/node"
 	"github.com/viniciusdev772/br_panel/internal/store"
 	"github.com/viniciusdev772/br_panel/internal/validate"
@@ -147,23 +148,22 @@ func siteDomains(a store.App) []string {
 	return out
 }
 
-// publishRemoteEdge configures Nginx and Let's Encrypt on the app's own remote server
-// (docs/adr/0011): ensures nginx and certbot are installed, applies the vhost on the server,
-// removes any old vhost from the panel, points DNS at the server's public IP, and requests
-// certificates (certificate errors only warn, keeping the site on HTTP).
-func (d *Deployer) publishRemoteEdge(ctx context.Context, log io.Writer, a store.App) error {
+// prepareRemoteEdge ensures nginx and certbot are installed on a's remote server, applies its
+// vhost and removes any stale vhost from the panel. It does not touch DNS or certificates so
+// callers (single-server edge or DNS load-balanced members) can reconcile DNS first.
+func (d *Deployer) prepareRemoteEdge(ctx context.Context, log io.Writer, a store.App) (node.Edge, nginx.Site, string, error) {
 	srv := d.serverFor(a)
 	edge, ok := srv.(node.Edge)
 	if !ok {
-		return fmt.Errorf("o servidor %s não suporta borda Nginx: atualize o agente", a.Node)
+		return nil, nginx.Site{}, "", fmt.Errorf("o servidor %s não suporta borda Nginx: atualize o agente", a.Node)
 	}
 	pubIP, err := d.nodePublicIP(a.Node)
 	if err != nil {
-		return err
+		return nil, nginx.Site{}, "", err
 	}
 	st, err := edge.NginxStatus(ctx, "")
 	if err != nil {
-		return fmt.Errorf("verificar Nginx no servidor %s: %w", a.Node, err)
+		return nil, nginx.Site{}, "", fmt.Errorf("verificar Nginx no servidor %s: %w", a.Node, err)
 	}
 	var missing []string
 	if !st.Nginx {
@@ -175,17 +175,17 @@ func (d *Deployer) publishRemoteEdge(ctx context.Context, log io.Writer, a store
 	if len(missing) > 0 {
 		pk, ok := srv.(node.Packager)
 		if !ok {
-			return fmt.Errorf("o servidor %s não suporta instalação automática de pacotes; instale %s manualmente", a.Node, strings.Join(missing, " e "))
+			return nil, nginx.Site{}, "", fmt.Errorf("o servidor %s não suporta instalação automática de pacotes; instale %s manualmente", a.Node, strings.Join(missing, " e "))
 		}
 		fmt.Fprintf(log, "instalando %s no servidor %s…\n", strings.Join(missing, " e "), a.Node)
 		if err := pk.InstallPackages(ctx, log, missing); err != nil {
-			return fmt.Errorf("instalar %s no servidor %s: %w", strings.Join(missing, ", "), a.Node, err)
+			return nil, nginx.Site{}, "", fmt.Errorf("instalar %s no servidor %s: %w", strings.Join(missing, ", "), a.Node, err)
 		}
 	}
 
 	site := d.site(a)
 	if err := edge.NginxApply(ctx, log, site); err != nil {
-		return fmt.Errorf("aplicar Nginx no servidor %s: %w", a.Node, err)
+		return nil, nginx.Site{}, "", fmt.Errorf("aplicar Nginx no servidor %s: %w", a.Node, err)
 	}
 	// Avoid split-brain when switching an existing app from panel edge to node edge.
 	if d.nginx().Published(a.Name) {
@@ -193,19 +193,20 @@ func (d *Deployer) publishRemoteEdge(ctx context.Context, log io.Writer, a store
 			fmt.Fprintf(log, "AVISO: não consegui remover o vhost antigo do painel: %v\n", err)
 		}
 	}
+	return edge, site, pubIP, nil
+}
 
-	domains := siteDomains(a)
-	for _, dom := range domains {
-		d.ensureDNSAt(ctx, log, dom, pubIP)
-	}
-
+// issueRemoteEdgeCerts requests missing Let's Encrypt certificates on edge for every non-auto
+// domain of a and reapplies site when at least one certificate was issued. Certificate failures
+// only warn so HTTP keeps working.
+func (d *Deployer) issueRemoteEdgeCerts(ctx context.Context, log io.Writer, a store.App, edge node.Edge, site nginx.Site, pubIP string) {
 	email := d.Settings().AcmeEmail
 	if email == "" {
 		fmt.Fprintln(log, "SSL não configurado: informe o e-mail do Let's Encrypt em Configurações para emitir certificados automaticamente.")
-		return nil
+		return
 	}
 	anyIssued := false
-	for _, dom := range domains {
+	for _, dom := range siteDomains(a) {
 		if validate.IsAutoDomain(dom) {
 			fmt.Fprintf(log, "%s é um endereço automático (sslip.io): fica em HTTP. O Let's Encrypt limita os certificados do sslip.io inteiro (todos os usuários do mundo dividem a mesma cota), então o painel não pede um. Para HTTPS, use um domínio próprio.\n", dom)
 			continue
@@ -224,6 +225,26 @@ func (d *Deployer) publishRemoteEdge(ctx context.Context, log io.Writer, a store
 			fmt.Fprintf(log, "AVISO: certificado emitido, mas não consegui recarregar o Nginx no servidor %s: %v\n", a.Node, err)
 		}
 	}
+}
+
+// publishRemoteEdge configures Nginx and Let's Encrypt on the app's own remote server
+// (docs/adr/0011): ensures nginx and certbot are installed, applies the vhost on the server,
+// removes any old vhost from the panel, points DNS at the server's public IP (or reconciles all
+// healthy IPs when the domain belongs to a DNS load-balancing group), and requests certificates
+// (certificate errors only warn, keeping the site on HTTP).
+func (d *Deployer) publishRemoteEdge(ctx context.Context, log io.Writer, a store.App) error {
+	edge, site, pubIP, err := d.prepareRemoteEdge(ctx, log, a)
+	if err != nil {
+		return err
+	}
+	if _, inLB := d.Store.GetLBGroup(a.Domain); inLB {
+		_ = d.syncLBDNS(ctx, log, a.Domain)
+	} else {
+		for _, dom := range siteDomains(a) {
+			d.ensureDNSAt(ctx, log, dom, pubIP)
+		}
+	}
+	d.issueRemoteEdgeCerts(ctx, log, a, edge, site, pubIP)
 	return nil
 }
 
