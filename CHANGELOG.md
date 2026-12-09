@@ -4,6 +4,9 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/). 
 
 ## [Não lançado]
 
+### Adicionado
+- **Borda (Nginx + Let's Encrypt) no próprio servidor remoto da aplicação** ([ADR 0011](docs/adr/0011-borda-por-servidor-e-imagem-pronta.md), pacote 1): aplicações em outro servidor podem usar `edge=node` (`--edge node` em `brpanel apps create` e `brpanel apps set`, campo `edge` em `POST /apps`, `POST /apps/{name}/edit` e `/api/apps*`) para terminar HTTP/HTTPS direto no servidor onde rodam, sem carregar tráfego pelo servidor principal. O painel garante `nginx` e `certbot` lá pelo agente, publica a aplicação em `127.0.0.1`, aplica o vhost pelo agente (com revalidação estrita de domínios, upstreams, limites e e-mail), remove eventual vhost antigo do painel, ajusta o registro A para o IP público do servidor (ou instrui o registro A no log sem integração de DNS) e emite o certificado lá (falha de SSL segue mantendo o site em HTTP). Voltar para `edge=panel` reaponta o DNS para o principal e remove o vhost do servidor remoto.
+
 ### Corrigido
 - **Limpeza do Docker de outro servidor apagava as camadas do último deploy**: a reserva de cache de build (a parte mais recente, que fica) era calculada pelo disco do painel, não pelo do servidor limpo. Com um painel de disco pequeno e um servidor grande, a reserva ficava curta e a limpeza levava junto camadas pesadas como `apt-get install` do Chromium, que o deploy seguinte refazia do zero (vários minutos). Agora a reserva segue o disco do servidor (um quinto dele, de 1 a 20 GB).
 ## [0.13.0] - 2026-12-09
