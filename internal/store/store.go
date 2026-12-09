@@ -25,6 +25,11 @@ const (
 	StatusDeploying = "deploying"
 	StatusDeployed  = "deployed"
 	StatusFailed    = "failed"
+
+	// Edge values: where Nginx and the TLS certificate for an app live (docs/adr/0011).
+	// Empty means the panel server, same as EdgePanel.
+	EdgePanel = "panel"
+	EdgeNode  = "node"
 )
 
 var ErrExists = errors.New("já existe")
@@ -67,6 +72,10 @@ type App struct {
 	// name of a server linked through its agent.
 	Node string
 
+	// Edge is where the reverse proxy and TLS certificate live (docs/adr/0011): "" or EdgePanel
+	// uses the panel server; EdgeNode runs Nginx and certbot on the app's own remote server.
+	Edge string
+
 	// Project is the project the app belongs to ("" = none). Create stores it; afterwards only
 	// SetAppProject changes it, never UpdateConfig.
 	Project string
@@ -74,6 +83,28 @@ type App struct {
 
 // Remote reports whether the app runs on another server than the panel's.
 func (a App) Remote() bool { return a.Node != "" }
+
+// EdgeOnNode reports whether the app's Nginx and TLS certificate live on its own remote server.
+func (a App) EdgeOnNode() bool { return a.Edge == EdgeNode && a.Remote() }
+
+// ValidateEdge checks App.Edge against the app's server and domain. Allowed values are "",
+// "panel" and "node"; "node" requires a remote server and a domain.
+func ValidateEdge(edge, nodeName, domain string) error {
+	switch edge {
+	case "", EdgePanel:
+		return nil
+	case EdgeNode:
+		if nodeName == "" {
+			return errors.New("borda no servidor exige que a aplicação rode em outro servidor")
+		}
+		if domain == "" {
+			return errors.New("borda no servidor exige um domínio configurado")
+		}
+		return nil
+	default:
+		return errors.New("borda inválida: use panel ou node")
+	}
+}
 
 // AutoScale is the target tracking configuration of an app, modeled on AWS Application Auto
 // Scaling (the engine behind ECS service auto scaling): a minimum and a maximum capacity and a
@@ -438,6 +469,8 @@ CREATE TABLE projects (
 );
 ALTER TABLE apps ADD COLUMN project TEXT NOT NULL DEFAULT '';
 ALTER TABLE databases ADD COLUMN project TEXT NOT NULL DEFAULT '';
+`, `
+ALTER TABLE apps ADD COLUMN edge TEXT NOT NULL DEFAULT '';
 `}
 
 // Store is the panel's SQLite database: settings and apps.
@@ -533,7 +566,7 @@ func (s *Store) migrate() error {
 	return nil
 }
 
-const appCols = `name, repo, branch, build_cmd, start_cmd, port, domain, auto_deploy, env, kind, status, last_deploy, replicas, memory_mb, cpu_percent, rate_limit, autoscale, scale_at, web, root_dir, watch_paths, runtime, docker, port_off, active_n, active_release, node, project`
+const appCols = `name, repo, branch, build_cmd, start_cmd, port, domain, auto_deploy, env, kind, status, last_deploy, replicas, memory_mb, cpu_percent, rate_limit, autoscale, scale_at, web, root_dir, watch_paths, runtime, docker, port_off, active_n, active_release, node, project, edge`
 
 type rowScanner interface{ Scan(...any) error }
 
@@ -542,7 +575,7 @@ func scanApp(r rowScanner) (App, error) {
 	var auto, last, scaled int64
 	var as, web, dk string
 	err := r.Scan(&a.Name, &a.Repo, &a.Branch, &a.BuildCmd, &a.StartCmd, &a.Port, &a.Domain, &auto, &a.Env, &a.Kind, &a.Status, &last, &a.Replicas, &a.MemoryMB, &a.CPUPercent, &a.RateLimit, &as, &scaled, &web, &a.RootDir, &a.WatchPaths,
-		&a.Runtime, &dk, &a.PortOff, &a.ActiveN, &a.ActiveRelease, &a.Node, &a.Project)
+		&a.Runtime, &dk, &a.PortOff, &a.ActiveN, &a.ActiveRelease, &a.Node, &a.Project, &a.Edge)
 	a.AutoDeploy = auto != 0
 	if dk != "" {
 		_ = json.Unmarshal([]byte(dk), &a.Docker) // a damaged value just means an empty spec
@@ -594,6 +627,9 @@ func b2i(b bool) int {
 
 // Create inserts a new app; ErrExists if the name or domain is already taken.
 func (s *Store) Create(a App) error {
+	if err := ValidateEdge(a.Edge, a.Node, a.Domain); err != nil {
+		return err
+	}
 	var taken int
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM databases WHERE name = ?`, a.Name).Scan(&taken); err == nil && taken > 0 {
 		return ErrExists // apps and databases share one namespace (variable references use the name)
@@ -601,9 +637,9 @@ func (s *Store) Create(a App) error {
 	if err := projectExists(s.db, a.Project); err != nil {
 		return err
 	}
-	_, err := s.db.Exec(`INSERT INTO apps (name, repo, branch, build_cmd, start_cmd, port, domain, auto_deploy, env, replicas, memory_mb, cpu_percent, rate_limit, autoscale, root_dir, watch_paths, runtime, docker, status, created_at, node, project)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		a.Name, a.Repo, a.Branch, a.BuildCmd, a.StartCmd, a.Port, a.Domain, b2i(a.AutoDeploy), a.Env, max(a.Replicas, 1), a.MemoryMB, a.CPUPercent, a.RateLimit, a.autoscaleJSON(), a.RootDir, a.WatchPaths, a.Runtime, a.dockerJSON(), StatusIdle, time.Now().Unix(), a.Node, a.Project)
+	_, err := s.db.Exec(`INSERT INTO apps (name, repo, branch, build_cmd, start_cmd, port, domain, auto_deploy, env, replicas, memory_mb, cpu_percent, rate_limit, autoscale, root_dir, watch_paths, runtime, docker, status, created_at, node, project, edge)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		a.Name, a.Repo, a.Branch, a.BuildCmd, a.StartCmd, a.Port, a.Domain, b2i(a.AutoDeploy), a.Env, max(a.Replicas, 1), a.MemoryMB, a.CPUPercent, a.RateLimit, a.autoscaleJSON(), a.RootDir, a.WatchPaths, a.Runtime, a.dockerJSON(), StatusIdle, time.Now().Unix(), a.Node, a.Project, a.Edge)
 	if isConstraint(err) {
 		return ErrExists
 	}
@@ -612,9 +648,18 @@ func (s *Store) Create(a App) error {
 
 // SetNode moves an app to another server in the database only. UpdateConfig never touches the
 // server: an edit that forgets the field must not move an app. A published app changes server
-// through deploy.Move, which deploys on the destination before it calls this.
+// through deploy.Move, which deploys on the destination before it calls this. Moving an app back
+// to the panel server clears Edge because EdgeNode only applies to remote servers.
 func (s *Store) SetNode(name, node string) error {
-	res, err := s.db.Exec(`UPDATE apps SET node = ? WHERE name = ?`, node, name)
+	var (
+		res sql.Result
+		err error
+	)
+	if node == "" {
+		res, err = s.db.Exec(`UPDATE apps SET node = '', edge = '' WHERE name = ?`, name)
+	} else {
+		res, err = s.db.Exec(`UPDATE apps SET node = ? WHERE name = ?`, node, name)
+	}
 	if err != nil {
 		return err
 	}
@@ -628,8 +673,15 @@ func (s *Store) SetNode(name, node string) error {
 // server (SetNode), its project (SetAppProject) or the state of its live containers (port_off,
 // active_n, active_release).
 func (s *Store) UpdateConfig(a App) error {
-	_, err := s.db.Exec(`UPDATE apps SET repo=?, branch=?, build_cmd=?, start_cmd=?, port=?, domain=?, auto_deploy=?, env=?, replicas=?, memory_mb=?, cpu_percent=?, rate_limit=?, autoscale=?, root_dir=?, watch_paths=?, docker=? WHERE name=?`,
-		a.Repo, a.Branch, a.BuildCmd, a.StartCmd, a.Port, a.Domain, b2i(a.AutoDeploy), a.Env, max(a.Replicas, 1), a.MemoryMB, a.CPUPercent, a.RateLimit, a.autoscaleJSON(), a.RootDir, a.WatchPaths, a.dockerJSON(), a.Name)
+	curNode := a.Node
+	if err := s.db.QueryRow(`SELECT node FROM apps WHERE name = ?`, a.Name).Scan(&curNode); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if err := ValidateEdge(a.Edge, curNode, a.Domain); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`UPDATE apps SET repo=?, branch=?, build_cmd=?, start_cmd=?, port=?, domain=?, auto_deploy=?, env=?, replicas=?, memory_mb=?, cpu_percent=?, rate_limit=?, autoscale=?, root_dir=?, watch_paths=?, docker=?, edge=? WHERE name=?`,
+		a.Repo, a.Branch, a.BuildCmd, a.StartCmd, a.Port, a.Domain, b2i(a.AutoDeploy), a.Env, max(a.Replicas, 1), a.MemoryMB, a.CPUPercent, a.RateLimit, a.autoscaleJSON(), a.RootDir, a.WatchPaths, a.dockerJSON(), a.Edge, a.Name)
 	if isConstraint(err) {
 		return ErrExists
 	}
