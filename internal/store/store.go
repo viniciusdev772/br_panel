@@ -477,6 +477,18 @@ ALTER TABLE databases ADD COLUMN project TEXT NOT NULL DEFAULT '';
 ALTER TABLE apps ADD COLUMN edge TEXT NOT NULL DEFAULT '';
 `, `
 ALTER TABLE apps ADD COLUMN cloned_from TEXT NOT NULL DEFAULT '';
+`, `
+CREATE TABLE lb_groups (
+	domain     TEXT PRIMARY KEY,
+	created_at INTEGER NOT NULL
+);
+CREATE TABLE lb_members (
+	domain   TEXT NOT NULL,
+	app      TEXT NOT NULL UNIQUE,
+	position INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (domain, app)
+);
+CREATE INDEX lb_members_domain ON lb_members (domain, position);
 `}
 
 // Store is the panel's SQLite database: settings and apps.
@@ -778,6 +790,12 @@ func (s *Store) Delete(name string) error {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM jobs WHERE app = ?`, name); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM lb_members WHERE app = ?`, name); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM lb_groups WHERE domain NOT IN (SELECT DISTINCT domain FROM lb_members)`); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM apps WHERE name = ?`, name); err != nil {
