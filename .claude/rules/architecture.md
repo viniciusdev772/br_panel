@@ -9,7 +9,7 @@ cmd/brpanel → server, store, cli, secretbox      cmd/brpanel-cli → cli (só 
 server      → ai, alerts, auth, autoscale, buildcache, cli, monorepo, templates, cloudflare, mailserver, mailcheck, nodeenv, dbengine, deploy, detect, githubapp, monitor, nginx, settings, store, sysinfo, systemd, validate, volume, docker, execx, notify, s3, cron, secretbox, sshinstall, web
 deploy      → templates, buildcache, cloudflare, nodeenv, dbengine, detect, execx, githubapp, nginx, node, settings, store, sysinfo, systemd, validate, volume, docker, cron
 node        → mailcheck, execx, systemd, sysinfo, detect, volume, nodeenv, buildcache, nginx   (nunca store, settings, deploy nem server)
-cluster     → node (+ yamux)           agent → cluster, node, validate, docker, detect (+ yamux)   cmd/brpanel → agent (modo `brpanel agent`)
+cluster     → node (+ yamux)           agent → cluster, node, validate, docker, detect, nginx (+ yamux)   cmd/brpanel → agent (modo `brpanel agent`)
 server      → cluster, node            (o resto da linha de server acima continua valendo)
 monitor     → store, sysinfo, systemd, docker, node
 dbengine    → execx, settings, store, systemd, validate, docker, node   (node: bancos em outro servidor, ADR 0010; nunca agent, cluster nem server — só os testes importam agent)
