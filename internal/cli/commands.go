@@ -236,6 +236,9 @@ func cmdAppsShow(x *call) error {
 		{"upload máx (MB):", strconv.Itoa(a.UploadMB)}, {"timeout leitura (s):", strconv.Itoa(a.ReadTimeout)},
 		{"usuários com senha:", dash(strings.Join(a.AuthUsers, ", "))},
 	}
+	if a.ClonedFrom != "" {
+		rows = append(rows, []string{"clonado de:", a.ClonedFrom})
+	}
 	if a.Monorepo {
 		rows = append(rows, []string{"monorepo:", "sim; outras pastas: " + strings.Join(a.MonorepoApps, ", ")})
 	}

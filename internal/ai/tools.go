@@ -15,10 +15,11 @@ import (
 // server and wait for the user, the rest are never offered to a model (secrets, login, self-update,
 // long waits). TestEveryCommandIsClassified fails when a new command is not listed.
 var (
-	free = set("status", "events", "mail status", "mail accounts", "apps list", "apps show", "apps logs", "apps releases", "apps jobs", "dbs list", "dbs show", "dbs users", "dbs pool-status", "dbs pitr-window", "templates list", "templates show", "cache status", "docker status", "docker registry-list", "notify list", "alerts list", "alerts rules", "servers list", "backup-target list", "backup-target files", "docker ps", "docker images", "docker df",
+	free = set("status", "events", "mail status", "mail accounts", "apps list", "apps show", "apps logs", "apps releases", "apps jobs", "apps test", "dbs list", "dbs show", "dbs users", "dbs pool-status", "dbs pitr-window", "templates list", "templates show", "cache status", "docker status", "docker registry-list", "notify list", "alerts list", "alerts rules", "servers list", "backup-target list", "backup-target files", "docker ps", "docker images", "docker df",
 		"projects list", "projects show")
 
 	confirm = set("apps create", "apps set", "apps deploy", "apps rollback", "apps start", "apps stop", "apps restart", "apps delete",
+		"apps clone", "apps promote",
 		"apps env-set", "apps env-unset", "apps domain-add", "apps domain-remove", "apps maintenance", "apps limits",
 		"dbs create", "dbs start", "dbs stop", "dbs restart", "dbs backup", "dbs delete", "dbs clone", "dbs user-delete", "dbs access",
 		"dbs pool-on", "dbs pool-off", "dbs pitr-on", "dbs pitr-off", "dbs pitr-restore", "dbs extension", "dbs limits",
