@@ -11,6 +11,8 @@ import { ago, bytes, percent } from "@/lib/format";
 import type { Resource } from "@/lib/live";
 import type { AppDetail, AppSecrets, Login } from "@/lib/types";
 import { UsageCharts } from "./usage";
+import { CloneBanner, ClonesCard } from "./clones-card";
+import { EdgeCard } from "./edge-card";
 
 function duration(s: number): string {
   if (s < 60) return "menos de 1 minuto";
@@ -28,10 +30,23 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
-export function Overview({ app, live, onTab }: { app: AppDetail; live?: Resource; onTab: (tab: string) => void }) {
+export function Overview({
+  app,
+  live,
+  res,
+  onTab,
+  refresh,
+}: {
+  app: AppDetail;
+  live?: Resource;
+  res?: Record<string, Resource>;
+  onTab: (tab: string) => void;
+  refresh: () => unknown;
+}) {
   const running = app.state === "active" || app.state === "running";
   return (
     <div className="flex flex-col gap-6">
+      <CloneBanner app={app} refresh={refresh} />
       {app.port_note && (
         <p className="flex items-start gap-2 rounded-[10px] bg-surface-secondary p-3 text-[13px]">
           <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
@@ -90,6 +105,10 @@ export function Overview({ app, live, onTab }: { app: AppDetail; live?: Resource
           )}
         </dl>
       </Section>
+
+      <EdgeCard app={app} onTab={onTab} refresh={refresh} />
+
+      <ClonesCard app={app} res={res} refresh={refresh} />
 
       <Section
         title="Uso do servidor"

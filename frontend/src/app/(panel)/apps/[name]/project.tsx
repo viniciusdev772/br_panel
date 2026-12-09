@@ -126,6 +126,15 @@ export function Project() {
               <p className="text-[13px] text-muted">
                 {app.node ? `Servidor: ${app.node}` : "Este servidor"}
                 {app.runtime === "docker" ? " · contêiner" : ""}
+                {app.edge === "node" && app.node ? " · entrada direta" : ""}
+                {app.cloned_from ? (
+                  <>
+                    {" · clone de "}
+                    <a href={`/apps/${encodeURIComponent(app.cloned_from)}/`} className="font-medium text-accent no-underline hover:underline">
+                      {app.cloned_from}
+                    </a>
+                  </>
+                ) : null}
               </p>
               {app.node && (live?.state ?? app.state) === "unknown" && (
                 <p className="max-w-[560px] text-[13px] text-muted">
@@ -167,7 +176,7 @@ export function Project() {
               </Tabs.List>
             </Tabs.ListContainer>
             <Tabs.Panel className="pt-6" id="geral">
-              <Overview app={app} live={live} onTab={pick} />
+              <Overview app={app} live={live} res={overview?.res} onTab={pick} refresh={() => mutate()} />
             </Tabs.Panel>
             <Tabs.Panel className="pt-6" id="monitoramento">
               <UsageCharts name={app.name} />
