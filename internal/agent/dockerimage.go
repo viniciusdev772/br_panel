@@ -21,3 +21,20 @@ func releaseImageOK(img string) error {
 	}
 	return validate.ImageRef(img, "")
 }
+
+// panelReleaseRefOK accepts only a release image strictly inside the panel's brpanel/<app>:rN
+// namespace and returns the app name.
+func panelReleaseRefOK(ref string) (string, error) {
+	if !releaseRe.MatchString(ref) {
+		return "", fmt.Errorf("referência fora do namespace de versões do painel: %q", ref)
+	}
+	rest := strings.TrimPrefix(ref, "brpanel/")
+	app, _, ok := strings.Cut(rest, ":")
+	if !ok || app == "" {
+		return "", fmt.Errorf("referência de imagem inválida: %q", ref)
+	}
+	if err := validate.ImageRef(ref, app); err != nil {
+		return "", err
+	}
+	return app, nil
+}

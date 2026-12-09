@@ -135,6 +135,7 @@ func newDockerProxy(sock string, pol Policy) *dockerProxy {
 // registerDocker adds the Docker proxy and the container probe to the agent's routes.
 func registerDocker(mux *http.ServeMux, p Policy) {
 	registerDockerCLI(mux, p)
+	registerDockerTransfer(mux, p)
 	dp := newDockerProxy(p.DockerSocket, p)
 	mux.Handle(node.ProxyPrefixSlash, http.StripPrefix(node.ProxyPrefix, dp))
 	mux.HandleFunc("POST "+node.PathDockerProbe, func(w http.ResponseWriter, r *http.Request) {

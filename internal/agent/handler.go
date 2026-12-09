@@ -46,6 +46,8 @@ type Policy struct {
 	DockerBin string
 	// DockerInstall replaces the real installation of Docker Engine; a hook for tests.
 	DockerInstall func(ctx context.Context, log io.Writer) error
+	// MaxImageBytes caps a single image export/import stream (0 = node.MaxImageBytes); a hook for tests.
+	MaxImageBytes int64
 }
 
 var shaRe = regexp.MustCompile(`^[0-9a-f]{64}$`)

@@ -29,7 +29,19 @@ const (
 	PathDockerVersion = "/v1/docker/version"
 	// PathDockerInstall installs Docker Engine (apt, Docker's own repository) and streams the log.
 	PathDockerInstall = "/v1/docker/install"
+	// PathDockerImageExport streams a brpanel/<app>:rN image tarball from the agent's Docker daemon.
+	PathDockerImageExport = "/v1/docker/image/export"
+	// PathDockerImageImport streams a brpanel/<app>:rN image tarball into the agent's Docker daemon.
+	PathDockerImageImport = "/v1/docker/image/import"
 )
+
+// MaxImageBytes caps a single image transfer (export or import) at 32 GiB.
+const MaxImageBytes int64 = 32 << 30
+
+// DockerImageExportReq is the body of PathDockerImageExport.
+type DockerImageExportReq struct {
+	Ref string `json:"ref"`
+}
 
 // DockerPrepareReq is the body of PathDockerPrepare. Every path is on the agent's server.
 type DockerPrepareReq struct {
