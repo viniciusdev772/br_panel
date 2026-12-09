@@ -48,7 +48,16 @@ func (z *zoneAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(out)
 	case strings.HasPrefix(p, "/zones/z1/dns_records"):
 		if r.Method == http.MethodDelete {
+			id := strings.TrimPrefix(p, "/zones/z1/dns_records/")
 			z.deletes++
+			kept := z.recs[:0]
+			for _, rec := range z.recs {
+				if rec.ID != id {
+					kept = append(kept, rec)
+				}
+			}
+			z.recs = kept
+			z.writes = append(z.writes, "DELETE "+id)
 			reply(map[string]string{})
 			return
 		}

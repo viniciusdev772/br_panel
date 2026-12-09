@@ -37,10 +37,15 @@ var (
 	spfMechRe = regexp.MustCompile(`^(?:mx|a|include:[a-z0-9._-]{1,253}|ip4:[0-9.]{7,15}(?:/[0-9]{1,2})?|ip6:[0-9a-f:.]{2,45}(?:/[0-9]{1,3})?)$`)
 )
 
-// ownedPrefixes are TXT values that identify what a record is for. Upserting one of them replaces
-// the record of the same kind at the same name (a new DKIM key, a new DMARC policy) and leaves the
-// other TXT records of that name, which belong to other services, alone.
-var ownedPrefixes = []string{"v=dkim1", "v=dmarc1", "v=stsv1", "v=tlsrptv1"}
+// ownedAMarker marks DNS A records managed by the panel's DNS load balancer (docs/adr/0011) in
+// Cloudflare's record comment field, so SetA removes stale panel records without touching A
+// records created manually or by other services.
+const ownedAMarker = "brpanel:lb"
+
+// ownedPrefixes identify records managed by the panel: TXT values for mail records (so upserting
+// replaces the record of the same kind and leaves other TXT records alone) and the comment marker
+// on panel-managed A records.
+var ownedPrefixes = []string{"v=dkim1", "v=dmarc1", "v=stsv1", "v=tlsrptv1", ownedAMarker}
 
 func ownedKind(txt string) string {
 	l := strings.ToLower(strings.TrimSpace(txt))
@@ -181,6 +186,142 @@ func (c *Client) write(ctx context.Context, zone, id string, rec record) error {
 		return errors.New("cloudflare: identificador de registro inesperado na resposta")
 	}
 	return c.do(ctx, http.MethodPut, "/zones/"+zone+"/dns_records/"+id, rec, nil)
+}
+
+func (c *Client) remove(ctx context.Context, zone, id string) error {
+	if !idRe.MatchString(id) {
+		return errors.New("cloudflare: identificador de registro inesperado na resposta")
+	}
+	return c.do(ctx, http.MethodDelete, "/zones/"+zone+"/dns_records/"+id, nil, nil)
+}
+
+// ListA returns the IPv4 addresses currently published as A records for domain.
+func (c *Client) ListA(ctx context.Context, domain string) ([]string, error) {
+	domain = cleanName(domain)
+	if !hostRe.MatchString(domain) {
+		return nil, fmt.Errorf("nome de registro inválido: %q", domain)
+	}
+	zone, err := c.zoneID(ctx, domain)
+	if err != nil {
+		return nil, err
+	}
+	have, err := c.list(ctx, zone, "A", domain)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(have))
+	for _, r := range have {
+		if ip := net.ParseIP(strings.TrimSpace(r.Content)); ip != nil && ip.To4() != nil {
+			out = append(out, ip.To4().String())
+		}
+	}
+	return out, nil
+}
+
+// SetA reconciles the set of panel-owned A records for domain to match ips with the given TTL
+// (defaults to 120 s when ttl is 0). Missing IPs are created with the panel ownership comment
+// (ownedAMarker, recognized by ownedKind), existing matching IPs are updated to the requested TTL
+// and ownership marker, and stale panel-owned A records not in ips are deleted. Third-party A
+// records (without the panel marker) and all other record types are left intact.
+//
+// An empty ips list is refused so a domain is never left without any A record; callers should keep
+// the last known DNS state instead.
+func (c *Client) SetA(ctx context.Context, domain string, ips []string, ttl int) (string, error) {
+	domain = cleanName(domain)
+	if !hostRe.MatchString(domain) {
+		return "", fmt.Errorf("nome de registro inválido: %q", domain)
+	}
+	if len(ips) == 0 {
+		return "", errors.New("a lista de IPs não pode ficar vazia (o domínio ficaria sem registro A)")
+	}
+	if ttl == 0 {
+		ttl = 120
+	}
+	if ttl != 1 && (ttl < 60 || ttl > 86400) {
+		return "", fmt.Errorf("TTL inválido (%d s): use 1 (automático) ou entre 60 e 86400", ttl)
+	}
+	wantIPs := make([]string, 0, len(ips))
+	wantSet := make(map[string]bool, len(ips))
+	for _, raw := range ips {
+		raw = strings.TrimSpace(raw)
+		ip := net.ParseIP(raw)
+		if ip == nil || ip.To4() == nil || strings.Contains(raw, ":") {
+			return "", fmt.Errorf("IPv4 inválido: %q", raw)
+		}
+		norm := ip.To4().String()
+		if !wantSet[norm] {
+			wantSet[norm] = true
+			wantIPs = append(wantIPs, norm)
+		}
+	}
+
+	zone, err := c.zoneID(ctx, domain)
+	if err != nil {
+		return "", err
+	}
+	have, err := c.list(ctx, zone, "A", domain)
+	if err != nil {
+		return "", err
+	}
+
+	// Index existing A records by IPv4; keep the first match per IP and mark any extra panel-owned
+	// duplicates for cleanup after creates/updates succeed.
+	kept := make(map[string]record, len(have))
+	var toDelete []record
+	for _, r := range have {
+		if wantSet[r.Content] {
+			if _, ok := kept[r.Content]; !ok {
+				kept[r.Content] = r
+				continue
+			}
+		}
+		if ownedKind(r.Comment) == ownedAMarker {
+			toDelete = append(toDelete, r)
+		}
+	}
+
+	// Create or update desired records first so a mid-flight failure never leaves the domain empty.
+	created, updated, deleted := 0, 0, 0
+	for _, ip := range wantIPs {
+		cur, exists := kept[ip]
+		want := record{
+			Type:    "A",
+			Name:    domain,
+			Content: ip,
+			TTL:     ttl,
+			Comment: ownedAMarker,
+		}
+		if !exists {
+			if err := c.write(ctx, zone, "", want); err != nil {
+				return "", err
+			}
+			created++
+			continue
+		}
+		want.Proxied = cur.Proxied
+		if cur.TTL == ttl && ownedKind(cur.Comment) == ownedAMarker {
+			continue
+		}
+		if err := c.write(ctx, zone, cur.ID, want); err != nil {
+			return "", err
+		}
+		updated++
+	}
+	for _, r := range toDelete {
+		if err := c.remove(ctx, zone, r.ID); err != nil {
+			return "", err
+		}
+		deleted++
+	}
+
+	switch {
+	case created == 0 && updated == 0 && deleted == 0:
+		return "já estava correto", nil
+	case updated == 0 && deleted == 0:
+		return "criado", nil
+	default:
+		return "atualizado", nil
+	}
 }
 
 // Upsert creates the record, or updates the one that is "the same record" in the sense below, and
