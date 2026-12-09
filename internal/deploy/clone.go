@@ -323,3 +323,116 @@ func (d *Deployer) TestClone(ctx context.Context, cloneName string) (CloneTestRe
 		Error:      rep.Why,
 	}, nil
 }
+
+// PromoteClone safely transfers the main domain and extra domains from the origin app to a
+// healthy clone (docs/adr/0011). It probes the clone first, publishes the clone's Nginx vhost
+// (and updates DNS when Edge == "node" or Cloudflare is configured), atomically transfers the
+// domain in SQLite, and only then removes the origin's vhost. A failure before the switch leaves
+// the origin untouched; the origin app keeps running without a domain and is never deleted.
+func (d *Deployer) PromoteClone(ctx context.Context, cloneName string) error {
+	clone, ok := d.Store.Get(cloneName)
+	if !ok {
+		return errors.New("aplicação não encontrada")
+	}
+	if clone.ClonedFrom == "" {
+		return errors.New("esta aplicação não é um clone; só clones podem ser promovidos")
+	}
+	orig, ok := d.Store.Get(clone.ClonedFrom)
+	if !ok {
+		return fmt.Errorf("a aplicação de origem %q não existe mais", clone.ClonedFrom)
+	}
+	if orig.Domain == "" {
+		return fmt.Errorf("a aplicação de origem %q não tem domínio para transferir", orig.Name)
+	}
+
+	if st := d.State(clone); st != "active" {
+		return fmt.Errorf("o clone %s não está rodando (estado: %s); verifique os logs antes de promover", clone.Name, cmp.Or(st, "desconhecido"))
+	}
+	if clone.Port > 0 {
+		res, err := d.TestClone(ctx, clone.Name)
+		if err != nil {
+			return fmt.Errorf("não foi possível testar o clone antes de promover: %w", err)
+		}
+		if !res.OK {
+			why := cmp.Or(res.Error, fmt.Sprintf("HTTP %d", res.Status))
+			return fmt.Errorf("o clone %s não está saudável (%s); corrija antes de promover", clone.Name, why)
+		}
+	}
+
+	// Lock both apps in deterministic order to avoid deadlock.
+	first, second := orig.Name, clone.Name
+	if first > second {
+		first, second = second, first
+	}
+	u1, err := d.lockApp(ctx, first)
+	if err != nil {
+		return err
+	}
+	defer u1()
+	u2, err := d.lockApp(ctx, second)
+	if err != nil {
+		return err
+	}
+	defer u2()
+
+	// Re-read after locking in case another action changed either app.
+	clone, ok = d.Store.Get(cloneName)
+	if !ok {
+		return errors.New("aplicação não encontrada")
+	}
+	orig, ok = d.Store.Get(clone.ClonedFrom)
+	if !ok || orig.Domain == "" {
+		return errors.New("a aplicação de origem não tem mais domínio para transferir")
+	}
+
+	log := io.Writer(io.Discard)
+	if lf, err := os.OpenFile(d.Paths.LogFile(clone.Name), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640); err == nil {
+		defer lf.Close()
+		log = lf
+	}
+	fmt.Fprintf(log, "\n== promovendo clone %s (recebendo %s de %s) em %s ==\n",
+		clone.Name, orig.Domain, orig.Name, time.Now().Format(time.RFC3339))
+
+	promoted := clone
+	promoted.Domain = orig.Domain
+	promoted.Web.Domains = append([]store.WebDomain(nil), orig.Web.Domains...)
+
+	if err := d.publishSite(ctx, log, promoted); err != nil {
+		// Roll back any partial vhost created for the clone; origin stays untouched.
+		cctx, cancel := detached(time.Minute)
+		defer cancel()
+		if promoted.EdgeOnNode() {
+			d.removeRemoteEdge(cctx, log, promoted)
+		} else {
+			_ = d.nginx().Remove(cctx, log, promoted.Name)
+		}
+		fmt.Fprintf(log, "FALHOU ao publicar o clone: %v (a origem %s continua no ar sem alterações)\n", err, orig.Name)
+		return fmt.Errorf("publicar o clone antes de trocar o domínio: %w", err)
+	}
+
+	if err := d.Store.TransferDomain(orig.Name, clone.Name); err != nil {
+		cctx, cancel := detached(time.Minute)
+		defer cancel()
+		if promoted.EdgeOnNode() {
+			d.removeRemoteEdge(cctx, log, promoted)
+		} else {
+			_ = d.nginx().Remove(cctx, log, promoted.Name)
+		}
+		_ = d.publishSite(cctx, log, orig)
+		return fmt.Errorf("transferir o domínio no banco: %w", err)
+	}
+
+	// Only after the clone is serving and owns the domain in SQLite, drop the origin's vhost.
+	// The origin's containers stay running without a domain and are never deleted.
+	if orig.EdgeOnNode() {
+		d.removeRemoteEdge(ctx, log, orig)
+	} else if err := d.nginx().Remove(ctx, log, orig.Name); err != nil {
+		fmt.Fprintf(log, "AVISO: domínio promovido, mas não consegui remover o vhost antigo de %s: %v\n", orig.Name, err)
+	}
+
+	fmt.Fprintf(log, "== promoção concluída: %s agora atende %s (origem %s segue rodando sem domínio) ==\n",
+		clone.Name, orig.Domain, orig.Name)
+	d.Store.AddEvent("app", clone.Name, fmt.Sprintf("Clone promovido: passou a atender %s (vindo de %s)", orig.Domain, orig.Name))
+	d.Store.AddEvent("app", orig.Name, fmt.Sprintf("Domínio %s transferido para o clone %s (esta aplicação segue rodando sem domínio)", orig.Domain, clone.Name))
+	return nil
+}
