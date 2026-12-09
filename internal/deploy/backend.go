@@ -61,14 +61,15 @@ type artifact struct {
 
 // runCtx is everything build and activate need, assembled once per deploy by Deployer.deploy.
 type runCtx struct {
-	app      store.App
-	env      []string // build environment (PORT, HOST, cache, the app's variables)
-	src      string   // the checkout
-	proj     string   // the app's folder inside it
-	useCache bool
-	log      io.Writer
-	release  store.Release // zero for systemd
-	clean    bool          // deploy --clean: builds ignore layer caches
+	app          store.App
+	env          []string // build environment (PORT, HOST, cache, the app's variables)
+	src          string   // the checkout
+	proj         string   // the app's folder inside it
+	useCache     bool
+	log          io.Writer
+	release      store.Release // zero for systemd
+	clean        bool          // deploy --clean: builds ignore layer caches
+	shippedImage string        // ready brpanel/<app>:rN image already shipped to the destination (move)
 
 	// publish creates (or removes) the nginx vhost and runs the post-deploy checks.
 	publish func(context.Context) error

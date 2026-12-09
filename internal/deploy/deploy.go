@@ -446,6 +446,7 @@ func (d *Deployer) start(name, reason string, opts startOpts) bool {
 				d.Store.FinishDeploy(name, false)
 				return
 			}
+			opts.move.from = mv.old.Node
 			a = mv.cur
 		}
 		if err := d.deploy(ctx, a, lf, opts); err != nil {
@@ -548,8 +549,9 @@ func (d *Deployer) deploy(ctx context.Context, a store.App, log io.Writer, opts 
 	if opts.clean {
 		d.cleanApp(a.Name, log)
 	}
+	shippedRef, shipCommit, shipMsg := d.tryShipMoveImage(ctx, a, opts, log)
 	tpl, fromTemplate := templates.ForRepo(a.Repo)
-	needRepo := !a.IsDocker() || a.Docker.NeedsRepo()
+	needRepo := (!a.IsDocker() || a.Docker.NeedsRepo()) && shippedRef == ""
 	switch {
 	case !needRepo: // an image (or an inline file): nothing to clone
 	case strings.HasPrefix(a.Repo, templates.RefPrefix) && !fromTemplate:
@@ -589,13 +591,13 @@ func (d *Deployer) deploy(ctx context.Context, a store.App, log io.Writer, opts 
 		return err
 	}
 
-	rc := &runCtx{app: a, env: env, src: src, proj: proj, useCache: useCache, log: log, clean: opts.clean}
+	rc := &runCtx{app: a, env: env, src: src, proj: proj, useCache: useCache, log: log, clean: opts.clean, shippedImage: shippedRef}
 	rc.mounts = func() (mountSetup, error) { return d.prepareMounts(ctx, rc.app) }
 	rc.publish = func(ctx context.Context) error { return d.publishStep(ctx, rc.app, log, opts) }
 
 	be := d.backendFor(a)
 	if a.IsDocker() {
-		commit, msg := "", ""
+		commit, msg := shipCommit, shipMsg
 		if needRepo {
 			commit, _ = d.capture(ctx, src, env, "git", "rev-parse", "HEAD")
 			msg, _ = d.capture(ctx, src, env, "git", "log", "-1", "--format=%s")

@@ -108,11 +108,16 @@ func (b dockerBackend) build(ctx context.Context, rc *runCtx) (artifact, error) 
 		return b.buildCompose(ctx, dk, rc)
 	}
 	repo, tag := releaseImage(a.Name, rc.release.Seq)
-	if sp.Source == "dockerfile" || sp.Source == "auto" {
+	switch {
+	case rc.shippedImage != "":
+		if err := dk.TagImage(ctx, rc.shippedImage, repo, tag); err != nil {
+			return artifact{}, fmt.Errorf("etiquetar a imagem enviada para a versão: %w", err)
+		}
+	case sp.Source == "dockerfile" || sp.Source == "auto":
 		if err := b.buildDockerfile(ctx, dk, rc, repo+":"+tag); err != nil {
 			return artifact{}, err
 		}
-	} else {
+	default:
 		fmt.Fprintf(log, "baixando a imagem %s\n", sp.Image)
 		if err := dk.PullImage(ctx, sp.Image, d.authFor(sp.Registry, sp.Image), log); err != nil {
 			if ok, _ := dk.ImageExists(ctx, sp.Image); !ok || ctx.Err() != nil {

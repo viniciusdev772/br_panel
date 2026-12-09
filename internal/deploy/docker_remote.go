@@ -115,8 +115,9 @@ func (d *Deployer) deployRemoteDocker(ctx context.Context, a store.App, log io.W
 	d.ensureRemoteGuard(ctx, a, log)
 	rc := &runCtx{app: a, env: env, log: log, clean: opts.clean}
 	rc.publish = func(ctx context.Context) error { return d.publishApp(ctx, rc.app, log) }
-	commit, msg := "", ""
-	if a.Docker.NeedsRepo() {
+	shippedRef, commit, msg := d.tryShipMoveImage(ctx, a, opts, log)
+	rc.shippedImage = shippedRef
+	if shippedRef == "" && a.Docker.NeedsRepo() {
 		if commit, msg, err = d.remoteCheckout(ctx, srv, rc, opts); err != nil {
 			return err
 		}

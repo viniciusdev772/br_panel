@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
+	"github.com/viniciusdev772/br_panel/internal/docker"
 	"github.com/viniciusdev772/br_panel/internal/node"
 	"github.com/viniciusdev772/br_panel/internal/store"
 )
@@ -19,8 +21,28 @@ import (
 
 // moveOp is the "this deploy is a move" variation of a deploy run.
 type moveOp struct {
+	from string      // source server (filled by beginMove; "" = the panel's own)
 	to   string      // destination server ("" = the panel's own)
 	done func(error) // called once, with the outcome of the whole move
+}
+
+// tryShipMoveImage attempts to stream the active release image of a Docker app from its origin
+// server to the move destination so the move skips cloning and rebuilding (docs/adr/0011).
+// On any failure it logs a warning and returns empty strings so the caller falls back to the
+// regular build/pull path on the destination.
+func (d *Deployer) tryShipMoveImage(ctx context.Context, a store.App, opts startOpts, log io.Writer) (ref, commit, msg string) {
+	if opts.move == nil || !a.IsDocker() || a.Docker.Source == "compose" {
+		return "", "", ""
+	}
+	oldRel, ok := d.Store.ActiveRelease(a.Name)
+	if !ok || oldRel.Image == "" || !strings.HasPrefix(oldRel.Image, docker.ReservedRepo) {
+		return "", "", ""
+	}
+	if err := d.ShipImage(ctx, log, opts.move.from, a.Node, oldRel.Image); err != nil {
+		fmt.Fprintf(log, "AVISO: não foi possível enviar a imagem pronta de %s (%v); seguindo com o build/download no destino.\n", serverLabel(opts.move.from), err)
+		return "", "", ""
+	}
+	return oldRel.Image, oldRel.Commit, oldRel.CommitMsg
 }
 
 // errMoveNotStarted is the outcome of a move whose deploy ended before it could begin.
