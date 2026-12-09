@@ -67,9 +67,9 @@ func TestLBRoutesProtectionValidationAndAPI(t *testing.T) {
 		return nil
 	}
 	dnsRecords := map[string][]string{}
-	s.dep.SetDNS = func(_ context.Context, domain string, ips []string) (string, error) {
+	s.dep.SetDNS = func(_ context.Context, domain string, ips, _ []string) (string, []string, error) {
 		dnsRecords[domain] = slices.Clone(ips)
-		return "atualizado", nil
+		return "atualizado", nil, nil
 	}
 	s.dep.ListDNS = func(_ context.Context, domain string) ([]string, error) {
 		return slices.Clone(dnsRecords[domain]), nil

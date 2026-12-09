@@ -616,15 +616,14 @@ func (s *Server) ensureDNSRecord(ctx context.Context, domain, ip string) (string
 }
 
 // setDNSRecords reconciles the set of panel-owned A records for domain (TTL 120 s) when
-// Cloudflare DNS automation is configured; returns "", nil when no DNS integration is configured.
-func (s *Server) setDNSRecords(ctx context.Context, domain string, ips []string) (string, error) {
+// Cloudflare DNS automation is configured; returns "", nil, nil when no DNS integration is configured.
+func (s *Server) setDNSRecords(ctx context.Context, domain string, ips, adopt []string) (string, []string, error) {
 	set := s.settings()
 	cf := cloudflare.New(set.CloudflareEmail, set.CloudflareToken)
 	if cf == nil {
-		return "", nil
+		return "", nil, nil
 	}
-	res, _, err := cf.SetA(ctx, domain, ips, nil, 120)
-	return res, err
+	return cf.SetA(ctx, domain, ips, adopt, 120)
 }
 
 // listDNSRecords returns the A records currently published for domain when Cloudflare DNS

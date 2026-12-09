@@ -44,6 +44,7 @@ func newLBTestDeployer(t *testing.T) (*Deployer, *store.Store, map[string]*fakeE
 	set.AcmeRoot = filepath.Join(dir, "acme")
 	set.CertDir = filepath.Join(dir, "certs")
 	set.AcmeEmail = "ops@example.com"
+	set.PublicIP = "192.0.2.1"
 
 	d := New(st, dir, func() settings.Settings { return set }, func() *githubapp.Client { return nil })
 	d.Servers = func(name string) node.Node {
@@ -93,9 +94,9 @@ func TestLBAddRemoveAndStatus(t *testing.T) {
 	ctx := context.Background()
 
 	dnsState := map[string][]string{}
-	d.SetDNS = func(_ context.Context, domain string, ips []string) (string, error) {
+	d.SetDNS = func(_ context.Context, domain string, ips, _ []string) (string, []string, error) {
 		dnsState[domain] = slices.Clone(ips)
-		return "atualizado", nil
+		return "atualizado", nil, nil
 	}
 	d.ListDNS = func(_ context.Context, domain string) ([]string, error) {
 		return slices.Clone(dnsState[domain]), nil
@@ -164,7 +165,7 @@ func TestLBAddRemoveAndStatus(t *testing.T) {
 
 func TestLBAddWithoutDNSIntegrationLogsManualRecords(t *testing.T) {
 	d, st, _ := newLBTestDeployer(t)
-	d.SetDNS = func(context.Context, string, []string) (string, error) { return "", nil }
+	d.SetDNS = func(context.Context, string, []string, []string) (string, []string, error) { return "", nil, nil }
 	d.ListDNS = func(context.Context, string) ([]string, error) { return nil, nil }
 
 	status, err := d.LBAdd(context.Background(), "api.example.com", "api-srv2")
@@ -183,5 +184,39 @@ func TestLBAddWithoutDNSIntegrationLogsManualRecords(t *testing.T) {
 	}
 	if !foundManual {
 		t.Errorf("esperava evento com a lista manual de registros A; eventos = %+v", st.Events(20))
+	}
+}
+
+func TestLBSetDNSPassesAdoptAndWarnsForeignIPs(t *testing.T) {
+	d, st, _ := newLBTestDeployer(t)
+	var gotAdopt []string
+	d.SetDNS = func(_ context.Context, domain string, ips, adopt []string) (string, []string, error) {
+		if domain == "api.example.com" {
+			gotAdopt = slices.Clone(adopt)
+			return "atualizado", []string{"192.0.2.99", "192.0.2.100"}, nil
+		}
+		return "atualizado", nil, nil
+	}
+	d.ListDNS = func(context.Context, string) ([]string, error) { return nil, nil }
+
+	if _, err := d.LBAdd(context.Background(), "api.example.com", "api-srv2"); err != nil {
+		t.Fatalf("LBAdd: %v", err)
+	}
+	slices.Sort(gotAdopt)
+	wantAdopt := []string{"192.0.2.1", "192.0.2.10", "192.0.2.20", "192.0.2.30"}
+	if !slices.Equal(gotAdopt, wantAdopt) {
+		t.Errorf("adopt = %v, want %v", gotAdopt, wantAdopt)
+	}
+
+	wantMsg := "Registros A que o painel não conhece continuam no DNS de api.example.com: 192.0.2.99, 192.0.2.100. Eles recebem tráfego fora da verificação de saúde; remova-os se não forem seus."
+	found := false
+	for _, ev := range st.Events(20) {
+		if ev.Topic == "lb" && ev.Level == "warn" && ev.Resource == "api.example.com" && ev.Message == wantMsg {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Errorf("esperava evento de aviso de IPs estranhos %q; eventos = %+v", wantMsg, st.Events(20))
 	}
 }

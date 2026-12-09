@@ -28,12 +28,12 @@ func TestLBHealthThresholdsFailoverAndRecovery(t *testing.T) {
 
 	dnsCalls := [][]string{}
 	dnsCurrent := []string{}
-	d.SetDNS = func(_ context.Context, domain string, ips []string) (string, error) {
+	d.SetDNS = func(_ context.Context, domain string, ips, _ []string) (string, []string, error) {
 		if domain == "api.example.com" {
 			dnsCalls = append(dnsCalls, slices.Clone(ips))
 			dnsCurrent = slices.Clone(ips)
 		}
-		return "atualizado", nil
+		return "atualizado", nil, nil
 	}
 	d.ListDNS = func(_ context.Context, domain string) ([]string, error) {
 		if domain == "api.example.com" {
@@ -127,11 +127,11 @@ func TestLBHealthNeverRemovesLastHealthyMember(t *testing.T) {
 	ctx := context.Background()
 
 	dnsCalls := 0
-	d.SetDNS = func(_ context.Context, domain string, ips []string) (string, error) {
+	d.SetDNS = func(_ context.Context, domain string, ips, _ []string) (string, []string, error) {
 		if domain == "api.example.com" {
 			dnsCalls++
 		}
-		return "atualizado", nil
+		return "atualizado", nil, nil
 	}
 	if _, err := d.LBAdd(ctx, "api.example.com", "api-srv2"); err != nil {
 		t.Fatal(err)

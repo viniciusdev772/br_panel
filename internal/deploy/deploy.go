@@ -144,9 +144,11 @@ type Deployer struct {
 	// is configured. server.New injects it; nil falls back to Cloudflare settings.
 	EnsureDNS func(ctx context.Context, domain, ip string) (string, error)
 	// SetDNS reconciles the set of A records of domain (DNS load balancing, docs/adr/0011) to ips
-	// with a low TTL (120 s) without removing third-party records. Returns "" with nil error when
-	// no DNS integration is configured. server.New injects it; nil falls back to Cloudflare settings.
-	SetDNS func(ctx context.Context, domain string, ips []string) (string, error)
+	// with a low TTL (120 s). adopt lists public IPv4s known to belong to the panel or its servers
+	// so unmarked legacy A records for those IPs can be adopted or removed; foreign reports any
+	// unmarked third-party A records left untouched. Returns "", nil, nil when no DNS integration
+	// is configured. server.New injects it; nil falls back to Cloudflare settings.
+	SetDNS func(ctx context.Context, domain string, ips, adopt []string) (result string, foreign []string, err error)
 	// ListDNS returns the IPv4 addresses currently published as A records for domain, or nil with
 	// nil error when no DNS integration is configured.
 	ListDNS func(ctx context.Context, domain string) ([]string, error)

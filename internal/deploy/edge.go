@@ -71,9 +71,37 @@ func (d *Deployer) ensureDNSAt(ctx context.Context, log io.Writer, domain, ip st
 	}
 }
 
+// knownPublicIPs returns the public IPv4 addresses known to belong to the panel itself and every
+// connected server in Store, so SetA can adopt or clean up legacy unmarked A records created before
+// load balancing without ever touching third-party A records.
+func (d *Deployer) knownPublicIPs() []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(raw string) {
+		raw = strings.TrimSpace(raw)
+		ip := net.ParseIP(raw)
+		if ip == nil || ip.To4() == nil || ip.IsPrivate() || ip.IsLoopback() || ip.IsUnspecified() {
+			return
+		}
+		s := ip.To4().String()
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	if ip, err := d.panelPublicIP(); err == nil {
+		add(ip)
+	}
+	for _, n := range d.Store.ListNodes() {
+		add(n.PublicIP)
+	}
+	return out
+}
+
 // setDNSAt reconciles the set of A records for domain to ips using SetDNS (or Cloudflare settings
-// when nil). Without DNS integration configured it never fails: it logs and records an event with
-// the exact A records the operator should maintain manually.
+// when nil), passing knownPublicIPs as adopt. Without DNS integration configured it never fails:
+// it logs and records an event with the exact A records the operator should maintain manually.
+// When untouched foreign A records remain in the zone, it warns both in the log and the event feed.
 func (d *Deployer) setDNSAt(ctx context.Context, log io.Writer, domain string, ips []string) error {
 	if validate.IsAutoDomain(domain) {
 		return nil
@@ -84,17 +112,24 @@ func (d *Deployer) setDNSAt(ctx context.Context, log io.Writer, domain string, i
 	if log == nil {
 		log = io.Discard
 	}
+	adopt := d.knownPublicIPs()
 	var (
-		res string
-		err error
+		res     string
+		foreign []string
+		err     error
 	)
 	if d.SetDNS != nil {
-		res, err = d.SetDNS(ctx, domain, ips)
+		res, foreign, err = d.SetDNS(ctx, domain, ips, adopt)
 	} else {
 		cf := cloudflare.New(d.Settings().CloudflareEmail, d.Settings().CloudflareToken)
 		if cf != nil {
-			res, _, err = cf.SetA(ctx, domain, ips, nil, lbDNSTTL)
+			res, foreign, err = cf.SetA(ctx, domain, ips, adopt, lbDNSTTL)
 		}
+	}
+	if len(foreign) > 0 {
+		msg := fmt.Sprintf("Registros A que o painel não conhece continuam no DNS de %s: %s. Eles recebem tráfego fora da verificação de saúde; remova-os se não forem seus.", domain, strings.Join(foreign, ", "))
+		fmt.Fprintln(log, "AVISO: "+msg)
+		d.Store.AddEventT("lb", "warn", "lb", domain, msg)
 	}
 	list := strings.Join(ips, ", ")
 	switch {
