@@ -98,3 +98,20 @@ func TestRepoRefusesOptionLikeHosts(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateEmail(t *testing.T) {
+	for _, e := range []string{"admin@example.com", "ops+ssl@sub.example.com", "user.name@example.org"} {
+		if err := Email(e); err != nil {
+			t.Errorf("Email(%q) deveria ser válido: %v", e, err)
+		}
+	}
+	for _, e := range []string{
+		"", "-a@example.com", "admin@localhost", "a b@example.com", "a@example.com\nb",
+		"a@example.com;id", "a@example.com{}", `"a"@example.com`, "Nome <a@example.com>",
+		"admin@example.com\x00", "sem-arroba", "admin@-bad.com",
+	} {
+		if Email(e) == nil {
+			t.Errorf("Email(%q) deveria ser recusado", e)
+		}
+	}
+}

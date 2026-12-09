@@ -22,37 +22,37 @@ import (
 
 // Site is one nginx virtual host that reverse-proxies a domain to a local upstream.
 type Site struct {
-	Key      string // file name suffix: app name, or "_panel" for the panel itself
-	Domain   string
-	Upstream string // host:port
-	MaxBody  string // client_max_body_size, optional
+	Key      string `json:"key"` // file name suffix: app name, or "_panel" for the panel itself
+	Domain   string `json:"domain"`
+	Upstream string `json:"upstream"`           // host:port
+	MaxBody  string `json:"max_body,omitempty"` // client_max_body_size, optional
 
 	// Upstreams lists the instances of an app (host:port each). With two or more, the vhost gets
 	// an upstream group that balances between them and retries another one when an instance fails.
-	Upstreams []string
-	RateLimit int  // requests per second per client IP; 0 = no limit
-	Gzip      bool // compress text responses
+	Upstreams []string `json:"upstreams,omitempty"`
+	RateLimit int      `json:"rate_limit,omitempty"` // requests per second per client IP; 0 = no limit
+	Gzip      bool     `json:"gzip,omitempty"`       // compress text responses
 
 	// Extras are more domains of the same app, each with its own certificate.
-	Extras []Extra
+	Extras []Extra `json:"extras,omitempty"`
 	// Users are the lines of the basic-auth file ("name:bcrypt-hash"); any entry turns it on.
-	Users []string
+	Users []string `json:"users,omitempty"`
 	// Maintenance, when set, answers every request with the maintenance page (status 503).
-	Maintenance *Maintenance
-	ReadTimeout int // proxy_read_timeout in seconds; 0 = 300
+	Maintenance *Maintenance `json:"maintenance,omitempty"`
+	ReadTimeout int          `json:"read_timeout,omitempty"` // proxy_read_timeout in seconds; 0 = 300
 }
 
 // Extra is one more domain of a site: it serves the app like the main domain, or, with To set,
 // redirects every request to another domain.
 type Extra struct {
-	Domain    string
-	To        string // empty: serves the app
-	Permanent bool   // redirect with 301 instead of 302
+	Domain    string `json:"domain"`
+	To        string `json:"to,omitempty"`        // empty: serves the app
+	Permanent bool   `json:"permanent,omitempty"` // redirect with 301 instead of 302
 	// Upstream (host:port), when set, is another port of the app this domain serves instead of
 	// the instances: an API beside a web console. Such a domain is meant for programs (SDKs,
 	// CLIs) that sign their requests, so it gets no basic auth, no rate limit and no body limit,
 	// and streams uploads and downloads without buffering them on disk.
-	Upstream string
+	Upstream string `json:"upstream,omitempty"`
 }
 
 // apiServer are the server-level directives of a domain that serves another port of the app.
@@ -62,7 +62,10 @@ const apiServer = "    client_max_body_size 0;\n\n"
 const apiLocation = "        proxy_request_buffering off;\n        proxy_buffering off;\n"
 
 // Maintenance is the content of the maintenance page. Both texts are escaped when written.
-type Maintenance struct{ Title, Text string }
+type Maintenance struct {
+	Title string `json:"title,omitempty"`
+	Text  string `json:"text,omitempty"`
+}
 
 var (
 	siteKeyRe  = regexp.MustCompile(`^[a-z0-9_-]{1,64}$`)
@@ -134,12 +137,25 @@ map $http_upgrade $brpanel_connection_keepalive {
 }
 `
 
+// Standard Debian/Ubuntu paths used by DefaultManager when a server has no custom settings
+// (such as a remote node managed through the agent).
+const (
+	DefaultDir      = "/etc/nginx/conf.d"
+	DefaultAcmeRoot = "/var/www/brpanel-acme"
+	DefaultCertDir  = "/etc/letsencrypt/live"
+)
+
 // Manager writes and reloads virtual hosts using one snapshot of the nginx-related settings.
 type Manager struct {
 	Dir      string // where vhost files live (e.g. /etc/nginx/conf.d)
 	AcmeRoot string // webroot for ACME HTTP-01 challenges
 	CertDir  string // Let's Encrypt "live" directory
 	Email    string // ACME account e-mail; empty disables certificate issuance
+}
+
+// DefaultManager returns a Manager using the standard Nginx and Let's Encrypt directories.
+func DefaultManager() *Manager {
+	return &Manager{Dir: DefaultDir, AcmeRoot: DefaultAcmeRoot, CertDir: DefaultCertDir}
 }
 
 func (m *Manager) vhostPath(key string) string {
@@ -492,18 +508,61 @@ func (m *Manager) applyVhost(ctx context.Context, log io.Writer, site Site) erro
 	return execx.Run(ctx, log, "systemctl", "reload", "nginx")
 }
 
-// Ensure publishes the domains over HTTP and, when an ACME e-mail is configured,
-// obtains a Let's Encrypt certificate (webroot) for each one that lacks it and switches
-// it to HTTPS. Certificate issuance failures (typically DNS not pointing here yet) are not
-// fatal: the site stays on HTTP and the next deploy retries.
-func (m *Manager) Ensure(ctx context.Context, log io.Writer, site Site) error {
+// Apply ensures the shared ACME webroot and common map file exist, writes the vhost for site,
+// validates the nginx configuration and reloads nginx, without requesting certificates.
+func (m *Manager) Apply(ctx context.Context, log io.Writer, site Site) error {
 	if err := os.MkdirAll(m.AcmeRoot, 0o755); err != nil {
 		return err
 	}
 	if err := writeFile(filepath.Join(m.Dir, "00-brpanel-common.conf"), commonConf, 0o644); err != nil {
 		return err
 	}
-	if err := m.applyVhost(ctx, log, site); err != nil {
+	return m.applyVhost(ctx, log, site)
+}
+
+// issueOne waits for DNS propagation and runs certbot webroot for domain.
+func (m *Manager) issueOne(ctx context.Context, log io.Writer, domain string) error {
+	if !waitDNS(ctx, log, domain, publicLookup, dnsPollEvery, dnsPollMax) {
+		fmt.Fprintf(log, "AVISO: o DNS de %s ainda não resolve nos resolvers públicos; tentando mesmo assim.\n", domain)
+	}
+	return retry(ctx, log, certAttempts, certRetryWait, func() error {
+		return execx.Run(ctx, log, "certbot", "certonly", "--webroot", "-w", m.AcmeRoot, "-d", domain,
+			"--non-interactive", "--agree-tos", "--no-eff-email", "-m", m.Email,
+			"--deploy-hook", "systemctl reload nginx")
+	})
+}
+
+// IssueCert obtains a Let's Encrypt certificate (webroot) for a single domain if it does not
+// already have one. It reports whether a new certificate was issued.
+func (m *Manager) IssueCert(ctx context.Context, log io.Writer, domain string) (bool, error) {
+	if domain == "" || validate.Domain(domain) != nil {
+		return false, fmt.Errorf("nginx: domínio inválido: %q", domain)
+	}
+	if validate.IsAutoDomain(domain) {
+		fmt.Fprintf(log, "%s é um endereço automático (sslip.io): fica em HTTP. O Let's Encrypt limita os certificados do sslip.io inteiro (todos os usuários do mundo dividem a mesma cota), então o painel não pede um. Para HTTPS, use um domínio próprio.\n", domain)
+		return false, nil
+	}
+	if m.HasCert(domain) {
+		return false, nil
+	}
+	if err := validate.Email(m.Email); err != nil {
+		return false, fmt.Errorf("nginx: %w", err)
+	}
+	if err := os.MkdirAll(m.AcmeRoot, 0o755); err != nil {
+		return false, err
+	}
+	if err := m.issueOne(ctx, log, domain); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// Ensure publishes the domains over HTTP and, when an ACME e-mail is configured,
+// obtains a Let's Encrypt certificate (webroot) for each one that lacks it and switches
+// it to HTTPS. Certificate issuance failures (typically DNS not pointing here yet) are not
+// fatal: the site stays on HTTP and the next deploy retries.
+func (m *Manager) Ensure(ctx context.Context, log io.Writer, site Site) error {
+	if err := m.Apply(ctx, log, site); err != nil {
 		return err
 	}
 	var missing []string // addresses still without a certificate
@@ -525,15 +584,7 @@ func (m *Manager) Ensure(ctx context.Context, log io.Writer, site Site) error {
 	}
 	issued := false
 	for _, domain := range missing {
-		if !waitDNS(ctx, log, domain, publicLookup, dnsPollEvery, dnsPollMax) {
-			fmt.Fprintf(log, "AVISO: o DNS de %s ainda não resolve nos resolvers públicos; tentando mesmo assim.\n", domain)
-		}
-		err := retry(ctx, log, certAttempts, certRetryWait, func() error {
-			return execx.Run(ctx, log, "certbot", "certonly", "--webroot", "-w", m.AcmeRoot, "-d", domain,
-				"--non-interactive", "--agree-tos", "--no-eff-email", "-m", m.Email,
-				"--deploy-hook", "systemctl reload nginx")
-		})
-		if err != nil {
+		if err := m.issueOne(ctx, log, domain); err != nil {
 			fmt.Fprintf(log, "AVISO: não foi possível emitir o certificado (%v). Confira se o DNS de %s aponta para este servidor; o site segue em HTTP e o próximo deploy tenta de novo.\n", err, domain)
 			continue
 		}

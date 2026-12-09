@@ -5,6 +5,7 @@ package validate
 import (
 	"errors"
 	"fmt"
+	"net/mail"
 	"net/url"
 	"regexp"
 	"strings"
@@ -165,6 +166,23 @@ func Domain(d string) error {
 	}
 	if len(d) > 253 || !domainRe.MatchString(d) {
 		return errors.New("domínio inválido (ex.: app.exemplo.com.br)")
+	}
+	return nil
+}
+
+// Email accepts a bare e-mail address suitable for ACME / certbot flags (no display name, spaces,
+// quotes, control characters or leading dash). Empty is rejected.
+func Email(e string) error {
+	if e == "" || len(e) > 254 || strings.HasPrefix(e, "-") || strings.ContainsAny(e, " \t\r\n\x00\"';{}") {
+		return errors.New("e-mail inválido")
+	}
+	a, err := mail.ParseAddress(e)
+	if err != nil || a.Address != e {
+		return errors.New("e-mail inválido")
+	}
+	_, dom, ok := strings.Cut(e, "@")
+	if !ok || !strings.Contains(dom, ".") || Domain(strings.ToLower(dom)) != nil {
+		return errors.New("e-mail inválido")
 	}
 	return nil
 }

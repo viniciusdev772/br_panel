@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 
+	"github.com/viniciusdev772/br_panel/internal/nginx"
 	"github.com/viniciusdev772/br_panel/internal/systemd"
 )
 
@@ -150,10 +151,49 @@ type Hello struct {
 	Hostname string `json:"hostname"`
 }
 
-// PathPackages installs database engine packages (see PackagesOK).
+// PathPackages installs database engine and edge packages (see PackagesOK).
 const PathPackages = "/v1/packages"
 
 // PackagesReq is the body of PathPackages.
 type PackagesReq struct {
 	Names []string `json:"names"`
+}
+
+// Edge routes manage the Nginx reverse proxy and Let's Encrypt certificates on a server
+// (docs/adr/0011).
+const (
+	PathNginxApply  = "/v1/nginx/apply"
+	PathNginxRemove = "/v1/nginx/remove"
+	PathNginxCert   = "/v1/nginx/cert"
+	PathNginxStatus = "/v1/nginx/status"
+)
+
+// NginxApplyReq is the body of PathNginxApply.
+type NginxApplyReq struct {
+	Site nginx.Site `json:"site"`
+}
+
+// NginxRemoveReq is the body of PathNginxRemove.
+type NginxRemoveReq struct {
+	Key string `json:"key"`
+}
+
+// NginxCertReq is the body of PathNginxCert.
+type NginxCertReq struct {
+	Domain string `json:"domain"`
+	Email  string `json:"email"`
+}
+
+// NginxStatusReq is the body of PathNginxStatus. Domain is optional: when set, the answer also
+// reports whether a certificate exists for that domain.
+type NginxStatusReq struct {
+	Domain string `json:"domain,omitempty"`
+}
+
+// NginxStatus is the answer of PathNginxStatus: which edge binaries are installed on the server,
+// and optionally whether a certificate exists for the queried domain.
+type NginxStatus struct {
+	Nginx   bool `json:"nginx"`
+	Certbot bool `json:"certbot"`
+	HasCert bool `json:"has_cert,omitempty"`
 }
