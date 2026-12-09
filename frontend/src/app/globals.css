@@ -49,11 +49,170 @@ pre,
   font-variant-numeric: tabular-nums;
 }
 
+/* Hand-crafted SVG traffic diagram (docs/adr/0011, /balancing/): theme tokens only, no inline styles. */
+@keyframes lb-flow {
+  from {
+    stroke-dashoffset: 40;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes lb-beacon-ring {
+  0% {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  70%,
+  100% {
+    transform: scale(2.6);
+    opacity: 0;
+  }
+}
+
+.lb-canvas {
+  background-color: var(--surface-secondary);
+}
+
+.lb-dot {
+  fill: color-mix(in oklch, var(--border) 75%, transparent);
+}
+
+.lb-card {
+  fill: var(--surface);
+  stroke: var(--border);
+}
+
+.lb-card-accent {
+  fill: var(--surface);
+  stroke: color-mix(in oklch, var(--accent) 45%, var(--border));
+}
+
+.lb-card-ok {
+  fill: var(--surface);
+  stroke: color-mix(in oklch, var(--success) 45%, var(--border));
+}
+
+.lb-card-warn {
+  fill: var(--surface);
+  stroke: color-mix(in oklch, var(--warning) 55%, var(--border));
+}
+
+.lb-card-out {
+  fill: var(--surface-secondary);
+  stroke: color-mix(in oklch, var(--danger) 42%, var(--border));
+}
+
+.lb-card-panel {
+  fill: var(--surface);
+  stroke: var(--border);
+}
+
+.lb-text {
+  fill: var(--foreground);
+  font-family: var(--font-sans);
+}
+
+.lb-muted {
+  fill: var(--muted);
+  font-family: var(--font-sans);
+}
+
+.lb-mono {
+  fill: var(--muted);
+  font-family: var(--font-mono);
+}
+
+.lb-accent-fill {
+  fill: var(--accent);
+}
+
+.lb-accent-stroke {
+  stroke: var(--accent);
+}
+
+.lb-accent-soft {
+  fill: color-mix(in oklch, var(--accent) 13%, var(--surface));
+}
+
+.lb-ok-fill {
+  fill: var(--success);
+}
+
+.lb-ok-stroke {
+  stroke: var(--success);
+}
+
+.lb-ok-soft {
+  fill: color-mix(in oklch, var(--success) 14%, var(--surface));
+}
+
+.lb-warn-fill {
+  fill: var(--warning);
+}
+
+.lb-warn-stroke {
+  stroke: var(--warning);
+}
+
+.lb-warn-soft {
+  fill: color-mix(in oklch, var(--warning) 15%, var(--surface));
+}
+
+.lb-out-fill {
+  fill: var(--danger);
+}
+
+.lb-out-stroke {
+  stroke: var(--danger);
+}
+
+.lb-out-soft {
+  fill: color-mix(in oklch, var(--danger) 14%, var(--surface));
+}
+
+.lb-sep-stroke {
+  stroke: var(--border);
+}
+
+.lb-control-stroke {
+  stroke: color-mix(in oklch, var(--muted) 55%, transparent);
+}
+
+.lb-divider-bg {
+  fill: var(--surface-secondary);
+}
+
+.lb-flow-fast {
+  animation: lb-flow 2.2s linear infinite;
+}
+
+.lb-flow-slow {
+  animation: lb-flow 3.6s linear infinite;
+}
+
+.lb-beacon {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: lb-beacon-ring 2.6s ease-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
     animation-duration: 1ms !important;
     transition-duration: 1ms !important;
+  }
+
+  .lb-flow-fast,
+  .lb-flow-slow,
+  .lb-beacon {
+    animation: none !important;
+  }
+
+  .lb-beacon {
+    opacity: 0 !important;
   }
 }

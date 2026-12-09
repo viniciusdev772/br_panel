@@ -1,7 +1,7 @@
 "use client";
 
 import { Button } from "@heroui/react";
-import { Activity, Database, FolderKanban, LayoutTemplate, LogOut, Plus, Server, Settings, Sparkles, type LucideIcon } from "lucide-react";
+import { Activity, Database, FolderKanban, LayoutTemplate, LogOut, Network, Plus, Server, Settings, Sparkles, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
@@ -20,6 +20,7 @@ const nav: NavItem[] = [
   { href: "/", label: "Projetos", icon: FolderKanban, bottom: true },
   { href: "/databases/", label: "Bancos de dados", short: "Bancos", icon: Database, bottom: true },
   { href: "/servers/", label: "Servidores", icon: Server, bottom: true },
+  { href: "/balancing/", label: "Balanceamento", short: "Tráfego", icon: Network },
   { href: "/monitoring/", label: "Monitoramento", short: "Uso", icon: Activity },
   { href: "/templates/", label: "Modelos prontos", short: "Modelos", icon: LayoutTemplate },
   { href: "/settings/", label: "Configurações", short: "Ajustes", icon: Settings, bottom: true },

@@ -1,7 +1,7 @@
 "use client";
 
 import { Kbd, Modal, useOverlayState } from "@heroui/react";
-import { Database, FolderKanban, FolderOpen, LayoutTemplate, Plus, Search, Server, Settings, Sparkles, Rocket, type LucideIcon } from "lucide-react";
+import { Database, FolderKanban, FolderOpen, LayoutTemplate, Network, Plus, Search, Server, Settings, Sparkles, Rocket, type LucideIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
@@ -66,6 +66,7 @@ export function CommandPalette({ startOpen = false }: { startOpen?: boolean }) {
       { id: "go-new", group: "Ir para", label: "Novo serviço", hint: "Publicar do GitHub", icon: Plus, href: "/new/", soft: true },
       { id: "go-templates", group: "Ir para", label: "Modelos prontos", hint: "n8n, WordPress, Grafana…", icon: LayoutTemplate, href: "/templates/", soft: true },
       { id: "go-servers", group: "Ir para", label: "Servidores", icon: Server, href: "/servers/", soft: true },
+      { id: "go-balancing", group: "Ir para", label: "Balanceamento", hint: "Tráfego entre servidores", icon: Network, href: "/balancing/", soft: true },
       { id: "go-settings", group: "Ir para", label: "Configurações", icon: Settings, href: "/settings/", soft: true },
       { id: "assistant", group: "Ir para", label: "Perguntar ao assistente", icon: Sparkles, run: () => window.dispatchEvent(new Event(OPEN_ASSISTANT)) },
     ];
