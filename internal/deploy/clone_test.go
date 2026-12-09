@@ -1,0 +1,139 @@
+package deploy
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/viniciusdev772/br_panel/internal/docker/dockertest"
+	"github.com/viniciusdev772/br_panel/internal/store"
+)
+
+func TestCloneShipsReadyImageAndDeleteLeavesOriginIntact(t *testing.T) {
+	e := newMoveShipEnv(t, "amd64")
+
+	wantID := e.local.AddImage("brpanel/loja:r1", dockertest.ImageSpec{Arch: "amd64", ExposedPorts: []string{"3000/tcp"}})
+	orig := store.App{
+		Name: "loja", Repo: "https://github.com/exemplo/nao-existe", Branch: "main",
+		Port: 3100, Domain: "loja.example.com", AutoDeploy: true, Replicas: 1,
+		MemoryMB: 512, CPUPercent: 100, Env: "APP_ENV=prod\n",
+		Runtime: store.RuntimeDocker,
+		Docker:  store.DockerSpec{Source: "dockerfile", ContainerPort: 3000, Stride: 1, HealthTimeout: 10},
+	}
+	if err := e.st.Create(orig); err != nil {
+		t.Fatal(err)
+	}
+	rel, err := e.st.BeginRelease("loja", "deploy inicial", "abc1234", "v1", snapshotOf(orig))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.FinishRelease(rel.ID, store.ReleaseBuilding, "brpanel/loja:r1", wantID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.ActivateRelease("loja", rel.ID, 0, 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	e.st.FinishDeploy("loja", true)
+
+	ctx := context.Background()
+	clone, err := e.d.Clone(ctx, "loja", CloneSpec{Node: "srv2", Name: "loja-teste"})
+	if err != nil {
+		t.Fatalf("Clone: %v", err)
+	}
+	if clone.Name != "loja-teste" || clone.Node != "srv2" || clone.ClonedFrom != "loja" {
+		t.Fatalf("clone inesperado: %+v", clone)
+	}
+	if clone.Domain != "" || clone.AutoDeploy {
+		t.Fatalf("clone deveria nascer sem domínio e sem auto-deploy: domain=%q auto=%v", clone.Domain, clone.AutoDeploy)
+	}
+	if clone.Env != orig.Env || clone.MemoryMB != 512 || clone.Status != store.StatusDeployed {
+		t.Fatalf("configuração não herdada: %+v", clone)
+	}
+	if len(e.remote.CallsTo("POST /images/load")) == 0 {
+		t.Fatal("esperava envio via POST /images/load no destino")
+	}
+	// Destination should have brpanel/loja-teste:r1 with the exact same ID, and NOT a leftover brpanel/loja:r1 tag.
+	gotID, _, err := e.remote.Client().ImageMeta(ctx, "brpanel/loja-teste:r1")
+	if err != nil || gotID != wantID {
+		t.Fatalf("imagem do clone no destino: id=%q err=%v, quero %q", gotID, err, wantID)
+	}
+	if ok, _ := e.remote.Client().ImageExists(ctx, "brpanel/loja:r1"); ok {
+		t.Fatal("etiqueta temporária brpanel/loja:r1 deveria ter sido removida do destino")
+	}
+
+	// Deleting the clone removes its containers and shipped image on srv2, without touching orig on local.
+	if err := e.d.Remove("loja-teste"); err != nil {
+		t.Fatalf("Remove(clone): %v", err)
+	}
+	if ok, _ := e.remote.Client().ImageExists(ctx, "brpanel/loja-teste:r1"); ok {
+		t.Fatal("imagem do clone deveria sumir ao apagar o clone")
+	}
+	if gotOrig, ok := e.st.Get("loja"); !ok || gotOrig.Domain != "loja.example.com" {
+		t.Fatalf("origem foi alterada ao apagar clone: %+v %v", gotOrig, ok)
+	}
+	if ok, _ := e.local.Client().ImageExists(ctx, "brpanel/loja:r1"); !ok {
+		t.Fatal("imagem da origem no servidor local não deveria ser tocada")
+	}
+}
+
+func TestCloneRefusals(t *testing.T) {
+	e := newMoveShipEnv(t, "arm64") // mismatched arch for arch test
+	wantID := e.local.AddImage("brpanel/loja:r1", dockertest.ImageSpec{Arch: "amd64", ExposedPorts: []string{"3000/tcp"}})
+
+	mkApp := func(a store.App) {
+		if err := e.st.Create(a); err != nil {
+			t.Fatal(err)
+		}
+		if a.IsDocker() {
+			rel, _ := e.st.BeginRelease(a.Name, "init", "", "", snapshotOf(a))
+			_ = e.st.FinishRelease(rel.ID, store.ReleaseBuilding, "brpanel/"+a.Name+":r1", wantID, "")
+			_ = e.st.ActivateRelease(a.Name, rel.ID, 0, 1, 1)
+		}
+	}
+
+	mkApp(store.App{
+		Name: "loja", Repo: "https://github.com/o/r", Branch: "main", Port: 3100, Domain: "loja.example.com",
+		Runtime: store.RuntimeDocker, Docker: store.DockerSpec{Source: "dockerfile", ContainerPort: 3000, Stride: 1},
+	})
+	mkApp(store.App{
+		Name: "pilha", Repo: "https://github.com/o/r", Branch: "main", Port: 3110,
+		Runtime: store.RuntimeDocker, Docker: store.DockerSpec{Source: "compose"},
+	})
+	mkApp(store.App{
+		Name: "comvol", Repo: "https://github.com/o/r", Branch: "main", Port: 3120,
+		Runtime: store.RuntimeDocker, Docker: store.DockerSpec{Source: "image", Image: "nginx:1.27", ContainerPort: 80, Stride: 1},
+	})
+	if _, err := e.st.AddMount(store.Mount{App: "comvol", Name: "dados", Kind: store.MountVolume, Target: "/data"}); err != nil {
+		t.Fatal(err)
+	}
+	mkApp(store.App{Name: "sysapp", Repo: "https://github.com/o/r", Branch: "main", StartCmd: "node index.js", Port: 3130})
+
+	ctx := context.Background()
+
+	// Mismatched arch must return clear error mentioning apps deploy and NOT create the clone.
+	if _, err := e.d.Clone(ctx, "loja", CloneSpec{Node: "srv2", Name: "loja-arm"}); err == nil || !strings.Contains(err.Error(), "apps deploy") {
+		t.Fatalf("arquitetura incompatível deveria falhar sugerindo apps deploy, veio: %v", err)
+	}
+	if _, exists := e.st.Get("loja-arm"); exists {
+		t.Fatal("clone com falha no envio não deveria ficar salvo no banco")
+	}
+
+	cases := []struct {
+		name string
+		src  string
+		spec CloneSpec
+	}{
+		{"destino igual à origem", "loja", CloneSpec{Node: "", Name: "loja-2"}},
+		{"nome inválido", "loja", CloneSpec{Node: "srv2", Name: "../ruim"}},
+		{"nome já existe", "loja", CloneSpec{Node: "srv2", Name: "sysapp"}},
+		{"app compose", "pilha", CloneSpec{Node: "srv2", Name: "pilha-2"}},
+		{"app com volume", "comvol", CloneSpec{Node: "srv2", Name: "comvol-2"}},
+		{"app systemd", "sysapp", CloneSpec{Node: "srv2", Name: "sysapp-2"}},
+		{"servidor inexistente", "loja", CloneSpec{Node: "naoexiste", Name: "loja-x"}},
+	}
+	for _, tc := range cases {
+		if _, err := e.d.Clone(ctx, tc.src, tc.spec); err == nil {
+			t.Errorf("%s: deveria ter sido recusado", tc.name)
+		}
+	}
+}

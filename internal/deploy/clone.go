@@ -1,0 +1,255 @@
+package deploy
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/viniciusdev772/br_panel/internal/docker"
+	"github.com/viniciusdev772/br_panel/internal/node"
+	"github.com/viniciusdev772/br_panel/internal/store"
+	"github.com/viniciusdev772/br_panel/internal/validate"
+)
+
+// CloneSpec describes the target of Deployer.Clone: the new app name (empty picks "<src>-<to>")
+// and the destination server ("" or node.LocalName = this panel server).
+type CloneSpec struct {
+	Name string
+	Node string
+}
+
+// suggestCloneName builds a valid default app name for a clone of src on toNode.
+func suggestCloneName(src, toNode string) string {
+	suffix := toNode
+	if suffix == "" {
+		suffix = node.LocalName
+	}
+	name := src + "-" + suffix
+	if len(name) > 32 {
+		name = strings.TrimRight(name[:32], "-")
+	}
+	return name
+}
+
+// Clone creates a new Docker app on another server using the ready image of src's active release
+// via ShipImage, without cloning the repository or rebuilding (docs/adr/0011). The clone starts
+// without a domain and without Git auto-deploy so it can be tested privately (TestClone) and
+// later promoted (PromoteClone) or discarded (Remove).
+//
+// Database references (${{banco.VAR}}) keep working on the destination server through the same
+// remote exposure path (exposeRefs / remoteDBContext). Compose apps and apps with mounts
+// (volumes, binds or mounted files) are refused with a clear reason.
+func (d *Deployer) Clone(ctx context.Context, src string, dst CloneSpec) (store.App, error) {
+	to := strings.TrimSpace(dst.Node)
+	if to == node.LocalName {
+		to = ""
+	}
+	orig, ok := d.Store.Get(src)
+	if !ok {
+		return store.App{}, errors.New("aplicação de origem não encontrada")
+	}
+	if !orig.IsDocker() {
+		return store.App{}, errors.New("clonar com imagem pronta vale apenas para aplicações Docker")
+	}
+	if orig.Docker.Source == "compose" {
+		return store.App{}, errors.New("aplicações Docker Compose não podem ser clonadas com imagem pronta; crie a aplicação de novo no servidor desejado")
+	}
+	if mounts := d.Store.ListMounts(orig.Name); len(mounts) > 0 {
+		return store.App{}, errors.New("aplicações com pastas guardadas (volumes), binds ou arquivos montados não podem ser clonadas com imagem pronta (os dados locais não são duplicados); use Mover ou crie uma nova aplicação")
+	}
+	if to == orig.Node {
+		return store.App{}, errors.New("o servidor de destino precisa ser diferente do servidor atual da aplicação")
+	}
+	if to != "" {
+		if validate.Name(to) != nil {
+			return store.App{}, errors.New("servidor de destino inválido")
+		}
+		if _, ok := d.Store.GetNode(to); !ok {
+			return store.App{}, fmt.Errorf("o servidor %q não existe; veja a lista em Servidores", to)
+		}
+	}
+
+	name := strings.TrimSpace(dst.Name)
+	if name == "" {
+		name = suggestCloneName(orig.Name, to)
+	}
+	if err := validate.Name(name); err != nil {
+		return store.App{}, err
+	}
+	if _, exists := d.Store.Get(name); exists {
+		return store.App{}, fmt.Errorf("já existe uma aplicação chamada %q", name)
+	}
+	if _, exists := d.Store.GetDatabase(name); exists {
+		return store.App{}, fmt.Errorf("já existe um banco chamado %q", name)
+	}
+
+	oldRel, ok := d.Store.ActiveRelease(orig.Name)
+	if !ok || oldRel.Image == "" || !strings.HasPrefix(oldRel.Image, docker.ReservedRepo) {
+		return store.App{}, errors.New("a aplicação de origem não tem uma versão Docker ativa com imagem pronta; faça um deploy dela primeiro")
+	}
+
+	clone := store.App{
+		Name:       name,
+		Repo:       orig.Repo,
+		Branch:     orig.Branch,
+		BuildCmd:   orig.BuildCmd,
+		StartCmd:   orig.StartCmd,
+		Domain:     "", // tested privately first; PromoteClone transfers the domain later
+		AutoDeploy: false,
+		Env:        orig.Env,
+		Replicas:   max(orig.Replicas, 1),
+		MemoryMB:   orig.MemoryMB,
+		CPUPercent: orig.CPUPercent,
+		RateLimit:  orig.RateLimit,
+		RootDir:    orig.RootDir,
+		WatchPaths: orig.WatchPaths,
+		AutoScale:  orig.AutoScale,
+		Kind:       orig.Kind,
+		Runtime:    store.RuntimeDocker,
+		Docker:     orig.Docker,
+		Node:       to,
+		Edge:       orig.Edge,
+		ClonedFrom: orig.Name,
+		Project:    orig.Project,
+	}
+	if to == "" {
+		clone.Edge = "" // local panel server cannot use EdgeNode
+	}
+
+	// Verify destination agent/Docker reachability and remote DB/WireGuard requirements before shipping.
+	if err := d.remoteDockerOK(clone); err != nil {
+		return store.App{}, err
+	}
+	if clone.Remote() && !clone.EdgeOnNode() {
+		if _, err := d.wgIP(clone); err != nil {
+			return store.App{}, err
+		}
+	}
+	dstDK, err := d.clientAt(ctx, to)
+	if err != nil {
+		return store.App{}, fmt.Errorf("servidor de destino (%s) indisponível: %w", serverLabel(to), err)
+	}
+
+	if orig.Port > 0 || orig.Docker.ContainerPort > 0 {
+		clone.Port = d.PickPortRangeOn(to, "", clone.Slots())
+		if clone.Port == 0 {
+			return store.App{}, fmt.Errorf("não há portas livres suficientes em %s", serverLabel(to))
+		}
+	}
+
+	var shipLog bytes.Buffer
+	fmt.Fprintf(&shipLog, "== clone de %s (%s) em %s (%s) iniciado em %s ==\n",
+		orig.Name, serverLabel(orig.Node), clone.Name, serverLabel(to), time.Now().Format(time.RFC3339))
+
+	// Never silently rebuild on failure: the whole point of Clone is shipping the ready image.
+	if err := d.ShipImage(ctx, &shipLog, orig.Node, to, oldRel.Image); err != nil {
+		return store.App{}, fmt.Errorf("não foi possível enviar a imagem pronta %s de %s para %s (%w); para publicar construindo do zero no destino, crie uma app lá e rode brpanel apps deploy",
+			oldRel.Image, serverLabel(orig.Node), serverLabel(to), err)
+	}
+
+	if err := d.Store.Create(clone); err != nil {
+		// Clean up the shipped tag on destination if creating the row failed.
+		_, _ = dstDK.RemoveImage(ctx, oldRel.Image, false)
+		return store.App{}, fmt.Errorf("salvar clone no banco: %w", err)
+	}
+
+	cleanupFailedClone := func() {
+		cctx, cancel := detached(time.Minute)
+		defer cancel()
+		_ = dockerBackend{d}.remove(cctx, clone, io.Discard)
+		_, _ = dstDK.RemoveImage(cctx, oldRel.Image, false)
+		_ = d.Store.Delete(clone.Name)
+	}
+
+	if _, ok := d.Store.BeginDeploy(clone.Name); !ok {
+		cleanupFailedClone()
+		return store.App{}, errors.New("não foi possível iniciar o deploy do clone")
+	}
+
+	var logWriter io.Writer = &shipLog
+	if lf, err := os.OpenFile(d.Paths.LogFile(clone.Name), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o640); err == nil {
+		_, _ = lf.Write(shipLog.Bytes())
+		defer lf.Close()
+		logWriter = lf
+	}
+
+	env, err := d.buildEnv(clone, false)
+	if err != nil {
+		d.Store.FinishDeploy(clone.Name, false)
+		cleanupFailedClone()
+		return store.App{}, err
+	}
+	if clone.Remote() {
+		d.ensureRemoteGuard(ctx, clone, logWriter)
+	}
+
+	rel, err := d.Store.BeginRelease(clone.Name, "clone de "+orig.Name, oldRel.Commit, oldRel.CommitMsg, snapshotOf(clone))
+	if err != nil {
+		d.Store.FinishDeploy(clone.Name, false)
+		cleanupFailedClone()
+		return store.App{}, fmt.Errorf("registrar versão do clone: %w", err)
+	}
+
+	repo, tag := releaseImage(clone.Name, rel.Seq)
+	if err := dstDK.TagImage(ctx, oldRel.Image, repo, tag); err != nil {
+		_ = d.Store.FinishRelease(rel.ID, store.ReleaseFailed, "", "", err.Error())
+		d.Store.FinishDeploy(clone.Name, false)
+		cleanupFailedClone()
+		return store.App{}, fmt.Errorf("etiquetar imagem no destino: %w", err)
+	}
+	// Drop the temporary brpanel/<src>:rN tag on the destination so deleting the clone removes
+	// the shipped image cleanly with its own brpanel/<clone>:* tags.
+	_, _ = dstDK.RemoveImage(ctx, oldRel.Image, false)
+
+	rc := &runCtx{
+		app:          clone,
+		env:          env,
+		log:          logWriter,
+		release:      rel,
+		shippedImage: repo + ":" + tag,
+		publish:      func(context.Context) error { return nil }, // clone stays off the internet until promoted
+	}
+
+	be := dockerBackend{d}
+	art, err := be.artifactOf(ctx, dstDK, clone, repo+":"+tag, logWriter)
+	if err != nil {
+		_ = d.failRelease(rc, art, err)
+		d.Store.FinishDeploy(clone.Name, false)
+		cleanupFailedClone()
+		return store.App{}, err
+	}
+	if clone.Docker.ContainerPort == 0 && art.ExposedPort > 0 {
+		clone.Docker.ContainerPort = art.ExposedPort
+		rc.app = clone
+		_ = d.Store.UpdateConfig(clone)
+	}
+
+	unlock, err := d.lockApp(ctx, clone.Name)
+	if err != nil {
+		_ = d.failRelease(rc, art, err)
+		d.Store.FinishDeploy(clone.Name, false)
+		cleanupFailedClone()
+		return store.App{}, err
+	}
+	actErr := be.activate(ctx, rc, art)
+	unlock()
+	if actErr != nil {
+		_ = d.failRelease(rc, art, actErr)
+		d.Store.FinishDeploy(clone.Name, false)
+		cleanupFailedClone()
+		return store.App{}, fmt.Errorf("ativar clone em %s: %w", serverLabel(to), actErr)
+	}
+
+	fmt.Fprintln(logWriter, "== clone pronto para teste (sem domínio público) ==")
+	d.Store.FinishDeploy(clone.Name, true)
+	d.Store.AddEvent("app", clone.Name, fmt.Sprintf("Clone criado a partir de %s em %s (imagem pronta)", orig.Name, serverLabel(to)))
+	if saved, ok := d.Store.Get(clone.Name); ok {
+		return saved, nil
+	}
+	return clone, nil
+}

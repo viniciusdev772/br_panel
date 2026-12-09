@@ -46,12 +46,13 @@ func (d *Deployer) wgIP(a store.App) (string, error) {
 	return n.WGIP, nil
 }
 
-// listenHost is where the app binds: ListenHost, except that an app with a domain on another
-// server whose edge stays on the panel listens on its address in the private network (so the
-// panel's Nginx reaches it without exposing the app to the internet). When Edge == "node", Nginx
-// runs on the app's own server and the app listens on 127.0.0.1 there.
+// listenHost is where the app binds: ListenHost, except that an app with a domain (or a clone
+// waiting to receive one upon promotion) on another server whose edge stays on the panel listens
+// on its address in the private network (so the panel's Nginx reaches it without exposing the app
+// to the internet). When Edge == "node", Nginx runs on the app's own server and the app listens
+// on 127.0.0.1 there.
 func (d *Deployer) listenHost(a store.App) string {
-	if a.Remote() && a.Domain != "" && !a.EdgeOnNode() {
+	if a.Remote() && (a.Domain != "" || a.ClonedFrom != "") && !a.EdgeOnNode() {
 		if ip, err := d.wgIP(a); err == nil {
 			return ip
 		}
