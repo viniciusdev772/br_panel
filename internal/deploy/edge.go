@@ -183,9 +183,10 @@ func siteDomains(a store.App) []string {
 	return out
 }
 
-// prepareRemoteEdge ensures nginx and certbot are installed on a's remote server, applies its
-// vhost and removes any stale vhost from the panel. It does not touch DNS or certificates so
-// callers (single-server edge or DNS load-balanced members) can reconcile DNS first.
+// prepareRemoteEdge ensures nginx and certbot are installed on a's remote server and applies its
+// vhost. It does not touch DNS, certificates or the panel's own vhost, so callers (single-server
+// edge or DNS load-balanced members) can reconcile DNS first and only then leave the panel
+// (leavePanelEdge): when any step here fails, the panel's vhost still routes the domain.
 func (d *Deployer) prepareRemoteEdge(ctx context.Context, log io.Writer, a store.App) (node.Edge, nginx.Site, string, error) {
 	srv := d.serverFor(a)
 	edge, ok := srv.(node.Edge)
@@ -222,13 +223,55 @@ func (d *Deployer) prepareRemoteEdge(ctx context.Context, log io.Writer, a store
 	if err := edge.NginxApply(ctx, log, site); err != nil {
 		return nil, nginx.Site{}, "", fmt.Errorf("aplicar Nginx no servidor %s: %w", a.Node, err)
 	}
-	// Avoid split-brain when switching an existing app from panel edge to node edge.
-	if d.nginx().Published(a.Name) {
-		if err := d.nginx().Remove(ctx, log, a.Name); err != nil {
-			fmt.Fprintf(log, "AVISO: não consegui remover o vhost antigo do painel: %v\n", err)
+	return edge, site, pubIP, nil
+}
+
+// leavePanelEdge removes the panel's own vhost of a once the edge on a's server took over (vhost
+// applied there, DNS pointed at it). Containers on another server always answer on loopback as
+// well (publishIPs), so they switch at once. Systemd instances still listening on the private
+// network keep the panel's vhost: a deploy moves them right after (moveToNodeEdge), and outside a
+// deploy the next one does, so the vhost on the server and the instances never disagree.
+func (d *Deployer) leavePanelEdge(ctx context.Context, log io.Writer, a store.App) {
+	if !a.IsDocker() && d.instanceHost(a) != "" {
+		return
+	}
+	d.dropPanelVhost(ctx, log, a)
+}
+
+// dropPanelVhost removes the panel's vhost of a, if any; a failure only warns (the app then keeps
+// listening on the private network, see viaPanel).
+func (d *Deployer) dropPanelVhost(ctx context.Context, log io.Writer, a store.App) {
+	if !d.nginx().Published(a.Name) {
+		return
+	}
+	if err := d.nginx().Remove(ctx, log, a.Name); err != nil {
+		fmt.Fprintf(log, "AVISO: não consegui remover o vhost antigo do painel: %v\n", err)
+		return
+	}
+	fmt.Fprintf(log, "a borda do servidor %s assumiu %s: vhost do painel removido\n", a.Node, a.Domain)
+}
+
+// moveToNodeEdge finishes the switch of a systemd app to its own server's edge, after the deploy
+// published there: the panel's vhost goes, the instances move from the private network to
+// loopback (rolling restart) and the vhost on the server follows them. Containers never need it.
+func (d *Deployer) moveToNodeEdge(ctx context.Context, log io.Writer, a store.App, m mountSetup) error {
+	if !a.EdgeOnNode() || a.IsDocker() || d.instanceHost(a) == "" {
+		return nil
+	}
+	d.dropPanelVhost(ctx, log, a)
+	if d.instanceHost(a) != "" {
+		return nil // the panel's vhost stayed: everything keeps using the private network
+	}
+	fmt.Fprintln(log, "as instâncias passam a escutar só em 127.0.0.1 no próprio servidor")
+	for k := 0; k < a.Replicas; k++ {
+		if err := d.writeInstance(a, k, m); err != nil {
+			return err
 		}
 	}
-	return edge, site, pubIP, nil
+	if err := d.restartInstances(ctx, a, log); err != nil {
+		return err
+	}
+	return d.reloadSite(ctx, log, a)
 }
 
 // issueRemoteEdgeCerts requests missing Let's Encrypt certificates on edge for every non-auto
@@ -264,9 +307,9 @@ func (d *Deployer) issueRemoteEdgeCerts(ctx context.Context, log io.Writer, a st
 
 // publishRemoteEdge configures Nginx and Let's Encrypt on the app's own remote server
 // (docs/adr/0011): ensures nginx and certbot are installed, applies the vhost on the server,
-// removes any old vhost from the panel, points DNS at the server's public IP (or reconciles all
-// healthy IPs when the domain belongs to a DNS load-balancing group), and requests certificates
-// (certificate errors only warn, keeping the site on HTTP).
+// points DNS at the server's public IP (or reconciles all healthy IPs when the domain belongs to a
+// DNS load-balancing group), requests certificates (certificate errors only warn, keeping the site
+// on HTTP) and only then removes the panel's old vhost, which routes the domain until here.
 func (d *Deployer) publishRemoteEdge(ctx context.Context, log io.Writer, a store.App) error {
 	edge, site, pubIP, err := d.prepareRemoteEdge(ctx, log, a)
 	if err != nil {
@@ -280,6 +323,7 @@ func (d *Deployer) publishRemoteEdge(ctx context.Context, log io.Writer, a store
 		}
 	}
 	d.issueRemoteEdgeCerts(ctx, log, a, edge, site, pubIP)
+	d.leavePanelEdge(ctx, log, a)
 	return nil
 }
 

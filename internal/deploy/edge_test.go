@@ -25,6 +25,8 @@ type fakeEdgeNode struct {
 	status   node.NginxStatus
 	certErr  error
 	certMade bool
+	// installErr and applyErr make InstallPackages and NginxApply fail.
+	installErr, applyErr error
 
 	events    []string
 	installed [][]string
@@ -38,6 +40,9 @@ func (f *fakeEdgeNode) Name() string { return f.name }
 func (f *fakeEdgeNode) InstallPackages(_ context.Context, _ io.Writer, names []string) error {
 	f.events = append(f.events, "install:"+strings.Join(names, ","))
 	f.installed = append(f.installed, slices.Clone(names))
+	if f.installErr != nil {
+		return f.installErr
+	}
 	f.status.Nginx = true
 	f.status.Certbot = true
 	return nil
@@ -46,7 +51,7 @@ func (f *fakeEdgeNode) InstallPackages(_ context.Context, _ io.Writer, names []s
 func (f *fakeEdgeNode) NginxApply(_ context.Context, _ io.Writer, site nginx.Site) error {
 	f.events = append(f.events, "apply:"+site.Domain)
 	f.applied = append(f.applied, site)
-	return nil
+	return f.applyErr
 }
 
 func (f *fakeEdgeNode) NginxRemove(_ context.Context, _ io.Writer, key string) error {
@@ -118,13 +123,13 @@ func newEdgeTestDeployer(t *testing.T, pubIP string) (*Deployer, *store.Store, *
 }
 
 func TestPublishSiteRemoteEdgeNode(t *testing.T) {
-	d, _, fn, set, _ := newEdgeTestDeployer(t, "192.0.2.30")
+	d, _, fn, set, wgIP := newEdgeTestDeployer(t, "192.0.2.30")
 	a := store.App{
 		Name: "loja", Domain: "loja.example.com", Port: 3001, Replicas: 2,
-		Node: "srv3", Edge: store.EdgeNode,
+		Node: "srv3", Edge: store.EdgeNode, Runtime: store.RuntimeDocker,
 	}
 
-	// With Edge == "node", the app binds to 127.0.0.1 on its own server.
+	// With Edge == "node" and no vhost left on the panel, the app binds to 127.0.0.1 on its own server.
 	if got := d.listenHost(a); got != "127.0.0.1" {
 		t.Fatalf("listenHost = %q, quero 127.0.0.1", got)
 	}
@@ -142,6 +147,10 @@ func TestPublishSiteRemoteEdgeNode(t *testing.T) {
 	panelVhost := filepath.Join(set.NginxDir, "brpanel-loja.conf")
 	if err := os.WriteFile(panelVhost, []byte("server {}\n"), 0o644); err != nil {
 		t.Fatal(err)
+	}
+	// While the panel's vhost exists, the containers answer on the private network too.
+	if got := d.publishIPs(a); !slices.Equal(got, []string{wgIP, "127.0.0.1"}) {
+		t.Fatalf("publishIPs durante a troca = %v", got)
 	}
 
 	var dnsCalls [][2]string
@@ -172,6 +181,89 @@ func TestPublishSiteRemoteEdgeNode(t *testing.T) {
 	wantOrder := []string{"install:nginx,certbot", "apply:loja.example.com", "dns:loja.example.com->192.0.2.30", "cert:loja.example.com", "apply:loja.example.com"}
 	if !slices.Equal(fn.events, wantOrder) {
 		t.Fatalf("ordem das etapas = %v, quero %v", fn.events, wantOrder)
+	}
+	if got := d.publishIPs(a); !slices.Equal(got, []string{"127.0.0.1"}) {
+		t.Fatalf("publishIPs depois da troca = %v, quero só 127.0.0.1", got)
+	}
+}
+
+// writePanelVhost simulates the vhost the panel kept while the app's edge was on the panel.
+func writePanelVhost(t *testing.T, set *settings.Settings, name string) string {
+	t.Helper()
+	if err := os.MkdirAll(set.NginxDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(set.NginxDir, "brpanel-"+name+".conf")
+	if err := os.WriteFile(p, []byte("server {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// The incident: switching to Edge == "node" on a server where installing nginx (or applying its
+// vhost) fails must leave the domain where it was: the panel's vhost stays, the containers (also
+// the previous version a failed deploy restores) keep answering on the private network, and DNS
+// is not touched.
+func TestSwitchToNodeEdgeFailureKeepsThePanelRoute(t *testing.T) {
+	for name, fail := range map[string]func(*fakeEdgeNode){
+		"instalação": func(f *fakeEdgeNode) { f.installErr = errors.New("exit status 100") },
+		"apply":      func(f *fakeEdgeNode) { f.applyErr = errors.New("configuração nginx inválida (revertida)") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			d, _, fn, set, wgIP := newEdgeTestDeployer(t, "192.0.2.30")
+			fail(fn)
+			panelVhost := writePanelVhost(t, set, "loja")
+			d.EnsureDNS = func(_ context.Context, domain, ip string) (string, error) {
+				t.Errorf("o DNS não pode mudar antes da borda do servidor funcionar: %s -> %s", domain, ip)
+				return "", nil
+			}
+			a := store.App{Name: "loja", Domain: "loja.example.com", Port: 3001, Node: "srv3", Edge: store.EdgeNode, Runtime: store.RuntimeDocker}
+			var log bytes.Buffer
+			if err := d.publishSite(context.Background(), &log, a); err == nil {
+				t.Fatal("publishSite deveria falhar")
+			}
+			if _, err := os.Stat(panelVhost); err != nil {
+				t.Fatalf("o vhost do painel deveria continuar: %v", err)
+			}
+			if got := d.publishIPs(a); !slices.Equal(got, []string{wgIP, "127.0.0.1"}) {
+				t.Fatalf("publishIPs = %v: a app precisa seguir alcançável pelo vhost do painel (%s)", got, wgIP)
+			}
+			if got := d.InternalURL(a); got != "http://"+wgIP+":3001" {
+				t.Fatalf("InternalURL = %q", got)
+			}
+		})
+	}
+}
+
+// A systemd instance listens on one address: during the switch it stays on the private network,
+// the vhost on the server proxies there and the panel's vhost is kept until the deploy moves the
+// instances to loopback (moveToNodeEdge).
+func TestSwitchToNodeEdgeSystemdStaysOnThePrivateNetwork(t *testing.T) {
+	d, _, fn, set, wgIP := newEdgeTestDeployer(t, "192.0.2.30")
+	panelVhost := writePanelVhost(t, set, "loja")
+	d.EnsureDNS = func(context.Context, string, string) (string, error) { return "atualizado", nil }
+	a := store.App{Name: "loja", Domain: "loja.example.com", Port: 3001, Node: "srv3", Edge: store.EdgeNode}
+	if got := d.listenHost(a); got != wgIP {
+		t.Fatalf("listenHost = %q, quero %s", got, wgIP)
+	}
+	if err := d.publishSite(context.Background(), io.Discard, a); err != nil {
+		t.Fatal(err)
+	}
+	if len(fn.applied) == 0 || fn.applied[0].Upstream != wgIP+":3001" {
+		t.Fatalf("o vhost do servidor deveria apontar para %s:3001: %+v", wgIP, fn.applied)
+	}
+	if _, err := os.Stat(panelVhost); err != nil {
+		t.Fatalf("o vhost do painel deveria continuar até as instâncias saírem da rede privada: %v", err)
+	}
+}
+
+// Back to the panel: the containers answer on loopback too, so the vhost still on the server keeps
+// working until DNS moves.
+func TestSwitchBackToPanelKeepsLoopback(t *testing.T) {
+	d, _, _, _, wgIP := newEdgeTestDeployer(t, "192.0.2.30")
+	a := store.App{Name: "loja", Domain: "loja.example.com", Port: 3001, Node: "srv3", Edge: store.EdgePanel, Runtime: store.RuntimeDocker}
+	if got := d.publishIPs(a); !slices.Equal(got, []string{wgIP, "127.0.0.1"}) {
+		t.Fatalf("publishIPs = %v", got)
 	}
 }
 

@@ -75,7 +75,10 @@ func (b systemdBackend) activate(ctx context.Context, rc *runCtx, _ artifact) er
 	if err := d.restartInstances(ctx, a, log); err != nil {
 		return err
 	}
-	return rc.publish(ctx)
+	if err := rc.publish(ctx); err != nil {
+		return err
+	}
+	return d.moveToNodeEdge(ctx, log, a, mounts)
 }
 
 // scale starts or removes instances without a deploy; see Deployer.Scale.

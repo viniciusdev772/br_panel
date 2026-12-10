@@ -184,6 +184,7 @@ func (d *Deployer) LBAdd(ctx context.Context, domain, appName string) (LBGroupSt
 	if needVhost {
 		d.issueRemoteEdgeCerts(ctx, log, edgeApp, edge, site, pubIP)
 	}
+	d.leavePanelEdge(ctx, log, edgeApp)
 
 	fmt.Fprintf(log, "== %s agora atende %s no balanceamento DNS ==\n", member.Name, domain)
 	d.Store.AddEvent("lb", domain, fmt.Sprintf("Membro %s (%s, %s) adicionado ao balanceamento de %s", member.Name, member.Node, pubIP, domain))

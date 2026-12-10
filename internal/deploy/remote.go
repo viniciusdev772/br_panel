@@ -46,13 +46,22 @@ func (d *Deployer) wgIP(a store.App) (string, error) {
 	return n.WGIP, nil
 }
 
+// viaPanel reports whether the panel's Nginx carries, or may still carry, the traffic of a remote
+// app over the private network: always with the edge on the panel, and with the edge on the app's
+// server until that edge took over (nginx installed, vhost applied, DNS pointed) and the panel's
+// vhost was removed (leavePanelEdge, moveToNodeEdge). Until then the instances keep answering on
+// the private network, so a switch that fails halfway never leaves the domain without a route.
+func (d *Deployer) viaPanel(a store.App) bool {
+	return !a.EdgeOnNode() || d.nginx().Published(a.Name)
+}
+
 // listenHost is where the app binds: ListenHost, except that an app with a domain (or a clone
-// waiting to receive one upon promotion) on another server whose edge stays on the panel listens
-// on its address in the private network (so the panel's Nginx reaches it without exposing the app
-// to the internet). When Edge == "node", Nginx runs on the app's own server and the app listens
-// on 127.0.0.1 there.
+// waiting to receive one upon promotion) on another server whose traffic goes through the panel
+// (viaPanel) listens on its address in the private network (so the panel's Nginx reaches it
+// without exposing the app to the internet). Once the edge on the app's own server took over, the
+// app listens on 127.0.0.1 there.
 func (d *Deployer) listenHost(a store.App) string {
-	if a.Remote() && (a.Domain != "" || a.ClonedFrom != "") && !a.EdgeOnNode() {
+	if a.Remote() && (a.Domain != "" || a.ClonedFrom != "") && d.viaPanel(a) {
 		if ip, err := d.wgIP(a); err == nil {
 			return ip
 		}
@@ -68,10 +77,12 @@ func (d *Deployer) instanceHost(a store.App) string {
 	return ""
 }
 
-// site is the nginx vhost of the app, pointing at the server its instances run on (127.0.0.1 when
-// the edge runs on the app's own server, or the server's WireGuard IP when the panel holds the edge).
+// site is the nginx vhost of the app, pointing at the server its instances run on: the server's
+// WireGuard IP when the panel holds the edge, and 127.0.0.1 when the edge runs on the app's own
+// server, except for systemd instances still listening on the private network during the switch
+// (containers of a remote app always answer on loopback too, see publishIPs).
 func (d *Deployer) site(a store.App) nginx.Site {
-	if a.Remote() && !a.EdgeOnNode() {
+	if a.Remote() && d.viaPanel(a) && !(a.EdgeOnNode() && a.IsDocker()) {
 		if ip, err := d.wgIP(a); err == nil {
 			return siteAt(a, ip)
 		}

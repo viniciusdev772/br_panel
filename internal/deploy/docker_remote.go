@@ -71,13 +71,25 @@ func (d *Deployer) remoteDBContextOpen(a store.App) (dbContext, error) {
 }
 
 // publishIP is the address a container's host port is bound to: loopback, except for an app with a
-// domain on another server, which listens on its address in the private network (Nginx is on the
-// panel's server, and the app must not be reachable from the internet).
+// domain on another server reached through the panel (viaPanel), which listens on its address in
+// the private network (Nginx is on the panel's server, and the app must not be reachable from the
+// internet).
 func (d *Deployer) publishIP(a store.App) string {
 	if a.Remote() {
 		return cmp.Or(d.instanceHost(a), "127.0.0.1")
 	}
 	return "127.0.0.1"
+}
+
+// publishIPs are all the addresses a container's host port is bound to: publishIP and, on another
+// server, loopback as well. Both vhosts then reach every container whatever the edge: the panel's
+// through the private network, the server's own through loopback. That keeps the domain routed
+// while the edge moves either way, and after a failed deploy restores the previous version.
+func (d *Deployer) publishIPs(a store.App) []string {
+	if ip := d.publishIP(a); ip != "127.0.0.1" {
+		return []string{ip, "127.0.0.1"}
+	}
+	return []string{"127.0.0.1"}
 }
 
 // unprobeable is the "prober" of a server that cannot probe (an old agent): it says why.
