@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"net"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -151,6 +152,20 @@ type Manager struct {
 	AcmeRoot string // webroot for ACME HTTP-01 challenges
 	CertDir  string // Let's Encrypt "live" directory
 	Email    string // ACME account e-mail; empty disables certificate issuance
+	// IPv6 reports whether this machine has IPv6, so the vhost only gets "listen [::]" lines
+	// where nginx can open them; nil means HasIPv6.
+	IPv6 func() bool
+}
+
+// HasIPv6 reports whether this machine can open an IPv6 socket. Where the kernel has no IPv6
+// (some cloud images), nginx -t fails on "listen [::]:80" with "address family not supported".
+func HasIPv6() bool {
+	l, err := net.Listen("tcp6", "[::1]:0")
+	if err != nil {
+		return false
+	}
+	_ = l.Close()
+	return true
 }
 
 // DefaultManager returns a Manager using the standard Nginx and Let's Encrypt directories.
@@ -207,10 +222,15 @@ type vhostEnv struct {
 	AcmeRoot string
 	Dir      string
 	Cert     func(domain string) (fullchain, privkey string, ok bool)
+	NoIPv6   bool // leave out the "listen [::]" lines
 }
 
 func (m *Manager) env() vhostEnv {
-	return vhostEnv{AcmeRoot: m.AcmeRoot, Dir: m.Dir, Cert: func(d string) (string, string, bool) {
+	ipv6 := m.IPv6
+	if ipv6 == nil {
+		ipv6 = HasIPv6
+	}
+	return vhostEnv{AcmeRoot: m.AcmeRoot, Dir: m.Dir, NoIPv6: !ipv6(), Cert: func(d string) (string, string, bool) {
 		if !m.HasCert(d) {
 			return "", "", false
 		}
@@ -356,6 +376,14 @@ func hostContent(s Site, h Extra, env vhostEnv) string {
 	return serverExtras(s, env) + proxyLocation(s)
 }
 
+// listen6 is the IPv6 twin of a listen line, or nothing on a machine without IPv6.
+func listen6(env vhostEnv, port string) string {
+	if env.NoIPv6 {
+		return ""
+	}
+	return "    listen [::]:" + port + ";\n"
+}
+
 // renderHost builds the server block(s) of one domain. With a certificate, port 80 only serves
 // ACME challenges and redirects to HTTPS.
 func renderHost(site Site, h Extra, env vhostEnv) string {
@@ -365,7 +393,7 @@ func renderHost(site Site, h Extra, env vhostEnv) string {
         root %s;
     }
 `, env.AcmeRoot)
-	fmt.Fprintf(&b, "server {\n    listen 80;\n    listen [::]:80;\n    server_name %s;\n\n%s\n", h.Domain, acme)
+	fmt.Fprintf(&b, "server {\n    listen 80;\n%s    server_name %s;\n\n%s\n", listen6(env, "80"), h.Domain, acme)
 	fullchain, privkey, tls := env.Cert(h.Domain)
 	if !tls {
 		b.WriteString(hostContent(site, h, env))
@@ -373,7 +401,7 @@ func renderHost(site Site, h Extra, env vhostEnv) string {
 		return b.String()
 	}
 	b.WriteString("    location / {\n        return 301 https://$host$request_uri;\n    }\n}\n\n")
-	fmt.Fprintf(&b, "server {\n    listen 443 ssl;\n    listen [::]:443 ssl;\n    server_name %s;\n\n", h.Domain)
+	fmt.Fprintf(&b, "server {\n    listen 443 ssl;\n%s    server_name %s;\n\n", listen6(env, "443 ssl"), h.Domain)
 	fmt.Fprintf(&b, "    ssl_certificate %s;\n    ssl_certificate_key %s;\n", fullchain, privkey)
 	b.WriteString("    ssl_protocols TLSv1.2 TLSv1.3;\n    ssl_session_cache shared:brpanel_ssl:10m;\n    ssl_session_timeout 1d;\n\n")
 	b.WriteString(hostContent(site, h, env))
