@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"os/exec"
 
 	"github.com/viniciusdev772/br_panel/internal/nginx"
 	"github.com/viniciusdev772/br_panel/internal/validate"
@@ -39,15 +38,17 @@ func (Local) NginxCert(ctx context.Context, log io.Writer, domain, email string)
 }
 
 // NginxStatus implements Edge on this machine.
-func (Local) NginxStatus(_ context.Context, domain string) (NginxStatus, error) {
+// A package left half-configured by a failed install counts as missing, so the next deploy
+// installs it again (InstallPackages finishes it).
+func (Local) NginxStatus(ctx context.Context, domain string) (NginxStatus, error) {
 	if domain != "" {
 		if err := validate.Domain(domain); err != nil {
 			return NginxStatus{}, err
 		}
 	}
-	_, ngErr := exec.LookPath("nginx")
-	_, cbErr := exec.LookPath("certbot")
-	st := NginxStatus{Nginx: ngErr == nil, Certbot: cbErr == nil}
+	_, ngErr := lookPath("nginx")
+	_, cbErr := lookPath("certbot")
+	st := NginxStatus{Nginx: ngErr == nil && !nginxBroken(ctx), Certbot: cbErr == nil}
 	if domain != "" {
 		st.HasCert = nginx.DefaultManager().HasCert(domain)
 	}
