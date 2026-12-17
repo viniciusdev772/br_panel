@@ -118,8 +118,9 @@ func mysqlDockerSetPassword(ctx context.Context, ct *containerRunner, inst Insta
 
 // ---- MongoDB ----
 
-// mongoRestoreExcludes keeps the restore from replacing the accounts and the server version: a
-// full dump contains admin.system.users, and putting an old one back would lock the panel out.
+// mongoRestoreExcludes keeps the restore from replacing the accounts and the server version: the
+// dump holds every database (configFile), admin.system.users included, and putting an old one back
+// with --drop would lock the panel out.
 var mongoRestoreExcludes = []string{"--nsExclude=admin.system.users", "--nsExclude=admin.system.roles", "--nsExclude=admin.system.version"}
 
 func mongoDockerBackup(ctx context.Context, ct *containerRunner, inst Instance, dst string, log io.Writer) error {

@@ -75,9 +75,31 @@ func TestMongoBackupUsesConfigFile(t *testing.T) {
 	if strings.Contains(string(args), "S3cretPw") || !strings.Contains(string(args), "--archive=") || !strings.Contains(string(args), "--gzip") {
 		t.Errorf("%s", args)
 	}
+	// No database in the URI: one there works as --db and the backup missed the databases an app
+	// picks in code (the data of openitch lived in "openitch", the URI said /app).
 	cfg, _ := os.ReadFile(filepath.Join(logDir, "last-input"))
-	if !strings.Contains(string(cfg), "mongodb://admin:S3cretPw@127.0.0.1:27018/app?authSource=admin") {
-		t.Errorf("config: %s", cfg)
+	if !strings.Contains(string(cfg), `"mongodb://admin:S3cretPw@127.0.0.1:27018/?authSource=admin"`) {
+		t.Errorf("o backup deve cobrir todos os bancos (URI sem banco): %s", cfg)
+	}
+}
+
+// The full dump carries admin.system.users: restoring it with --drop must not replace the accounts.
+func TestMongoRestoreKeepsTheAccounts(t *testing.T) {
+	logDir := fakeMongo(t)
+	e := mongoEngine{}
+	b, _ := e.locate()
+	inst := mongoInst(t)
+	if err := e.restore(context.Background(), runner{}, inst, b, filepath.Join(inst.Dir, "x.archive.gz"), os.Stderr); err != nil {
+		t.Fatal(err)
+	}
+	args, _ := os.ReadFile(filepath.Join(logDir, "args.log"))
+	for _, want := range append([]string{"--drop"}, mongoRestoreExcludes...) {
+		if !strings.Contains(string(args), want) {
+			t.Errorf("restauração sem %s: %s", want, args)
+		}
+	}
+	if strings.Contains(string(args), "S3cretPw") {
+		t.Errorf("senha na linha de comando: %s", args)
 	}
 }
 

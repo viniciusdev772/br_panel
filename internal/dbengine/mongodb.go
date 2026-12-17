@@ -79,8 +79,13 @@ catch (e) { if (!/already exists/i.test(String(e))) throw e; }`, jsonStr(inst.Us
 }
 
 // configFile writes the YAML accepted by mongodump/mongorestore (--config) so the URI stays out of argv.
+// The URI names no database: one there works as --db, and the dump held only that database while
+// apps often keep their data in another one they choose in code. Without it the dump holds every
+// database but local; the restore leaves the accounts alone (mongoRestoreExcludes).
 func (e mongoEngine) configFile(ctx context.Context, r runner, inst Instance) (string, func(), error) {
-	return r.tempFile(ctx, inst.RunDir(), "cfg", ".yaml", []byte(fmt.Sprintf("uri: %s\n", jsonStr(e.authURI(inst)))))
+	all := inst
+	all.DBName = ""
+	return r.tempFile(ctx, inst.RunDir(), "cfg", ".yaml", []byte(fmt.Sprintf("uri: %s\n", jsonStr(e.url(all, inst.ConnHost())))))
 }
 
 func (e mongoEngine) backup(ctx context.Context, r runner, inst Instance, b any, dst string, log io.Writer) error {
@@ -98,7 +103,8 @@ func (e mongoEngine) restore(ctx context.Context, r runner, inst Instance, b any
 		return err
 	}
 	defer cleanup()
-	return r.run(ctx, log, false, nil, b.(mongoBins).restore, "--config="+cfg, "--archive="+src, "--gzip", "--drop")
+	args := append([]string{"--config=" + cfg, "--archive=" + src, "--gzip", "--drop"}, mongoRestoreExcludes...)
+	return r.run(ctx, log, false, nil, b.(mongoBins).restore, args...)
 }
 
 func (e mongoEngine) setPassword(ctx context.Context, r runner, inst Instance, b any, newPassword string) error {

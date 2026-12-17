@@ -257,8 +257,10 @@ Não há unit systemd: o Docker é o supervisor (`restart: unless-stopped`) e o 
   `exec` e o painel comprime (`.sql.gz`) e lê o arquivo do lado do host por **stdout/stdin do exec**, sem depender de
   caminho compartilhado nem do usuário do exec; a senha vai em `MYSQL_PWD`. MongoDB: `mongodump --archive --gzip`
   (`.archive.gz`) e `mongorestore --archive --gzip --drop` pelo mesmo caminho; a URI com a senha fica num arquivo 0600 de
-  `run/` passado em `--config` (apagado em seguida). A restauração do Mongo **não** traz de volta `admin.system.users`,
-  `roles` e `version` (`--nsExclude`): um dump antigo restauraria a senha antiga e trancaria o painel para fora. Trocar a
+  `run/` passado em `--config` (apagado em seguida). Essa URI **não** traz o nome do banco: um banco ali vale como `--db`
+  e o dump guardava só ele, enquanto muitas apps escolhem o banco no código; sem ele o dump leva todos os bancos (menos
+  `local`), em contêiner ou systemd. A restauração do Mongo **não** traz de volta `admin.system.users`,
+  `roles` e `version` (`--nsExclude`, também no systemd): um dump antigo restauraria a senha antiga e trancaria o painel para fora. Trocar a
   senha: `ALTER USER` em `root@'%'` e `root@localhost` pelo stdin (MariaDB) ou `changeUserPassword` num script 0600 (Mongo).
 - **Ciclo de vida:** `Control` (um contêiner que sumiu é recriado do registro), `SetPublic` (recria com o novo `HostIP`: a
   publicação não muda em contêiner existente), `RegeneratePassword`, `Delete` (recusa e lista os apps ligados à rede
