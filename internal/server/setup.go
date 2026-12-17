@@ -333,6 +333,9 @@ func (s *Server) publishPanelNow() error {
 	tail := &tailBuf{}
 	site := nginx.Site{Key: "_panel", Domain: set.PanelDomain, Upstream: net.JoinHostPort(host, port), MaxBody: "6m"}
 	out := io.MultiWriter(os.Stderr, tail)
+	// Without the A record the certificate can never be issued: create it first, so it propagates
+	// while nginx is prepared.
+	s.dep.PointDNS(ctx, out, set.PanelDomain)
 	// The panel's own server may lack nginx (installed without the script, or removed since).
 	if err := deploy.EnsureEdgeTools(ctx, out, s.dep.Server, "neste servidor"); err != nil {
 		return err

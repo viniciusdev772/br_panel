@@ -898,6 +898,12 @@ func (d *Deployer) ensureDNS(ctx context.Context, log io.Writer, domain string) 
 	fmt.Fprintf(log, "AVISO: não foi possível ajustar o DNS na Cloudflare (%v). Aponte %s para este servidor manualmente.\n", err, domain)
 }
 
+// PointDNS points domain at this panel server through the saved DNS integration (Cloudflare),
+// as a deploy does for an app's domain; without an integration it does nothing.
+func (d *Deployer) PointDNS(ctx context.Context, log io.Writer, domain string) {
+	d.ensureDNS(ctx, log, domain)
+}
+
 // envFileContent renders the environment of one instance; port is that instance's own PORT.
 func (d *Deployer) envFileContent(a store.App, port int, m mountSetup) string {
 	var b strings.Builder
