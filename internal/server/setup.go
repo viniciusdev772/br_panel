@@ -332,8 +332,13 @@ func (s *Server) publishPanelNow() error {
 	defer cancel()
 	tail := &tailBuf{}
 	site := nginx.Site{Key: "_panel", Domain: set.PanelDomain, Upstream: net.JoinHostPort(host, port), MaxBody: "6m"}
+	out := io.MultiWriter(os.Stderr, tail)
+	// The panel's own server may lack nginx (installed without the script, or removed since).
+	if err := deploy.EnsureEdgeTools(ctx, out, s.dep.Server, "neste servidor"); err != nil {
+		return err
+	}
 	mgr := deploy.NginxFromSettings(set)
-	if err := mgr.Ensure(ctx, io.MultiWriter(os.Stderr, tail), site); err != nil {
+	if err := mgr.Ensure(ctx, out, site); err != nil {
 		return err
 	}
 	if !mgr.HasCert(set.PanelDomain) { // Ensure keeps the site on HTTP when issuance fails

@@ -183,6 +183,40 @@ func siteDomains(a store.App) []string {
 	return out
 }
 
+// EnsureEdgeTools installs nginx and certbot on srv when either is missing or was left
+// half-configured by a failed install, so publishing a domain never stops at "nginx: executable
+// file not found". where names the server in messages ("neste servidor", "no servidor x"). A srv
+// without an Nginx edge (a test double, an old agent) is left alone: its caller reports that.
+func EnsureEdgeTools(ctx context.Context, log io.Writer, srv node.Node, where string) error {
+	edge, ok := srv.(node.Edge)
+	if !ok {
+		return nil
+	}
+	st, err := edge.NginxStatus(ctx, "")
+	if err != nil {
+		return fmt.Errorf("verificar Nginx %s: %w", where, err)
+	}
+	var missing []string
+	if !st.Nginx {
+		missing = append(missing, "nginx")
+	}
+	if !st.Certbot {
+		missing = append(missing, "certbot")
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	pk, ok := srv.(node.Packager)
+	if !ok {
+		return fmt.Errorf("instale %s manualmente %s: ele não suporta instalação automática de pacotes", strings.Join(missing, " e "), where)
+	}
+	fmt.Fprintf(log, "instalando %s %s…\n", strings.Join(missing, " e "), where)
+	if err := pk.InstallPackages(ctx, log, missing); err != nil {
+		return fmt.Errorf("instalar %s %s: %w", strings.Join(missing, ", "), where, err)
+	}
+	return nil
+}
+
 // prepareRemoteEdge ensures nginx and certbot are installed on a's remote server and applies its
 // vhost. It does not touch DNS, certificates or the panel's own vhost, so callers (single-server
 // edge or DNS load-balanced members) can reconcile DNS first and only then leave the panel
@@ -197,26 +231,8 @@ func (d *Deployer) prepareRemoteEdge(ctx context.Context, log io.Writer, a store
 	if err != nil {
 		return nil, nginx.Site{}, "", err
 	}
-	st, err := edge.NginxStatus(ctx, "")
-	if err != nil {
-		return nil, nginx.Site{}, "", fmt.Errorf("verificar Nginx no servidor %s: %w", a.Node, err)
-	}
-	var missing []string
-	if !st.Nginx {
-		missing = append(missing, "nginx")
-	}
-	if !st.Certbot {
-		missing = append(missing, "certbot")
-	}
-	if len(missing) > 0 {
-		pk, ok := srv.(node.Packager)
-		if !ok {
-			return nil, nginx.Site{}, "", fmt.Errorf("o servidor %s não suporta instalação automática de pacotes; instale %s manualmente", a.Node, strings.Join(missing, " e "))
-		}
-		fmt.Fprintf(log, "instalando %s no servidor %s…\n", strings.Join(missing, " e "), a.Node)
-		if err := pk.InstallPackages(ctx, log, missing); err != nil {
-			return nil, nginx.Site{}, "", fmt.Errorf("instalar %s no servidor %s: %w", strings.Join(missing, ", "), a.Node, err)
-		}
+	if err := EnsureEdgeTools(ctx, log, srv, "no servidor "+a.Node); err != nil {
+		return nil, nginx.Site{}, "", err
 	}
 
 	site := d.site(a)
