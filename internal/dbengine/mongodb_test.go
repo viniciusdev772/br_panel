@@ -99,9 +99,27 @@ func TestMongoPreviewAndCollectionNames(t *testing.T) {
 	if strings.Join(pv.Columns, ",") != "_id,idade,nome,tags" || pv.Total != 2 || pv.Rows[0][1] != "NULL" || pv.Rows[1][1] != "30" || pv.Rows[1][3] != `["x"]` {
 		t.Errorf("%+v", pv)
 	}
-	for _, bad := range []string{`x"); db.dropDatabase(); //`, "a b", "$cmd", "", strings.Repeat("a", 80)} {
+	for _, bad := range []string{`x"); db.dropDatabase(); //`, "a b", "$cmd", "", strings.Repeat("a", 80),
+		"loja/", "/users", "a.b/users", "loja/x/y", `lo"ja/users`, "loja/$cmd", "../admin/users"} {
 		if _, err := e.preview(context.Background(), runner{}, inst, b, bad); err == nil {
 			t.Errorf("coleção %q deveria ser recusada", bad)
 		}
+	}
+}
+
+// Apps often choose their database in code: the Data tab lists other databases as "db/collection"
+// and the preview of one of them reads that database, not the one in the connection string.
+func TestMongoPreviewOfAnotherDatabase(t *testing.T) {
+	logDir := fakeMongo(t)
+	e := mongoEngine{}
+	b, _ := e.locate()
+	inst := mongoInst(t)
+	_ = os.WriteFile(filepath.Join(logDir, "reply"), []byte(`{"total":1,"docs":[{"_id":"a"}]}`+"\n"), 0o644)
+	if _, err := e.preview(context.Background(), runner{}, inst, b, "openitch/users"); err != nil {
+		t.Fatal(err)
+	}
+	js, _ := os.ReadFile(filepath.Join(logDir, "last-input"))
+	if !strings.Contains(string(js), `conn.getDB("openitch").getCollection("users")`) {
+		t.Errorf("deveria ler a coleção users do banco openitch:\n%s", js)
 	}
 }

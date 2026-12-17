@@ -40,23 +40,43 @@ function DataBrowser({ db }: { db: DBDetail }) {
     return <p className="rounded-[14px] border border-dashed border-border px-5 py-6 text-muted">Este banco ainda está vazio. Quando o seu serviço criar {noun.many}, elas aparecem aqui.</p>;
   }
 
+  // MongoDB also lists the other databases of the server as "banco/coleção": group them by database.
+  const groups = new Map<string, string[]>();
+  for (const it of items) {
+    const cut = it.indexOf("/");
+    const group = cut < 0 ? (db.database ?? "") : it.slice(0, cut);
+    groups.set(group, [...(groups.get(group) ?? []), it]);
+  }
+  const titled = groups.size > 1 || !groups.has(db.database ?? "");
+
   return (
     <div className="grid gap-4 md:grid-cols-[240px_1fr]">
-      <nav aria-label={`Lista de ${noun.many}`}>
-        <ul className="max-h-[420px] divide-y divide-separator overflow-auto rounded-[14px] border border-border bg-surface">
-          {items.map((it) => (
-            <li key={it}>
-              <button
-                type="button"
-                onClick={() => setItem(it)}
-                aria-current={it === item ? "true" : undefined}
-                className={`w-full cursor-pointer truncate px-4 py-2.5 text-left transition-colors hover:bg-surface-secondary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus ${it === item ? "bg-surface-secondary font-semibold" : ""}`}
-              >
-                {it}
-              </button>
-            </li>
-          ))}
-        </ul>
+      <nav aria-label={`Lista de ${noun.many}`} className="max-h-[420px] overflow-auto rounded-[14px] border border-border bg-surface">
+        {[...groups].map(([group, list]) => (
+          <div key={group}>
+            {titled && (
+              <p className="sticky top-0 border-b border-separator bg-surface-secondary px-4 py-1.5 text-[12px] font-semibold text-muted">
+                banco {group}
+                {group === db.database && " (da conexão)"} · {list.length}
+              </p>
+            )}
+            <ul className="divide-y divide-separator">
+              {list.map((it) => (
+                <li key={it}>
+                  <button
+                    type="button"
+                    onClick={() => setItem(it)}
+                    aria-current={it === item ? "true" : undefined}
+                    title={it}
+                    className={`w-full cursor-pointer truncate px-4 py-2.5 text-left transition-colors hover:bg-surface-secondary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus ${it === item ? "bg-surface-secondary font-semibold" : ""}`}
+                  >
+                    {it.includes("/") ? it.slice(it.indexOf("/") + 1) : it}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
       </nav>
       <div className="min-w-0">
         {!item ? (

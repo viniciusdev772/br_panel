@@ -107,8 +107,16 @@ func (e mongoEngine) setPassword(ctx context.Context, r runner, inst Instance, b
 	return err
 }
 
+// tables lists the collections of the app database by name and, after them, those of every other
+// user database as "db/collection": apps often pick their database in code, so the data may live
+// outside the database in the connection string. "/" never appears in a database name.
 func (e mongoEngine) tables(ctx context.Context, r runner, inst Instance, b any) ([]string, error) {
-	out, err := e.eval(ctx, r, inst, b, e.authURI(inst), `print(JSON.stringify(db.getCollectionNames()));`)
+	out, err := e.eval(ctx, r, inst, b, e.authURI(inst), `const out = db.getCollectionNames().sort();
+for (const d of conn.getDBNames().sort()) {
+  if (d === db.getName() || ["admin", "config", "local"].includes(d)) continue;
+  for (const c of conn.getDB(d).getCollectionNames().sort()) out.push(d + "/" + c);
+}
+print(JSON.stringify(out));`)
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +127,19 @@ func (e mongoEngine) tables(ctx context.Context, r runner, inst Instance, b any)
 	return names, nil
 }
 
-var collRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$`)
+var (
+	collRe    = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$`)
+	mongoDBRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$`)
+)
+
+// splitItem reads an item of tables: "collection" (app database) or "db/collection".
+func splitItem(item string) (dbName, coll string, ok bool) {
+	dbName, coll, found := strings.Cut(item, "/")
+	if !found {
+		return "", item, collRe.MatchString(item)
+	}
+	return dbName, coll, mongoDBRe.MatchString(dbName) && collRe.MatchString(coll)
+}
 
 func lastNonEmpty(s string) string {
 	lines := strings.Split(strings.TrimSpace(s), "\n")
@@ -127,12 +147,17 @@ func lastNonEmpty(s string) string {
 }
 
 func (e mongoEngine) preview(ctx context.Context, r runner, inst Instance, b any, name string) (Preview, error) {
-	if !collRe.MatchString(name) {
+	dbName, coll, ok := splitItem(name)
+	if !ok {
 		return Preview{}, fmt.Errorf("nome de coleção inválido")
 	}
+	from := "db"
+	if dbName != "" {
+		from = fmt.Sprintf("conn.getDB(%s)", jsonStr(dbName))
+	}
 	out, err := e.eval(ctx, r, inst, b, e.authURI(inst), fmt.Sprintf(
-		`const c = db.getCollection(%s);
-print(JSON.stringify({total: c.estimatedDocumentCount(), docs: c.find({}).limit(50).toArray()}));`, jsonStr(name)))
+		`const c = %s.getCollection(%s);
+print(JSON.stringify({total: c.estimatedDocumentCount(), docs: c.find({}).limit(50).toArray()}));`, from, jsonStr(coll)))
 	if err != nil {
 		return Preview{}, err
 	}
