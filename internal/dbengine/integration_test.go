@@ -148,15 +148,25 @@ func TestIntegrationPostgres(t *testing.T) {
 	if _, err := m.Preview(ctx, "pg", `public.clientes"; DROP TABLE clientes; --`); err == nil {
 		t.Fatal("nome de tabela malicioso deveria ser recusado")
 	}
+	// a second database, as an app that picks its own in code: the backup must carry it too
+	if _, err := pg.psql(ctx, r, inst, bins, "postgres", "-c", "CREATE DATABASE extra"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pg.psql(ctx, r, inst, bins, "extra", "-c", "CREATE TABLE t (id int); INSERT INTO t VALUES (7)"); err != nil {
+		t.Fatal(err)
+	}
 	// backup, wipe, restore
 	if err := m.Backup("pg", "manual"); err != nil {
 		t.Fatal(err)
 	}
 	bk := waitBackup(t, m, "pg")
-	if bk.Size == 0 || !strings.HasSuffix(bk.File, ".dump") {
+	if bk.Size == 0 || !strings.HasSuffix(bk.File, ".sql.gz") {
 		t.Fatalf("backup: %+v", bk)
 	}
 	if _, err := pg.psql(ctx, r, inst, bins, "app", "-c", "DROP TABLE clientes"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pg.psql(ctx, r, inst, bins, "postgres", "-c", "DROP DATABASE extra"); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.Restore("pg", bk.File); err != nil {
@@ -167,6 +177,10 @@ func TestIntegrationPostgres(t *testing.T) {
 	if pv, err := m.Preview(ctx, "pg", "public.clientes"); err != nil || pv.Total != 2 {
 		log, _ := os.ReadFile(m.LogPath("pg"))
 		t.Fatalf("restauração: %+v %v\n%s", pv, err, log)
+	}
+	if got, err := pg.psql(ctx, r, inst, bins, "extra", "-c", "SELECT id FROM t"); err != nil || got != "7" {
+		log, _ := os.ReadFile(m.LogPath("pg"))
+		t.Fatalf("o banco extra deveria voltar com a restauração: %q %v\n%s", got, err, log)
 	}
 	// regenerate password: old one stops working, new one works
 	oldURL := pg.url(inst, "127.0.0.1")
@@ -327,11 +341,15 @@ func TestIntegrationMariaDB(t *testing.T) {
 	if err != nil || pv.Total != 2 || len(pv.Rows) != 2 || strings.Join(pv.Columns, ",") != "id,nome" {
 		t.Fatalf("preview: %+v %v", pv, err)
 	}
+	// a second database, as an app that picks its own in code: the backup must carry it too
+	if _, err := my.query(ctx, r, inst, b, "CREATE DATABASE extra; CREATE TABLE extra.t (id INT); INSERT INTO extra.t VALUES (7)"); err != nil {
+		t.Fatal(err)
+	}
 	if err := m.Backup("sql", "manual"); err != nil {
 		t.Fatal(err)
 	}
 	bk := waitBackup(t, m, "sql")
-	if _, err := my.query(ctx, r, inst, b, "DROP TABLE clientes"); err != nil {
+	if _, err := my.query(ctx, r, inst, b, "DROP TABLE clientes; DROP DATABASE extra"); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.Restore("sql", bk.File); err != nil {
@@ -342,6 +360,10 @@ func TestIntegrationMariaDB(t *testing.T) {
 	if pv, err := m.Preview(ctx, "sql", "clientes"); err != nil || pv.Total != 2 {
 		log, _ := os.ReadFile(m.LogPath("sql"))
 		t.Fatalf("restauração: %+v %v\n%s", pv, err, log)
+	}
+	if got, err := my.query(ctx, r, inst, b, "SELECT id FROM extra.t"); err != nil || !strings.Contains(got, "7") {
+		log, _ := os.ReadFile(m.LogPath("sql"))
+		t.Fatalf("o banco extra deveria voltar com a restauração: %q %v\n%s", got, err, log)
 	}
 	if err := m.RegeneratePassword("sql"); err != nil {
 		t.Fatal(err)

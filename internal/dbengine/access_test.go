@@ -404,19 +404,21 @@ func TestRemoteCloneKeepsSourceUntouched(t *testing.T) {
 	if err != nil || nd.Node != "srv2" || nd.Kind != "postgres" {
 		t.Fatalf("clonar: %+v %v", nd, err)
 	}
-	waitFor(t, "restauração", func() bool { return strings.Contains(readLog(logf), "RESTORE") && m.Busy("copia") == "" })
-	if got := m.Backups("copia"); len(got) != 1 {
+	// A fresh backup holds every database as a psql script: the restore runs it through psql, which
+	// creates the missing databases and connects to each one.
+	waitFor(t, "restauração", func() bool { return strings.Contains(readLog(logf), `\connect "app"`) && m.Busy("copia") == "" })
+	if got := m.Backups("copia"); len(got) != 1 || !strings.HasSuffix(got[0].File, ".sql.gz") {
 		t.Errorf("o banco novo recebe o arquivo: %v", got)
 	}
 	after, _ := os.ReadDir(srcBackups)
 	if len(after) != len(before) {
 		t.Errorf("a origem não pode ganhar nem perder backups: %d -> %d", len(before), len(after))
 	}
-	if !strings.Contains(readLog(logf), "-d app") {
+	if !strings.Contains(readLog(logf), "-d postgres") || !strings.Contains(readLog(logf), "ON_ERROR_STOP=1") {
 		t.Errorf("restore no banco novo:\n%s", readLog(logf))
 	}
 
-	// from an existing backup of the source
+	// from an existing backup of the source, made before backups took every database (pg_restore)
 	file := "20261030-153045.dump"
 	_ = os.WriteFile(filepath.Join(srcBackups, file), []byte("PGDUMP"), 0o600)
 	n := strings.Count(readLog(logf), "RESTORE")

@@ -410,7 +410,15 @@ func (o dockerOps) restoreOffline() bool { return !o.remote && o.k.host.restoreO
 
 func (o dockerOps) backup(ctx context.Context, inst Instance, dst string, log io.Writer) error {
 	r, vi := o.view(inst)
-	if o.remote && (o.kind == Postgres || o.kind == Redis) {
+	if o.kind == Postgres { // every database, streamed out of the container (alldbs.go)
+		dbs, err := pgEngine{}.databases(ctx, r, vi, o.k.bins, log)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(log, "bancos no backup: %s\n", strings.Join(dbs, ", "))
+		return pgDockerBackup(ctx, r.ct, vi, dbs, dst, log)
+	}
+	if o.remote && o.kind == Redis {
 		return o.remoteBackup(ctx, r, vi, dst, log)
 	}
 	switch o.kind {
@@ -424,7 +432,10 @@ func (o dockerOps) backup(ctx context.Context, inst Instance, dst string, log io
 
 func (o dockerOps) restore(ctx context.Context, inst Instance, src string, log io.Writer) error {
 	r, vi := o.view(inst)
-	if o.remote && (o.kind == Postgres || o.kind == Redis) {
+	if o.kind == Postgres && !isPGCustomDump(src) {
+		return pgDockerRestore(ctx, r.ct, vi, src, log)
+	}
+	if o.remote && (o.kind == Postgres || o.kind == Redis) { // Postgres here: an old .dump
 		return o.remoteRestore(ctx, r, vi, src, log)
 	}
 	if o.kind == Redis { // offline: the dataset file is put in place while the container is stopped

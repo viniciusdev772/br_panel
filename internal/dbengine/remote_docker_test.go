@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -229,10 +230,11 @@ func TestRemoteDockerPostgresBackupRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "backup", func() bool { return len(m.Backups("pg")) == 1 && m.Busy("pg") == "" })
+	// One gzip psql script with every database: the header recreates and connects, the dump follows.
 	file := m.Backups("pg")[0].File
 	p, _ := m.BackupPath("pg", file)
-	if read(t, p) != "PGDMP-BYTES" {
-		t.Errorf("backup: %q", read(t, p))
+	if got := readGz(t, p); !strings.HasSuffix(file, ".sql.gz") || !strings.Contains(got, `\connect "`+g.DBName+`"`+"\nPGDMP-BYTES") {
+		t.Errorf("backup %s: %q", file, got)
 	}
 	if e, ok := ex.find(func(e execRec) bool { return e.Cmd[0] == "pg_dump" }); !ok || strings.Contains(strings.Join(e.Cmd, " "), " -f ") {
 		t.Errorf("pg_dump deveria escrever em stdout, não em arquivo: %v", e.Cmd)
@@ -241,7 +243,21 @@ func TestRemoteDockerPostgresBackupRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "restauração", func() bool { return m.Busy("pg") == "" })
-	if e, ok := ex.find(func(e execRec) bool { return e.Cmd[0] == "pg_restore" }); !ok || e.Stdin != "PGDMP-BYTES" {
+	if e, ok := ex.find(func(e execRec) bool { return e.Cmd[0] == "psql" && strings.Contains(e.Stdin, "PGDMP-BYTES") }); !ok ||
+		!strings.Contains(strings.Join(e.Cmd, " "), "-d postgres") || !strings.Contains(e.Stdin, `\connect "`+g.DBName+`"`) {
+		t.Errorf("restauração pelo psql: %+v", e)
+	}
+
+	// A backup from before every database went in (pg_dump -Fc) still restores through pg_restore.
+	old := "20240101-000000.dump"
+	if err := os.WriteFile(filepath.Join(filepath.Dir(p), old), []byte("PGDMP-OLD"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Restore("pg", old); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "restauração antiga", func() bool { return m.Busy("pg") == "" })
+	if e, ok := ex.find(func(e execRec) bool { return e.Cmd[0] == "pg_restore" }); !ok || e.Stdin != "PGDMP-OLD" {
 		t.Errorf("pg_restore: %+v", e)
 	}
 	items, err := m.Tables(context.Background(), "pg")

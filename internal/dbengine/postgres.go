@@ -71,7 +71,7 @@ func (pgEngine) version(b any) string {
 }
 
 func (pgEngine) restoreOffline() bool { return false }
-func (pgEngine) backupExt() string    { return "dump" }
+func (pgEngine) backupExt() string    { return "sql.gz" }
 func (pgEngine) extraUnit() []string {
 	return []string{"KillSignal=SIGINT", "TimeoutStopSec=120", "LimitNOFILE=65536"}
 }
@@ -158,17 +158,29 @@ func (pgEngine) url(inst Instance, host string) string {
 	return fmt.Sprintf("postgresql://%s:%s@%s:%d/%s", inst.Username, inst.Password, host, inst.Port, inst.DBName)
 }
 
+// backup takes every database of the server (alldbs.go) into one gzip psql script.
 func (e pgEngine) backup(ctx context.Context, r runner, inst Instance, b any, dst string, log io.Writer) error {
-	return r.run(ctx, log, false, e.env(inst), b.(pgBins).tool("pg_dump"),
-		"-h", inst.ConnHost(), "-p", strconv.Itoa(inst.Port), "-U", inst.Username, "-Fc", "-f", dst, inst.DBName)
+	dbs, err := e.databases(ctx, r, inst, b, log)
+	if err != nil {
+		return err
+	}
+	args := []string{"-c", pgBackupScript, "sh", dst, b.(pgBins).tool("pg_dump"), inst.ConnHost(), strconv.Itoa(inst.Port), inst.Username}
+	for _, db := range dbs {
+		args = append(args, pgDBHeader(db), db)
+	}
+	fmt.Fprintf(log, "bancos no backup: %s\n", strings.Join(dbs, ", "))
+	return r.run(ctx, log, false, e.env(inst), "/bin/sh", args...)
 }
 
 func (e pgEngine) restore(ctx context.Context, r runner, inst Instance, b any, src string, log io.Writer) error {
-	// --clean/--if-exists replaces existing objects; errors on a few harmless objects are tolerated by pg_restore's exit code 1
-	err := r.run(ctx, log, false, e.env(inst), b.(pgBins).tool("pg_restore"),
-		"-h", inst.ConnHost(), "-p", strconv.Itoa(inst.Port), "-U", inst.Username, "-d", inst.DBName,
-		"--clean", "--if-exists", "--no-owner", "--exit-on-error", src)
-	return err
+	if isPGCustomDump(src) { // made before backups took every database: one database, pg_restore
+		// --clean/--if-exists replaces existing objects; errors on a few harmless objects are tolerated by pg_restore's exit code 1
+		return r.run(ctx, log, false, e.env(inst), b.(pgBins).tool("pg_restore"),
+			"-h", inst.ConnHost(), "-p", strconv.Itoa(inst.Port), "-U", inst.Username, "-d", inst.DBName,
+			"--clean", "--if-exists", "--no-owner", "--exit-on-error", src)
+	}
+	args := append([]string{"-c", pgRestoreScript, "sh", src, b.(pgBins).tool("psql")}, pgPsqlRestoreArgs(inst.ConnHost(), inst.Port, inst.Username)...)
+	return r.run(ctx, log, false, e.env(inst), "/bin/sh", args...)
 }
 
 func (e pgEngine) setPassword(ctx context.Context, r runner, inst Instance, b any, newPassword string) error {
@@ -180,14 +192,31 @@ func (e pgEngine) setPassword(ctx context.Context, r runner, inst Instance, b an
 	return err
 }
 
+const pgTablesSQL = `SELECT table_schema || '.' || table_name FROM information_schema.tables
+		 WHERE table_schema NOT IN ('pg_catalog','information_schema') AND table_type = 'BASE TABLE' ORDER BY 1`
+
+// tables lists the tables of the connection's database, then those of every other database of the
+// server as "db/schema.table" (apps may pick theirs in code).
 func (e pgEngine) tables(ctx context.Context, r runner, inst Instance, b any) ([]string, error) {
-	out, err := e.psql(ctx, r, inst, b, inst.DBName, "-c",
-		`SELECT table_schema || '.' || table_name FROM information_schema.tables
-		 WHERE table_schema NOT IN ('pg_catalog','information_schema') AND table_type = 'BASE TABLE' ORDER BY 1`)
+	out, err := e.psql(ctx, r, inst, b, inst.DBName, "-c", pgTablesSQL)
 	if err != nil {
 		return nil, err
 	}
-	return splitLines(out), nil
+	items := splitLines(out)
+	dbs, err := e.databases(ctx, r, inst, b, io.Discard)
+	if err != nil {
+		return nil, err
+	}
+	for _, db := range dbs[1:] {
+		more, err := e.psql(ctx, r, inst, b, db, "-c", pgTablesSQL)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", db, err)
+		}
+		for _, t := range splitLines(more) {
+			items = append(items, db+"/"+t)
+		}
+	}
+	return items, nil
 }
 
 func splitLines(s string) []string {
@@ -198,18 +227,25 @@ func splitLines(s string) []string {
 }
 
 func (e pgEngine) preview(ctx context.Context, r runner, inst Instance, b any, name string) (Preview, error) {
+	db := inst.DBName
+	if d, rest, other := strings.Cut(name, "/"); other { // "db/schema.table": another database
+		if !dbNameRe.MatchString(d) {
+			return Preview{}, fmt.Errorf("nome de tabela inválido")
+		}
+		db, name = d, rest
+	}
 	schema, table, ok := strings.Cut(name, ".")
 	if !ok || !identRe.MatchString(schema) || !identRe.MatchString(table) {
 		return Preview{}, fmt.Errorf("nome de tabela inválido")
 	}
 	qual := fmt.Sprintf(`"%s"."%s"`, schema, table)
-	cols, err := e.psql(ctx, r, inst, b, inst.DBName, "-c",
+	cols, err := e.psql(ctx, r, inst, b, db, "-c",
 		fmt.Sprintf(`SELECT column_name FROM information_schema.columns WHERE table_schema='%s' AND table_name='%s' ORDER BY ordinal_position`, schema, table))
 	if err != nil {
 		return Preview{}, err
 	}
-	total, _ := e.psql(ctx, r, inst, b, inst.DBName, "-c", "SELECT count(*) FROM "+qual)
-	data, err := e.psql(ctx, r, inst, b, inst.DBName, "-c",
+	total, _ := e.psql(ctx, r, inst, b, db, "-c", "SELECT count(*) FROM "+qual)
+	data, err := e.psql(ctx, r, inst, b, db, "-c",
 		fmt.Sprintf(`SELECT COALESCE(json_agg(t), '[]'::json) FROM (SELECT * FROM %s LIMIT 50) t`, qual))
 	if err != nil {
 		return Preview{}, err

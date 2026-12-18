@@ -84,8 +84,12 @@ func toFile(ctx context.Context, ct *containerRunner, env []string, dst string, 
 
 func mysqlDockerBackup(ctx context.Context, ct *containerRunner, inst Instance, dst string, log io.Writer) error {
 	e := mysqlEngine{}
-	return toFile(ctx, ct, e.env(inst), dst, true, log, "mariadb-dump",
-		e.clientArgs(inst, "--single-transaction", "--routines", "--triggers", inst.DBName)...)
+	listed, err := ct.out(ctx, e.env(inst), nil, "mariadb", e.clientArgs(inst, "-B", "-N", "--raw", "-e", mysqlListDBs)...)
+	if err != nil {
+		return fmt.Errorf("listar os bancos: %w", err)
+	}
+	dbs := allDatabases(inst.DBName, splitLines(listed), log)
+	return toFile(ctx, ct, e.env(inst), dst, true, log, "mariadb-dump", e.clientArgs(inst, mysqlDumpArgs(dbs)...)...)
 }
 
 func mysqlDockerRestore(ctx context.Context, ct *containerRunner, inst Instance, src string, log io.Writer) error {

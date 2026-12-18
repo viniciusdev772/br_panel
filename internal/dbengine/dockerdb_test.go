@@ -450,9 +450,16 @@ func TestDockerBackupAndPasswordUseExecWithoutSecretsInArgv(t *testing.T) {
 	if dump == nil {
 		t.Fatalf("pg_dump não rodou no contêiner: %v", f.execLog())
 	}
+	// The dump streams out of the container (no file there), one pg_dump per database, each after
+	// the header that recreates and connects to it.
 	joined := strings.Join(dump.Cmd, " ")
-	if !strings.Contains(joined, "-p 5432") || !strings.Contains(joined, f.m.DBRoot()) || strings.Contains(joined, d.Password) {
+	if !strings.Contains(joined, "-p 5432") || strings.Contains(joined, " -f ") || dump.Cmd[len(dump.Cmd)-1] != d.DBName || strings.Contains(joined, d.Password) {
 		t.Errorf("pg_dump: %s", joined)
+	}
+	if b := f.m.Backups("pg1"); len(b) != 1 || !strings.HasSuffix(b[0].File, ".sql.gz") {
+		t.Errorf("backups = %+v", b)
+	} else if got := readGz(t, filepath.Join(f.m.DBRoot(), "pg1", "backups", b[0].File)); !strings.Contains(got, `\connect "`+d.DBName+`"`) {
+		t.Errorf("conteúdo = %q", got)
 	}
 	execBody := f.dk.CallsTo("POST /containers/")
 	var sawEnv bool

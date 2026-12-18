@@ -248,7 +248,7 @@ func TestRealDockerPostgresEndToEnd(t *testing.T) {
 	}
 	realIdle(t, m, name)
 	b := m.Backups(name)
-	if len(b) != 1 || !strings.HasSuffix(b[0].File, ".dump") || b[0].Size == 0 {
+	if len(b) != 1 || !strings.HasSuffix(b[0].File, ".sql.gz") || b[0].Size == 0 {
 		t.Fatalf("backups = %+v", b)
 	}
 

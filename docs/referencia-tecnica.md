@@ -252,8 +252,9 @@ Não há unit systemd: o Docker é o supervisor (`restart: unless-stopped`) e o 
   temporário da inicialização só escuta no loopback, então não conta como saudável). O MongoDB monta `conf/` em
   `/data/configdb` (sem volume anônimo para sobrar). Dados em `/var/lib/mysql` e `/data/db`, com o uid da conta `mysql`/
   `mongodb` da imagem.
-- **Backup e restauração em contêiner (os quatro motores):** PostgreSQL (`pg_dump -Fc`/`pg_restore`) e Redis (`--rdb`/
-  troca do `dump.rdb`) como acima. MariaDB: `mariadb-dump --single-transaction --routines --triggers` e `mariadb` rodam por
+- **Backup e restauração em contêiner (os quatro motores):** PostgreSQL (um `pg_dump` por banco, saída pelo stdout do
+  exec, ver "Todos os bancos" abaixo) e Redis (`--rdb`/
+  troca do `dump.rdb`) como acima. MariaDB: `mariadb-dump --single-transaction --routines --triggers --databases …` e `mariadb` rodam por
   `exec` e o painel comprime (`.sql.gz`) e lê o arquivo do lado do host por **stdout/stdin do exec**, sem depender de
   caminho compartilhado nem do usuário do exec; a senha vai em `MYSQL_PWD`. MongoDB: `mongodump --archive --gzip`
   (`.archive.gz`) e `mongorestore --archive --gzip --drop` pelo mesmo caminho; a URI com a senha fica num arquivo 0600 de
@@ -262,6 +263,16 @@ Não há unit systemd: o Docker é o supervisor (`restart: unless-stopped`) e o 
   `local`), em contêiner ou systemd. A restauração do Mongo **não** traz de volta `admin.system.users`,
   `roles` e `version` (`--nsExclude`, também no systemd): um dump antigo restauraria a senha antiga e trancaria o painel para fora. Trocar a
   senha: `ALTER USER` em `root@'%'` e `root@localhost` pelo stdin (MariaDB) ou `changeUserPassword` num script 0600 (Mongo).
+- **Todos os bancos (`dbengine/alldbs.go`):** o backup leva todos os bancos de usuário do servidor, não só o da conexão
+  (apps escolhem o banco no código, e os usuários de banco podem ter um banco próprio). PostgreSQL: lista `pg_database`
+  (menos modelos) e grava um script `psql` comprimido (`.sql.gz`): para cada banco, um cabeçalho que cria o banco se
+  faltar (`\gexec`) e faz `\connect`, seguido de `pg_dump --clean --if-exists --no-owner`; em systemd isso é um `sh`
+  fixo com os valores como argumentos, em contêiner o painel monta o arquivo com a saída de cada `pg_dump`. A
+  restauração confere o gzip inteiro e roda o script com `psql -d postgres -v ON_ERROR_STOP=1`; backups `.dump`
+  antigos (`pg_dump -Fc` de um banco) seguem pelo `pg_restore`. MariaDB: `--databases` com os bancos de
+  `information_schema.schemata` (menos `mysql`, `sys` e os de sistema), que grava `CREATE DATABASE IF NOT EXISTS` e
+  `USE` antes de cada um. Nomes vindos do servidor passam por `dbNameRe`; um nome fora dele fica de fora com aviso no
+  log. A aba Dados lista as tabelas dos outros bancos como `banco/tabela` (MongoDB: `banco/coleção`).
 - **Ciclo de vida:** `Control` (um contêiner que sumiu é recriado do registro), `SetPublic` (recria com o novo `HostIP`: a
   publicação não muda em contêiner existente), `RegeneratePassword`, `Delete` (recusa e lista os apps ligados à rede
   `brpanel-db-<nome>`; `DeleteForce` os desconecta antes). `Manager.State/Status/Logs` leem o contêiner (daemon parado =
@@ -282,7 +293,8 @@ Não há unit systemd: o Docker é o supervisor (`restart: unless-stopped`) e o 
   não exige editar a aplicação, só um novo deploy. As referências aparecem como **setas** no canvas.
 - **Dados:** navegador de tabelas/coleções/chaves (até 50 linhas por item) e criação de uma nova tabela (colunas por tipo), coleção (com documento JSON opcional) ou chave Redis.
 - **Backups:** manual ou agendado (diário/semanal), os 14 mais recentes, download e **restauração**
-  (`pg_dump -Fc`, `mariadb-dump`, `mongodump --archive`, `redis-cli --rdb`).
+  (`pg_dump` de cada banco num script `.sql.gz`, `mariadb-dump --databases`, `mongodump --archive`, `redis-cli --rdb`),
+  sempre com todos os bancos do servidor.
 - **Acesso externo:** opcional (liga em `0.0.0.0`, ajusta o `pg_hba.conf` no PostgreSQL); libere a porta no firewall.
 - Métricas de CPU/RAM, logs do serviço e do provisionamento, iniciar/parar/reiniciar e exclusão.
 

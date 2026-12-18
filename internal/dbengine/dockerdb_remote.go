@@ -171,10 +171,7 @@ func remoteDockerRemove(ctx context.Context, dk *docker.Client, name string) err
 
 // remoteBackup dumps the database to dst (a file of the panel) through the container's stdout.
 func (o dockerOps) remoteBackup(ctx context.Context, r runner, vi Instance, dst string, log io.Writer) error {
-	switch o.kind {
-	case Postgres:
-		return toFile(ctx, r.ct, pgEngine{}.env(vi), dst, false, log, "pg_dump",
-			"-h", "127.0.0.1", "-p", strconv.Itoa(vi.Port), "-U", vi.Username, "-Fc", vi.DBName)
+	switch o.kind { // Postgres goes through pgDockerBackup (alldbs.go)
 	case Redis:
 		// redis-cli writes the snapshot to a file; its own messages go to stderr so that the dump
 		// on stdout stays clean.
@@ -192,7 +189,7 @@ func (o dockerOps) remoteRestore(ctx context.Context, r runner, vi Instance, src
 	}
 	defer in.Close()
 	switch o.kind {
-	case Postgres:
+	case Postgres: // a backup from before every database went in: one pg_dump -Fc
 		// --clean/--if-exists replaces existing objects, as in the host engine.
 		return execCapture(ctx, r.ct, pgEngine{}.env(vi), in, log, log, "pg_restore",
 			"-h", "127.0.0.1", "-p", strconv.Itoa(vi.Port), "-U", vi.Username, "-d", vi.DBName,

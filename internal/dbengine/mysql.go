@@ -90,11 +90,24 @@ func (e mysqlEngine) clientArgs(inst Instance, extra ...string) []string {
 	return append([]string{"--no-defaults", "-h", inst.ConnHost(), "-P", strconv.Itoa(inst.Port), "-u", inst.Username}, extra...)
 }
 
+// databases lists the server's user databases, the connection's one first (alldbs.go).
+func (e mysqlEngine) databases(ctx context.Context, r runner, inst Instance, b any, log io.Writer) ([]string, error) {
+	out, err := r.out(ctx, e.env(inst), b.(mysqlBins).client, e.clientArgs(inst, "-B", "-N", "--raw", "-e", mysqlListDBs)...)
+	if err != nil {
+		return nil, fmt.Errorf("listar os bancos: %w", err)
+	}
+	return allDatabases(inst.DBName, splitLines(out), log), nil
+}
+
 func (e mysqlEngine) backup(ctx context.Context, r runner, inst Instance, b any, dst string, log io.Writer) error {
+	dbs, err := e.databases(ctx, r, inst, b, log)
+	if err != nil {
+		return err
+	}
 	tmp := dst + ".tmp"
 	defer func() { _ = r.remove(tmp) }()
-	err := r.run(ctx, log, false, e.env(inst), b.(mysqlBins).dump, e.clientArgs(inst,
-		"--single-transaction", "--routines", "--triggers", "--result-file="+tmp, inst.DBName)...)
+	err = r.run(ctx, log, false, e.env(inst), b.(mysqlBins).dump, e.clientArgs(inst,
+		append([]string{"--result-file=" + tmp}, mysqlDumpArgs(dbs)...)...)...)
 	if err != nil {
 		return err
 	}
@@ -138,14 +151,33 @@ func (e mysqlEngine) tables(ctx context.Context, r runner, inst Instance, b any)
 	if len(lines) > 0 { // first line is the column header
 		lines = lines[1:]
 	}
+	// then the tables of the other user databases, as "db/table" (apps may pick theirs in code)
+	others, err := e.query(ctx, r, inst, b, `SELECT CONCAT(table_schema, '/', table_name) FROM information_schema.tables
+		WHERE table_schema NOT IN ('information_schema','mysql','performance_schema','sys') AND table_schema <> DATABASE() ORDER BY 1`)
+	if err != nil {
+		return nil, err
+	}
+	if more := splitLines(others); len(more) > 1 {
+		lines = append(lines, more[1:]...)
+	}
 	return lines, nil
 }
 
+// mysqlTable reads an item of tables, "table" or "db/table", into a quoted name.
+func mysqlTable(name string) (string, bool) {
+	db, table, other := strings.Cut(name, "/")
+	if !other {
+		return "`" + name + "`", identRe.MatchString(name)
+	}
+	return "`" + db + "`.`" + table + "`", identRe.MatchString(db) && identRe.MatchString(table)
+}
+
 func (e mysqlEngine) preview(ctx context.Context, r runner, inst Instance, b any, name string) (Preview, error) {
-	if !identRe.MatchString(name) {
+	qual, ok := mysqlTable(name)
+	if !ok {
 		return Preview{}, fmt.Errorf("nome de tabela inválido")
 	}
-	out, err := e.query(ctx, r, inst, b, fmt.Sprintf("SELECT * FROM `%s` LIMIT 50", name))
+	out, err := e.query(ctx, r, inst, b, fmt.Sprintf("SELECT * FROM %s LIMIT 50", qual))
 	if err != nil {
 		return Preview{}, err
 	}
@@ -157,7 +189,7 @@ func (e mysqlEngine) preview(ctx context.Context, r runner, inst Instance, b any
 			p.Rows = append(p.Rows, strings.Split(l, "\t"))
 		}
 	}
-	if cnt, err := e.query(ctx, r, inst, b, fmt.Sprintf("SELECT COUNT(*) FROM `%s`", name)); err == nil {
+	if cnt, err := e.query(ctx, r, inst, b, fmt.Sprintf("SELECT COUNT(*) FROM %s", qual)); err == nil {
 		if ls := splitLines(cnt); len(ls) == 2 {
 			p.Total, _ = strconv.Atoi(ls[1])
 		}
